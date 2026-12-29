@@ -38,6 +38,8 @@ services:
       NEXTAUTH_SECRET: ${SERVICE_PASSWORD_NEXTAUTHSECRET:-supabase-multitenant-change-me-please}
       NEXTAUTH_URL: http://localhost:3000
       APP_NAME: ${APP_NAME:-MultiBasy}
+      # Further names of the panel, comma separated; each redirects to AUTH_URL's host.
+      PANEL_ALIASES: ${PANEL_ALIASES:-}
       APP_URL: http://localhost:3000
       DATA_PATH: /data
       # Domain new projects are created under; empty means the parent of the panel's own host.

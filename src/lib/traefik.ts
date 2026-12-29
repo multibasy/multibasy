@@ -354,6 +354,37 @@ export async function ensurePanelFileRoute(): Promise<string | null> {
   }
 
   const name = 'supabase-multitenant-panel-file'
+  // Other names of the panel only send the visitor on: sign-in cookies belong to one host. They use
+  // whatever certificate the proxy already holds for them, so no new one is asked for.
+  const aliases = (process.env.PANEL_ALIASES ?? '')
+    .split(',')
+    .map((alias) => alias.trim().toLowerCase())
+    .filter((alias) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(alias) && alias !== host)
+  const rule = aliases.map((alias) => `Host(\`${alias}\`)`).join(' || ')
+  const aliasRouter = rule
+    ? `    ${name}-alias:
+      rule: ${rule}
+      entryPoints: [https]
+      service: ${name}
+      middlewares: [${name}-alias]
+      tls: {}
+      priority: 200
+    ${name}-alias-http:
+      rule: ${rule}
+      entryPoints: [http]
+      service: ${name}
+      middlewares: [${name}-alias]
+      priority: 200
+`
+    : ''
+  const aliasRedirect = rule
+    ? `    ${name}-alias:
+      redirectRegex:
+        regex: "^https?://[^/]+/(.*)"
+        replacement: "https://${host}/\${1}"
+        permanent: false
+`
+    : ''
   const config = `# Auto-generated: the panel's own host via the stable \`panel\` alias (#108)
 # Priority above the Docker-provider route so a recreated container needs no re-discovery.
 http:
@@ -371,8 +402,8 @@ http:
       tls:
         certResolver: letsencrypt
       priority: 200
-  middlewares:
-    ${name}-redirect:
+${aliasRouter}  middlewares:
+${aliasRedirect}    ${name}-redirect:
       redirectScheme:
         scheme: https
         permanent: true
