@@ -131,8 +131,8 @@ export default function RegisterPage() {
               <Image
                 src="/logo/multibasy-mark.svg"
                 alt="MultiBasy"
-                width={200}
-                height={200}
+                width={72}
+                height={72}
                 className="object-contain"
               />
             </div>
@@ -169,8 +169,8 @@ export default function RegisterPage() {
             <Image
               src="/logo/multibasy-mark.svg"
               alt="MultiBasy"
-              width={200}
-              height={200}
+              width={72}
+              height={72}
               className="object-contain"
             />
           </div>

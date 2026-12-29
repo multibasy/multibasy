@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import Image from 'next/image'
+import { BrandLogo } from '@/components/brand'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { apiUrlFor } from '@/lib/project-endpoints'
@@ -174,13 +174,7 @@ export default function DashboardPage() {
       <header className="border-b">
         <div className="container mx-auto px-4 py-4 flex justify-between items-center">
           <div className="flex items-center gap-3">
-            <Image
-              src="/logo/multibasy-mark.svg"
-              alt="MultiBasy"
-              width={150}
-              height={150}
-              className="object-contain"
-            />
+            <BrandLogo />
           </div>
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={() => router.push('/dashboard/settings')}>
@@ -251,7 +245,7 @@ export default function DashboardPage() {
             <div className="flex justify-between items-center mb-8">
               <div>
                 <h2 className="text-3xl font-bold">Projects</h2>
-                <p className="text-muted-foreground">Manage your Supabase projects</p>
+                <p className="text-muted-foreground">Manage your projects</p>
               </div>
               <Button onClick={handleCreateProject}>
                 <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">

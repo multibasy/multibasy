@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import Image from 'next/image'
+import { BrandLogo } from '@/components/brand'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -114,13 +114,7 @@ export default function SettingsPage() {
             <header className="border-b">
                 <div className="container mx-auto px-4 py-4 flex justify-between items-center">
                     <div className="flex items-center gap-3">
-                        <Image
-                            src="/logo/multibasy-mark.svg"
-                            alt="MultiBasy"
-                            width={150}
-                            height={150}
-                            className="object-contain"
-                        />
+                        <BrandLogo />
                     </div>
                     <Link href="/dashboard">
                         <Button variant="outline">Back to Dashboard</Button>
