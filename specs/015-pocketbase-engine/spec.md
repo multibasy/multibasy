@@ -1,6 +1,16 @@
 # 015 PocketBase engine
 
-**Status**: image, proxy and controller built (`engines/pocketbase`); panel wiring not started.
+**Status**: image, proxy and controller (`engines/pocketbase`) and the engine behind the contract
+(`src/lib/engines/pocketbase`) built and run against real Docker. `available` stays false until the
+panel routes by engine and a person has done it in a browser. Not proven: the router with TLS, a
+server reboot, the panel running in a container, outside access to the proxy port.
+
+## Engine behaviour
+
+- A backup, restore or upgrade closes the project briefly: the proxy is told it is paused, the
+  container stops and its files are copied while still. A project that was asleep stays asleep.
+- A restore first copies the current files, and puts them back if the restored ones do not start.
+- Backup files stay after a project is deleted, as for every project of the platform.
 
 ## Decisions (owner, 2026-12-29)
 

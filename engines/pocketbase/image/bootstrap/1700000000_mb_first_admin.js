@@ -9,4 +9,10 @@ migrate((app) => {
     record.set("password", account.password)
     app.save(record)
   }
+  const settings = app.settings()
+  if (input.appName) settings.meta.appName = input.appName
+  if (input.appURL) settings.meta.appURL = input.appURL
+  // The proxy sets this header to the visitor's address and replaces whatever a visitor sent.
+  settings.trustedProxy.headers = ["X-Real-IP"]
+  app.save(settings)
 })

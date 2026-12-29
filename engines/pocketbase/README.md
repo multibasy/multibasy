@@ -19,6 +19,20 @@ The proxy reads `routes.json` and needs nothing from the panel, so projects wake
 An unknown host gets a 404 and starts nothing. Requests to a sleeping project share one start, and at most
 `MAX_CONCURRENT_STARTS` (4) projects start at once; this limits the rate of waking, not how many end up awake.
 
+## In the panel
+
+`src/lib/engines/pocketbase` creates the containers and writes the proxy's routes from the database.
+`reconcile()` at panel start replaces the proxy and controller when their code changed.
+
+| Setting | Default |
+|---|---|
+| `POCKETBASE_PROXY_BIND` | `10.0.2.1:11150` in production, `127.0.0.1:11150` otherwise |
+| `POCKETBASE_PREFIX` | `multibasy-pb`, the start of the shared container and network names |
+| `SMBT_PROJECT_DOMAIN` | the parent of the panel's host; `<name>.localhost` without one |
+
+`DATABASE_URL=<throwaway> POCKETBASE_INTEGRATION=1 npx vitest run tests/pocketbase-engine` runs the
+whole contract against real Docker.
+
 ## Where it listens
 
 Published on the router's host-side address only, never on every address, and on a network of its own
