@@ -351,6 +351,15 @@ export function OrgProjects({
                 </div>
               </Field>
             )}
+            <Field label="Project name">
+              <input
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Project name"
+                className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-brand focus:ring-2 focus:ring-brand/25"
+              />
+            </Field>
             {database && (
               <>
             <Field label="Git (optional)" hint="Push schema changes from your repository and we deploy them.">
@@ -362,15 +371,6 @@ export function OrgProjects({
               >
                 <Github className="h-4 w-4" /> Connect repository
               </button>
-            </Field>
-            <Field label="Project name">
-              <input
-                autoFocus
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Project name"
-                className="w-full rounded-md border border-input bg-surface px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-brand focus:ring-2 focus:ring-brand/25"
-              />
             </Field>
             <Field
               label="Database password"
