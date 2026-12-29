@@ -96,6 +96,10 @@ model Project {
   studioDomain   String?  // Custom domain for Supabase Studio
   studioDomainVerified Boolean @default(false) // Whether the Studio domain is verified
   region         String?  // e.g. eu-central-1
+  engine         String   @default("supabase") // supabase | pocketbase (src/lib/engines)
+  engineVersion  String?
+  idleMinutes    Int?     // sleeping engines: null = platform default (60), 0 = never sleep
+  lastActiveAt   DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -125,7 +129,7 @@ model ProjectBackup {
   projectId      String
   project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
-  kind           String    @default("database") // database | storage
+  kind           String    @default("database") // database | storage | pocketbase
   status         String    @default("running")  // running | completed | failed
   fileName       String
   filePath       String

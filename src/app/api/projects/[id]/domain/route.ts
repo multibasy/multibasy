@@ -4,7 +4,8 @@ import { requireProjectPermission } from '@/lib/access'
 import { getSession, unauthorized } from '@/lib/api-auth'
 import { apiTokenErrorResponse, requirePlatformAccess } from '@/lib/api-tokens'
 import { prisma } from '@/lib/db'
-import { projectDomainOf, publicUrlEntries } from '@/lib/project-domain'
+import { publicUrlEntries } from '@/lib/project-domain'
+import { applyRouting } from '@/lib/project-routing'
 import { applySettings } from '@/lib/settings-apply'
 import { hostInUse } from '@/lib/host-claims'
 import {
@@ -13,12 +14,6 @@ import {
   type CertificateInfo,
   type DomainCheck,
 } from '@/lib/traefik'
-import {
-  platformBaseDomainOrThrow,
-  writeTenantRouterFile,
-} from '@/lib/tenant-provisioning'
-import { slotFromEnv, tenantSlot } from '@/lib/tenant-gateway'
-import { syncSharedGateway } from '@/lib/tenant-gateway-apply'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,30 +57,6 @@ async function loadProject(id: string) {
 
 function envMap(project: { envVars: Array<{ key: string; value: string }> }) {
   return Object.fromEntries(project.envVars.map((env) => [env.key, env.value]))
-}
-
-/**
- * Re-derive this tenant's Traefik routers (platform hosts plus any custom domains) and the shared
- * gateway, which must accept the custom Host header on the tenant's listener (#152).
- *
- * Before this, the domain route wrote a separate Traefik file that pointed at a per-project Kong
- * container that the shared-plane layout no longer runs — the domain could never have worked.
- */
-async function applyRouting(
-  project: { slug: string; domain: string | null; studioDomain: string | null; envVars: Array<{ key: string; value: string }> }
-): Promise<void> {
-  const env = envMap(project)
-  const slot = slotFromEnv(env)
-  if (slot === null) throw new Error('This project has no gateway slot; redeploy it before adding a domain')
-  const baseDomain = projectDomainOf(env, platformBaseDomainOrThrow())
-  await writeTenantRouterFile({
-    slug: project.slug,
-    slot: tenantSlot(slot),
-    baseDomain,
-    customApiDomain: project.domain,
-    customStudioDomain: project.studioDomain,
-  })
-  await syncSharedGateway()
 }
 
 async function describeDomain(domain: string | null): Promise<{
