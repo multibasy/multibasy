@@ -4,8 +4,26 @@
 import http from 'node:http'
 import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { createHash, timingSafeEqual } from 'node:crypto'
 
 export const DEFAULT_IDLE_MINUTES = 60
+export const ROUTER_HEADER = 'x-multibasy-router'
+
+const digest = (text) => createHash('sha256').update(text).digest()
+
+// Who the project is told the visitor is. Published on a host address, every connection (the router's too) arrives
+// from the same gateway, so the router is recognised by a secret its router files add, not by its address.
+export function forwardHeaders(incoming, remoteAddress, secret) {
+  const headers = { ...incoming }
+  const given = headers[ROUTER_HEADER]
+  delete headers[ROUTER_HEADER] // project code must never see it
+  if (secret && typeof given === 'string' && timingSafeEqual(digest(given), digest(secret))) return headers
+  for (const name of Object.keys(headers)) {
+    if (name === 'forwarded' || name === 'x-real-ip' || name.startsWith('x-forwarded-')) delete headers[name]
+  }
+  const address = (remoteAddress || '').replace(/^::ffff:/, '')
+  return { ...headers, 'x-forwarded-for': address, 'x-real-ip': address, 'x-forwarded-proto': 'http' }
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -17,12 +35,16 @@ export function createProxy({
   tickMs = 1000,
   startTimeoutMs = 60_000,
   minute = 60_000,
+  maxStarts = 4,
   log = (...a) => console.log(new Date().toISOString(), ...a),
 }) {
   let hosts = new Map()
   let routes = new Map() // container -> route
   let loadedAt = 0
   const state = new Map()
+  let routerSecret = null
+  let starts = 0
+  const queue = []
 
   const get = (name) => {
     if (!state.has(name)) state.set(name, { up: false, starting: null, stopping: null, inflight: 0, last: Date.now() })
@@ -47,14 +69,39 @@ export function createProxy({
     req.on('timeout', () => req.destroy())
   })
 
+  // At most maxStarts projects start at once, whoever is asking.
+  async function takeSlot() {
+    if (starts < maxStarts) return void starts++
+    await new Promise((resolve, reject) => {
+      const waiter = { resolve, timer: setTimeout(() => {
+        queue.splice(queue.indexOf(waiter), 1)
+        reject(new Error('too many projects starting'))
+      }, startTimeoutMs) }
+      queue.push(waiter)
+    })
+  }
+  // The slot passes straight to the next in line, so the count only drops when nobody waits.
+  function freeSlot() {
+    const next = queue.shift()
+    if (!next) return void starts--
+    clearTimeout(next.timer)
+    next.resolve()
+  }
+
   async function start(name) {
-    const t0 = Date.now()
-    await call('start', name)
-    while (!(await healthy(name))) {
-      if (Date.now() - t0 > startTimeoutMs) throw new Error('not healthy in time')
-      await sleep(50)
+    await takeSlot()
+    try {
+      if (routes.get(name)?.paused) throw new Error('paused')
+      const t0 = Date.now()
+      await call('start', name)
+      while (!(await healthy(name))) {
+        if (Date.now() - t0 > startTimeoutMs) throw new Error('not healthy in time')
+        await sleep(50)
+      }
+      log('woke', name, `${Date.now() - t0}ms`)
+    } finally {
+      freeSlot()
     }
-    log('woke', name, `${Date.now() - t0}ms`)
   }
 
   async function ensure(name) {
@@ -89,13 +136,15 @@ export function createProxy({
     try {
       const mtime = statSync(routesFile).mtimeMs
       if (mtime === loadedAt) return false
-      const list = JSON.parse(readFileSync(routesFile, 'utf8')).projects
+      const file = JSON.parse(readFileSync(routesFile, 'utf8'))
+      const list = file.projects
       const nextHosts = new Map()
       const nextRoutes = new Map()
       for (const route of list) {
         nextRoutes.set(route.container, route)
         for (const host of route.hosts) nextHosts.set(host.toLowerCase(), route.container)
       }
+      routerSecret = file.routerSecret ?? null
       hosts = nextHosts
       routes = nextRoutes
       loadedAt = mtime
@@ -146,7 +195,8 @@ export function createProxy({
 
   function send(req, res, name, retried) {
     const s = get(name)
-    const up = http.request({ ...upstream(name), method: req.method, path: req.url, headers: req.headers, agent: false })
+    const headers = forwardHeaders(req.headers, req.socket.remoteAddress, routerSecret)
+    const up = http.request({ ...upstream(name), method: req.method, path: req.url, headers, agent: false })
     let connected = false
     up.on('socket', (socket) => socket.once('connect', () => { connected = true; req.pipe(up) }))
     up.on('response', (r) => {
@@ -213,5 +263,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     routesFile: process.env.ROUTES_FILE || '/routes/routes.json',
     statusFile: process.env.STATUS_FILE || null,
     controller: process.env.CONTROLLER_URL || 'http://controller:8070',
+    maxStarts: Number(process.env.MAX_CONCURRENT_STARTS || 4),
   }).listen(Number(process.env.PORT || 8090), () => console.log('proxy ready'))
 }

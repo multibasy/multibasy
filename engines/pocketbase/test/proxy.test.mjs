@@ -4,7 +4,7 @@ import http from 'node:http'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createProxy } from '../router/proxy.mjs'
+import { createProxy, forwardHeaders } from '../router/proxy.mjs'
 
 const listen = (server, port = 0) => new Promise((r) => server.listen(port, '127.0.0.1', () => r(server)))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -138,6 +138,7 @@ test('paused projects are stopped and not woken; unknown hosts get 404', async (
   assert.equal((await request())[0], 503)
   assert.equal(actions.filter((a) => a === 'start').length, 1)
   assert.equal((await request('/', { host: 'nobody.test' }))[0], 404)
+  assert.equal(actions.filter((a) => a === 'start').length, 1)
 })
 
 test('a broken routes file keeps the last good one, and status is written', async (t) => {
@@ -155,4 +156,40 @@ test('a pause holds from the moment it is written, without waiting for the next 
   write({ paused: true })
   assert.equal((await request())[0], 503)
   assert.ok(!actions.includes('start'))
+})
+
+test('an unknown host gets 404 and never reaches the controller to start anything', async (t) => {
+  const { request, actions } = await setup(t)
+  for (const host of ['nobody.test', 'p.test.evil', '10.0.2.1', '']) assert.equal((await request('/', { host }))[0], 404, host)
+  assert.ok(!actions.includes('start'))
+})
+
+test('forwarded headers are kept only from the router, and its secret never reaches a project', () => {
+  const sent = { host: 'p.test', 'x-forwarded-for': '1.2.3.4', 'x-real-ip': '1.2.3.4', 'x-forwarded-proto': 'https', forwarded: 'for=1.2.3.4' }
+  const fromRouter = forwardHeaders({ ...sent, 'x-multibasy-router': 's3cret' }, '::ffff:10.0.19.1', 's3cret')
+  assert.deepEqual(fromRouter, sent)
+  for (const [given, secret] of [[undefined, 's3cret'], ['guess', 's3cret'], ['', ''], ['x', null]]) {
+    const headers = forwardHeaders(given === undefined ? sent : { ...sent, 'x-multibasy-router': given }, '::ffff:10.0.19.1', secret)
+    assert.deepEqual(headers, { host: 'p.test', 'x-forwarded-for': '10.0.19.1', 'x-real-ip': '10.0.19.1', 'x-forwarded-proto': 'http' })
+  }
+})
+
+test('starts across projects are limited, and every waiting request is still answered', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'proxy-'))
+  let now = 0
+  let most = 0
+  const upstream = await listen(http.createServer((req, res) => res.end('ok')))
+  const controller = await listen(http.createServer(async (req, res) => {
+    if (req.url.startsWith('/start/')) { most = Math.max(most, ++now); await sleep(80); now-- }
+    res.end(JSON.stringify({ running: false }))
+  }))
+  const routesFile = join(dir, 'routes.json')
+  writeFileSync(routesFile, JSON.stringify({ projects: Array.from({ length: 7 }, (_, i) => ({ container: `c${i}`, hosts: [`c${i}.test`] })) }))
+  const proxy = await listen(createProxy({ routesFile, controller: `http://127.0.0.1:${controller.address().port}`,
+    upstream: () => ({ host: '127.0.0.1', port: upstream.address().port }), maxStarts: 2, log: () => {} }))
+  t.after(() => { proxy.close(); controller.close(); upstream.close(); rmSync(dir, { recursive: true, force: true }) })
+  const statuses = await Promise.all(Array.from({ length: 7 }, (_, i) => new Promise((resolve) =>
+    http.get({ host: '127.0.0.1', port: proxy.address().port, headers: { host: `c${i}.test` }, agent: false }, (res) => { res.resume(); resolve(res.statusCode) }))))
+  assert.deepEqual(statuses, Array(7).fill(200))
+  assert.equal(most, 2)
 })

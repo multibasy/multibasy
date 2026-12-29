@@ -11,10 +11,35 @@ One container per project, started on the first request and stopped when idle.
 The proxy reads `routes.json` and needs nothing from the panel, so projects wake while the panel is down:
 
 ```json
-{ "projects": [ { "container": "name", "hosts": ["name.example.com"], "idleMinutes": 60, "paused": false } ] }
+{ "routerSecret": "random", "projects": [ { "container": "name", "hosts": ["name.example.com"], "idleMinutes": 60, "paused": false } ] }
 ```
 
 `idleMinutes` is 60 when absent; 0 means never sleep.
+
+An unknown host gets a 404 and starts nothing. Requests to a sleeping project share one start, and at most
+`MAX_CONCURRENT_STARTS` (4) projects start at once; this limits the rate of waking, not how many end up awake.
+
+## Where it listens
+
+Published on the router's host-side address only, never on every address, and on a network of its own
+(not the panel's): `-p 10.0.2.1:11150:8090`. Before a real project uses it, check on the server that
+`ss -ltn` shows that port on `10.0.2.1` only, and from another machine that the public and the LAN
+address refuse it or time out.
+
+Any container on the host can reach that address past the router, and all connections arrive from the
+same gateway address. So each project's router file adds the secret header, and only then are forwarded
+addresses believed:
+
+```yaml
+middlewares:
+  name-router:
+    headers:
+      customRequestHeaders:
+        X-Multibasy-Router: "<routerSecret>"
+```
+
+Without it, `X-Forwarded-*`, `X-Real-IP` and `Forwarded` are replaced with the connection's own address.
+PocketBase should be told to read the visitor address from `X-Real-IP`.
 
 ## New PocketBase release
 
