@@ -1,37 +1,30 @@
+# One grouped update a month, minor and patch only. A major version is a change somebody plans.
 version: 2
 updates:
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
-      interval: "weekly"
-    # Use 'skip-version' to allow batch merging of multiple PRs
-    # Run 'Auto Version Bump' workflow manually after merging all Dependabot PRs
+      interval: "monthly"
     labels:
-      - "skip-version"
       - "dependencies"
     groups:
-      react-dependencies:
-        patterns:
-          - "react"
-          - "react-dom"
-          - "@types/react"
-          - "@types/react-dom"
-      supabase-dependencies:
-        patterns:
-          - "@supabase/*"
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
-      - dependency-name: "next"
-        update-types: ["version-update:semver-major"]
-      # Prisma 7 has breaking changes incompatible with our schema
-      - dependency-name: "prisma"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "@prisma/client"
+      - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     labels:
-      - "skip-version"
       - "dependencies"
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
