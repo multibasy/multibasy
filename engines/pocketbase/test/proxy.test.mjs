@@ -11,7 +11,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const until = async (check, ms = 3000) => { const t = Date.now(); while (!check()) { assert.ok(Date.now() - t < ms, 'timed out'); await sleep(10) } }
 
 // A pretend project: a controller and an upstream that only listens while "running".
-async function setup(t, { route = {}, running = false, stopMs = 0 } = {}) {
+async function setup(t, { route = {}, running = false, stopMs = 0, tickMs = 20 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'proxy-'))
   const actions = []
   let upstream = null
@@ -48,7 +48,7 @@ async function setup(t, { route = {}, running = false, stopMs = 0 } = {}) {
   write()
   const proxy = await listen(createProxy({
     routesFile, statusFile, controller: `http://127.0.0.1:${controller.address().port}`,
-    upstream: () => ({ host: '127.0.0.1', port }), tickMs: 20, minute: 200, log: () => {},
+    upstream: () => ({ host: '127.0.0.1', port }), tickMs, minute: 200, log: () => {},
   }))
   t.after(async () => {
     proxy.closeAllConnections(); proxy.close(); controller.close(); await down()
@@ -147,4 +147,12 @@ test('a broken routes file keeps the last good one, and status is written', asyn
   await sleep(60)
   assert.equal((await request())[0], 200)
   assert.equal(JSON.parse(readFileSync(statusFile))['p-pb'].running, true)
+})
+
+test('a pause holds from the moment it is written, without waiting for the next tick', async (t) => {
+  const { request, write, actions } = await setup(t, { tickMs: 60_000 })
+  await sleep(30)
+  write({ paused: true })
+  assert.equal((await request())[0], 503)
+  assert.ok(!actions.includes('start'))
 })

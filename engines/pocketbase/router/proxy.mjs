@@ -61,6 +61,8 @@ export function createProxy({
     const s = get(name)
     // A stop that has begun is waited out, then the project is started again.
     while (s.stopping) await s.stopping
+    // Paused while this request waited: nothing may start it, an upgrade or restore could be running.
+    if (routes.get(name)?.paused) throw new Error('paused')
     if (s.up) return
     s.starting ??= start(name)
       .then(() => { s.up = true; s.last = Date.now() })
@@ -173,7 +175,8 @@ export function createProxy({
 
   const server = http.createServer(async (req, res) => {
     const host = (req.headers.host || '').split(':')[0].toLowerCase()
-    if (!hosts.has(host)) load()
+    // Read before every request, so that a pause holds from the moment the file is written.
+    if (load()) adopt().then(wakeAlwaysOn)
     const name = hosts.get(host)
     if (!name) return void res.writeHead(404).end('unknown project')
     if (routes.get(name).paused) return void res.writeHead(503).end('project is paused')

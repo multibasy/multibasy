@@ -26,9 +26,17 @@ node versions.mjs build <x.y.z>
 Then set `default` in `versions.json`. Only the default is offered for new projects; keep older
 entries while a project still runs them.
 
+## Upgrade and way back
+
+Pause the project (`paused` in `routes.json`), stop it, copy its volume, recreate the container on the
+new image, check `/api/health`, unpause. To go back: pause, stop, put the copy back, recreate on the old
+image. The copy is what brings the data back; an older release is not expected to read newer data.
+A restore follows the same pause first rule.
+
 ## Tests
 
 ```sh
 node --test 'test/*.test.mjs'      # no Docker
-node test/docker.integration.mjs   # real Docker, uses 127.0.0.1:18950, removes what it creates
+node versions.mjs build && node test/docker.integration.mjs   # real Docker, 127.0.0.1:18950
+node test/upgrade.integration.mjs  # upgrade with a copy and back, 127.0.0.1:18951
 ```
