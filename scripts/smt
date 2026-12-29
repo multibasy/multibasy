@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Supabase Multitenant — easy-start launcher.
+# MultiBasy — easy-start launcher.
 #
 # Pulls the published image, starts a control-plane Postgres, brings up the
 # panel, runs migrations (the image does this on boot), and prints the URL.
@@ -68,14 +68,14 @@ up() {
     -e DATABASE_URL="postgresql://supabase_multitenant:${DB_PASSWORD}@${DB}:5432/supabase_multitenant" \
     -e NEXTAUTH_SECRET="$NEXTAUTH_SECRET" \
     -e NEXTAUTH_URL="http://localhost:${PORT}" \
-    -e APP_NAME="Supabase Multitenant" \
+    -e APP_NAME="MultiBasy" \
     -e APP_URL="http://localhost:${PORT}" \
     -e DATA_PATH="/data" \
     -v "${DATA_PATH}/panel:/data" \
     -v /var/run/docker.sock:/var/run/docker.sock \
     "$IMAGE" >/dev/null
 
-  log "✅ Supabase Multitenant is up at http://localhost:${PORT}"
+  log "✅ MultiBasy is up at http://localhost:${PORT}"
   log "   (register the first admin account, then Create Project)"
   log "   stop with: ./scripts/smt down"
 }

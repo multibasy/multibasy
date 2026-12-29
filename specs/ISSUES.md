@@ -21,7 +21,7 @@ owner after review; this list exists so it is not mistaken for a backlog.
 | [#26](https://github.com/supabase-multitenant/supabase-multitenant/issues/26) | GitHub OAuth provider + env config + docs | open | auth | Auth.js Integration | 003-authjs-integration | US3 |
 | [#27](https://github.com/supabase-multitenant/supabase-multitenant/issues/27) | Session cookie hardening + configurable domain for subdomain SSO | open | auth, security, deferred | Auth.js Integration | 003-authjs-integration | US4 |
 | [#28](https://github.com/supabase-multitenant/supabase-multitenant/issues/28) | Migrate API routes from bespoke validateSession to Auth.js auth() | open | auth | Auth.js Integration | 003-authjs-integration | US2 |
-| [#29](https://github.com/supabase-multitenant/supabase-multitenant/issues/29) | Migrate existing admin (webboxes.com@gmail.com) into Auth.js User with role=owner | open | auth | Auth.js Integration | 003-authjs-integration | US1 |
+| [#29](https://github.com/supabase-multitenant/supabase-multitenant/issues/29) | Migrate existing admin (owner@example.com) into Auth.js User with role=owner | open | auth | Auth.js Integration | 003-authjs-integration | US1 |
 | [#30](https://github.com/supabase-multitenant/supabase-multitenant/issues/30) | Wire login/register/logout pages to Auth.js | open | auth, ux | Auth.js Integration | 003-authjs-integration | US2 |
 | [#48](https://github.com/supabase-multitenant/supabase-multitenant/issues/48) | Organizations model + migration from flat projects | open | ux | Supabase-like UX | 006-supabase-like-ux | US1 |
 | [#49](https://github.com/supabase-multitenant/supabase-multitenant/issues/49) | Organizations list page (search, org card with plan + project count) | open | ux | Supabase-like UX | 006-supabase-like-ux | US2 |
@@ -79,7 +79,7 @@ owner after review; this list exists so it is not mistaken for a backlog.
 | # | Issue | State | Labels | Milestone | Spec | Story |
 |---|---|---|---|---|---|---|
 | [#25](https://github.com/supabase-multitenant/supabase-multitenant/issues/25) | Credentials provider with bcryptjs (preserve existing password hashes) | open | auth | Auth.js Integration | 003-authjs-integration | US1 |
-| [#29](https://github.com/supabase-multitenant/supabase-multitenant/issues/29) | Migrate existing admin (webboxes.com@gmail.com) into Auth.js User with role=owner | open | auth | Auth.js Integration | 003-authjs-integration | US1 |
+| [#29](https://github.com/supabase-multitenant/supabase-multitenant/issues/29) | Migrate existing admin (owner@example.com) into Auth.js User with role=owner | open | auth | Auth.js Integration | 003-authjs-integration | US1 |
 | [#22](https://github.com/supabase-multitenant/supabase-multitenant/issues/22) | deps: upgrade next-auth v4 -> v5 (@beta) and add @auth/prisma-adapter | open | auth | Auth.js Integration | 003-authjs-integration | US2 |
 | [#23](https://github.com/supabase-multitenant/supabase-multitenant/issues/23) | Prisma: add Auth.js models (Account, Session, VerificationToken) + User.role/emailVerified/image | open | auth | Auth.js Integration | 003-authjs-integration | US2 |
 | [#24](https://github.com/supabase-multitenant/supabase-multitenant/issues/24) | Implement Auth.js config (providers, adapter, callbacks, session strategy) | open | auth | Auth.js Integration | 003-authjs-integration | US2 |

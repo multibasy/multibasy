@@ -1,5 +1,5 @@
 [Unit]
-Description=Run the Supabase Multitenant health checks every 5 minutes
+Description=Run the MultiBasy health checks every 5 minutes
 
 [Timer]
 OnBootSec=5min

@@ -20,9 +20,9 @@ import {
 } from '../src/lib/paths'
 
 describe('product identity constants', () => {
-  it('uses the canonical supabase-multitenant slug', () => {
+  it('shows the product name and keeps the internal slug', () => {
     expect(PRODUCT_SLUG).toBe('supabase-multitenant')
-    expect(PRODUCT_NAME).toBe('Supabase Multitenant')
+    expect(PRODUCT_NAME).toBe('MultiBasy')
   })
 
   it('names containers/network consistently with the slug', () => {

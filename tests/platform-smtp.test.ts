@@ -18,7 +18,7 @@ describe('platformSmtpEnv', () => {
       SMTP_USER: 'apikey',
       SMTP_PASS: 's3cret',
       SMTP_ADMIN_EMAIL: 'no-reply@example.com',
-      SMTP_SENDER_NAME: 'Supabase',
+      SMTP_SENDER_NAME: 'MultiBasy',
     })
   })
 

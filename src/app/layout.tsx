@@ -15,13 +15,16 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Supabase Multitenant — Postgres for every team and every project",
+  title: "MultiBasy — one platform for your databases",
   description:
-    "Self-hosted platform: organizations, projects and a dedicated Supabase stack (Postgres, Auth, Storage, Realtime) per project.",
+    "Self-hosted platform: organizations, members and projects, each with its own isolated database stack.",
   icons: {
-    icon: '/supabase-multitenant-logo-transparent.png',
-    shortcut: '/supabase-multitenant-logo-transparent.png',
-    apple: '/supabase-multitenant-logo-transparent.png',
+    icon: [
+      { url: '/logo/multibasy-icon.svg', type: 'image/svg+xml' },
+      { url: '/logo/favicon-32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/logo/favicon-16.png', sizes: '16x16', type: 'image/png' },
+    ],
+    apple: '/logo/multibasy-icon-180.png',
   },
 };
 

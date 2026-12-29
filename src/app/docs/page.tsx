@@ -2,7 +2,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 
 export const metadata = {
-  title: 'Supabase Multitenant — Docs & Demo',
+  title: 'MultiBasy — Docs & Demo',
   description:
     'Self-host Supabase as your own Supabase.com-style cloud. One infrastructure, many isolated databases, with scalable multitenancy.',
 }
@@ -34,13 +34,13 @@ export default function DocsPage() {
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-3">
             <Image
-              src="/supabase-multitenant-logo-transparent.png"
-              alt="Supabase Multitenant"
+              src="/logo/multibasy-mark.svg"
+              alt="MultiBasy"
               width={36}
               height={36}
               className="object-contain"
             />
-            <span className="font-semibold tracking-tight">Supabase Multitenant</span>
+            <span className="font-semibold tracking-tight">MultiBasy</span>
           </Link>
           <nav className="flex items-center gap-4 text-sm">
             <a
@@ -50,7 +50,7 @@ export default function DocsPage() {
               Website
             </a>
             <a
-              href="https://github.com/supabase-multitenant/supabase-multitenant"
+              href="https://github.com/multibasy/multibasy"
               className="text-muted-foreground hover:text-foreground"
             >
               GitHub
@@ -69,14 +69,14 @@ export default function DocsPage() {
         {/* Hero */}
         <section className="container mx-auto px-4 py-20 text-center">
           <Image
-            src="/supabase-multitenant-logo-transparent.png"
-            alt="Supabase Multitenant Logo"
+            src="/logo/multibasy-mark.svg"
+            alt="MultiBasy Logo"
             width={104}
             height={104}
             className="mx-auto mb-6 object-contain"
             priority
           />
-          <h1 className="text-4xl md:text-5xl font-bold tracking-tight">Supabase Multitenant</h1>
+          <h1 className="text-4xl md:text-5xl font-bold tracking-tight">MultiBasy</h1>
           <p className="mx-auto mt-4 max-w-2xl text-lg text-muted-foreground">
             Self-host Supabase as your own Supabase.com-style cloud \u2014 one infrastructure, many
             isolated databases, with scalable multitenancy.
@@ -89,7 +89,7 @@ export default function DocsPage() {
               Get Started
             </Link>
             <a
-              href="https://github.com/supabase-multitenant/supabase-multitenant"
+              href="https://github.com/multibasy/multibasy"
               className="rounded-md border border-zinc-700 px-5 py-2.5 font-medium text-zinc-200 hover:bg-zinc-800"
             >
               GitHub
@@ -103,7 +103,7 @@ export default function DocsPage() {
             <div className="overflow-hidden rounded-xl border border-zinc-800 bg-card p-2 shadow-2xl shadow-black/40">
               <Image
                 src="/demo_page_dashboard-smt.png"
-                alt="Supabase Multitenant dashboard demo"
+                alt="MultiBasy dashboard demo"
                 width={1519}
                 height={947}
                 priority
@@ -155,7 +155,7 @@ export default function DocsPage() {
               Website
             </a>{' '}\u00b7{' '}
             <a
-              href="https://github.com/supabase-multitenant/supabase-multitenant"
+              href="https://github.com/multibasy/multibasy"
               className="hover:text-foreground"
             >
               GitHub

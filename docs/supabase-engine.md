@@ -1,13 +1,13 @@
 <div align="center">
   <a href="https://supabase-multitenant.github.io">
-    <img src="../public/supabase-multitenant-logo-transparent.png" alt="Supabase Multitenant Logo" width="160" />
+    <img src="../public/logo/multibasy-mark.svg" alt="MultiBasy Logo" width="160" />
   </a>
-  <h1>Supabase Multitenant</h1>
+  <h1>MultiBasy</h1>
   <p><strong>Self-host Supabase as your own Supabase.com-style cloud — 1 infrastructure, many isolated databases.</strong></p>
 
   <p>
     <a href="https://supabase-multitenant.github.io">🌐 Website</a> ·
-    <a href="https://github.com/supabase-multitenant/supabase-multitenant">GitHub</a> ·
+    <a href="https://github.com/multibasy/multibasy">GitHub</a> ·
     <a href="../docs/SELF-HOSTING.md">Self-host</a> ·
     <a href="../docs/TESTING.md">Docs</a>
   </p>
@@ -21,7 +21,7 @@
 
 ---
 
-**Supabase Multitenant** is your own **Supabase.com, on your own servers**. One control plane — and every project you create spins up its own **fully isolated Supabase stack** (Postgres, Auth, API, Storage, Realtime, Studio).
+**MultiBasy** is your own **Supabase.com, on your own servers**. One control plane — and every project you create spins up its own **fully isolated Supabase stack** (Postgres, Auth, API, Storage, Realtime, Studio).
 
 The whole idea in one line: **1 infrastructure, many isolated databases.**
 
@@ -43,7 +43,7 @@ The shortest path to a running panel — no YAML, no manual Postgres setup, no T
 That **pulls the published image** (`webboxes/supabase-multitenant:latest`), starts a control-plane **Postgres**, brings up the **panel**, runs the migrations (the image does this on boot), and prints:
 
 ```
-✅ Supabase Multitenant is up at http://localhost:3000
+✅ MultiBasy is up at http://localhost:3000
 ```
 
 Open `http://localhost:3000`, register the first (admin) account, then **Create Project** to spin up your first isolated Supabase stack.
@@ -92,7 +92,7 @@ docker run --rm -p 3000:3000 \
 
 - [Screenshots](#screenshots)
 - [Easy start](#easy-start-one-command)
-- [Why Supabase Multitenant?](#why-supabase-multitenant)
+- [Why MultiBasy?](#why-supabase-multitenant)
 - [Features](#features)
 - [Deploy with Coolify (self-hosted)](#deploy-with-coolify-self-hosted)
 - [Quick Start](#quick-start)
@@ -106,9 +106,9 @@ docker run --rm -p 3000:3000 \
 
 ---
 
-## Why Supabase Multitenant?
+## Why MultiBasy?
 
-If you're looking to **self-host Supabase** without the complexity of managing Docker Compose files, Traefik configurations, and SSL certificates manually, Supabase Multitenant gives you a single platform to run many isolated Supabase databases on infrastructure you control:
+If you're looking to **self-host Supabase** without the complexity of managing Docker Compose files, Traefik configurations, and SSL certificates manually, MultiBasy gives you a single platform to run many isolated Supabase databases on infrastructure you control:
 
 - **Single-command deployment** for production environments
 - **Multi-project management** from a unified dashboard — true multitenancy
@@ -137,7 +137,7 @@ Perfect for agencies, development teams, and organizations that need to manage m
 
 ## Deploy with Coolify (self-hosted)
 
-Supabase Multitenant ships as a **one-click service** for [Coolify](https://coolify.io), so you can self-host it in a couple of clicks — no YAML editing, no manual Traefik or SSL config.
+MultiBasy ships as a **one-click service** for [Coolify](https://coolify.io), so you can self-host it in a couple of clicks — no YAML editing, no manual Traefik or SSL config.
 
 First you need a server with Docker and Coolify installed:
 
@@ -148,7 +148,7 @@ curl -fsSL https://cdn.coollabs.io/coolify/install.sh | bash
 Then, from your Coolify dashboard:
 
 1. Click **Add Service**.
-2. Search for **Supabase Multitenant** → click **Deploy**.
+2. Search for **MultiBasy** → click **Deploy**.
 3. Coolify provisions a Postgres instance plus the panel, injects secure credentials, assigns a domain, and serves it over **HTTPS** through Coolify's built-in Traefik proxy.
 4. Open the panel URL, create your admin account, click **Initialize**, then **Create Project** to spin up your first isolated Supabase stack.
 
@@ -162,7 +162,7 @@ That's the multi-tenant bit: **one control plane, and every "Create Project" run
 
 ### Production Deployment
 
-Deploy Supabase Multitenant on any fresh Linux server (Ubuntu 22.04+, Debian 11+):
+Deploy MultiBasy on any fresh Linux server (Ubuntu 22.04+, Debian 11+):
 
 ```bash
 curl -sSL https://supabase-multitenant.github.io/get | sh
@@ -175,7 +175,7 @@ The installation script will:
 1. Install Docker if not present
 2. Configure Traefik reverse proxy with automatic HTTPS
 3. Deploy PostgreSQL database
-4. Launch the Supabase Multitenant application
+4. Launch the MultiBasy application
 5. Generate secure passwords automatically
 
 After installation, access `http://YOUR_SERVER_IP:3000` to create your admin account.
@@ -186,7 +186,7 @@ For local development setup, see the [Testing Guide](TESTING.md).
 
 ```bash
 # Clone repository
-git clone https://github.com/supabase-multitenant/supabase-multitenant.git
+git clone https://github.com/multibasy/multibasy.git
 cd supabase-multitenant
 
 # Install dependencies
@@ -241,7 +241,7 @@ To use a custom domain for your Supabase project, follow these steps:
 #### Prerequisites
 
 - A domain you own with access to DNS settings
-- Your Supabase Multitenant server's public IP address
+- Your MultiBasy server's public IP address
 
 #### Step 1: Configure DNS Records
 
@@ -254,7 +254,7 @@ Add the following DNS records pointing to your server's IP:
 
 > **Note:** Replace `api.example.com` with your chosen domain and `YOUR_SERVER_IP` with your server's public IP address.
 
-#### Step 2: Configure Domain in Supabase Multitenant
+#### Step 2: Configure Domain in MultiBasy
 
 1. Go to **Dashboard** → Select your project → Click **Configure**
 2. Find the **Custom Domain Configuration** section at the top
@@ -283,7 +283,7 @@ After configuration, your Supabase services will be available at:
 
 ### Panel Domain Configuration
 
-You can also set up a custom domain for the Supabase Multitenant dashboard itself:
+You can also set up a custom domain for the MultiBasy dashboard itself:
 
 1. Go to **Dashboard** → Click **Settings** (gear icon in header)
 2. In the **Panel Domain** section, enter your domain (e.g., `panel.example.com`)
@@ -298,7 +298,7 @@ After configuration:
 
 ## Uninstallation
 
-To completely remove Supabase Multitenant from your server, follow these steps:
+To completely remove MultiBasy from your server, follow these steps:
 
 1. **Stop and remove containers**:
    ```bash
@@ -357,7 +357,7 @@ supabase-multitenant/
 | `TRAEFIK_ACME_EMAIL` | Let's Encrypt notification email | `admin@example.com` |
 | `DATA_PATH` | Data storage directory | `/etc/supabase-multitenant` |
 | `SUPABASE_MULTITENANT_MODE` | `production` (Docker) or `development` | `development` |
-| `APP_NAME` | Application display name | `Supabase Multitenant` |
+| `APP_NAME` | Application display name | `MultiBasy` |
 
 ---
 

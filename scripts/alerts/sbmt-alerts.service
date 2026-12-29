@@ -1,5 +1,5 @@
 [Unit]
-Description=Supabase Multitenant health checks (dry run)
+Description=MultiBasy health checks (dry run)
 
 [Service]
 Type=oneshot

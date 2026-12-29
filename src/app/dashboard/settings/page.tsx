@@ -115,8 +115,8 @@ export default function SettingsPage() {
                 <div className="container mx-auto px-4 py-4 flex justify-between items-center">
                     <div className="flex items-center gap-3">
                         <Image
-                            src="/supabase-multitenant-logo-transparent.png"
-                            alt="Supabase Multitenant"
+                            src="/logo/multibasy-mark.svg"
+                            alt="MultiBasy"
                             width={150}
                             height={150}
                             className="object-contain"
@@ -133,7 +133,7 @@ export default function SettingsPage() {
                     <div className="mb-8">
                         <h2 className="text-3xl font-bold mb-2">Panel Settings</h2>
                         <p className="text-muted-foreground">
-                            Configure your Supabase Multitenant dashboard settings
+                            Configure your MultiBasy dashboard settings
                         </p>
                     </div>
 
@@ -155,7 +155,7 @@ export default function SettingsPage() {
                             <CardHeader>
                                 <CardTitle>🌐 Panel Domain</CardTitle>
                                 <CardDescription>
-                                    Configure a custom domain for accessing this Supabase Multitenant dashboard.
+                                    Configure a custom domain for accessing this MultiBasy dashboard.
                                     Traefik will automatically provision SSL certificates via Let&apos;s Encrypt.
                                 </CardDescription>
                             </CardHeader>
@@ -191,7 +191,7 @@ export default function SettingsPage() {
                                             )}
                                         </div>
                                         <p className="text-xs text-muted-foreground">
-                                            Enter the domain you want to use for this Supabase Multitenant dashboard (without https://)
+                                            Enter the domain you want to use for this MultiBasy dashboard (without https://)
                                         </p>
                                     </div>
 
@@ -238,7 +238,7 @@ export default function SettingsPage() {
                             <CardHeader>
                                 <CardTitle>📌 Access Information</CardTitle>
                                 <CardDescription>
-                                    Current ways to access your Supabase Multitenant dashboard
+                                    Current ways to access your MultiBasy dashboard
                                 </CardDescription>
                             </CardHeader>
                             <CardContent>

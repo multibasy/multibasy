@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare a Supabase Multitenant project with a copy of it, and say exactly what differs.
+"""Compare a MultiBasy project with a copy of it, and say exactly what differs.
 
 The migration verification harness (#97, spec 009 US3): given a SOURCE and a TARGET — each a panel
 project (id or slug) or a Postgres DSN — it collects the facts a migration must preserve, compares
@@ -28,7 +28,7 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_PANEL = 'https://fmhych0pt0irtksig4kciewg.213.47.80.26.sslip.io'
+DEFAULT_PANEL = 'https://db.webboxes.ai'
 TOKEN_FILE = '/home/z370n/.secure-upload/platform-api-token.txt'
 SCHEMAS = ('public', 'auth', 'storage')
 

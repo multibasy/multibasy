@@ -63,8 +63,8 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 | Vault | Works | secret created as `postgres` |
 | Migrations with the official CLI | Works | `supabase db push` and `migration list --db-url`, CLI 3.8.0, from this host |
 | Pooler, session and transaction mode | Partly | TLS, on this host only (owner's limit); named prepared statements fail in transaction mode (spec 014) |
-| Direct connection from outside | Missing | no public port (owner's decision), [#164](https://github.com/supabase-multitenant/supabase-multitenant/issues/164) |
-| Postgres settings, network restrictions, SSL enforcement | Missing | [#157](https://github.com/supabase-multitenant/supabase-multitenant/issues/157) |
+| Direct connection from outside | Missing | no public port (owner's decision), [#164](https://github.com/multibasy/multibasy/issues/164) |
+| Postgres settings, network restrictions, SSL enforcement | Missing | [#157](https://github.com/multibasy/multibasy/issues/157) |
 
 ## Storage
 
@@ -105,17 +105,17 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 | Backups: daily, now, download, restore, import | Works | issue #127 acceptance run |
 | Point-in-time recovery | Works | from the Backups page: restore in place to a moment, both back and forward again; the replaced data directory is kept. Stored files are not restored, as on Cloud (test VM, 2026-12-30) |
 | Copy of backups outside the host | Postponed | owner, 2026-12-29 |
-| Pause and resume | Partly | works; a paused host does not say it is paused, [#126](https://github.com/supabase-multitenant/supabase-multitenant/issues/126) |
+| Pause and resume | Partly | works; a paused host does not say it is paused, [#126](https://github.com/multibasy/multibasy/issues/126) |
 | Logs explorer | Partly | panel page with service, severity, search; no Studio explorer, no log drains |
 | Usage and reports | Partly | panel usage page; no history graphs, no metrics endpoint |
 | Compute size per project | Missing | fixed caps at creation; upgrade route changes them, no page |
 | Version upgrade | Partly | route with automatic rollback (spec 014), no page |
 | Custom domains | Not checked | page exists; needs a real domain |
-| Audit log | Partly | recorded and served by API, [#159](https://github.com/supabase-multitenant/supabase-multitenant/issues/159) |
+| Audit log | Partly | recorded and served by API, [#159](https://github.com/multibasy/multibasy/issues/159) |
 | Panel sign-in: MFA, SAML | Missing | password, Google, GitHub |
 | Management API (`api.supabase.com` compatible) | Missing | our `/api/platform` has its own shape |
 | MCP server | Partly | Studio's `/api/mcp` lists tools inside the project network; no way in from outside |
-| Branching | Missing | [#158](https://github.com/supabase-multitenant/supabase-multitenant/issues/158) |
+| Branching | Missing | [#158](https://github.com/multibasy/multibasy/issues/158) |
 | Read replicas | Missing | on one server a replica shares the same disk and CPUs: no protection, little speed |
 | Billing, plans, multiple regions | Out of scope | self-hosted, one host |
 

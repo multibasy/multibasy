@@ -41,7 +41,7 @@ export function panelMailConfig(env: Record<string, string | undefined> = proces
     user,
     pass,
     from,
-    senderName: env.PLATFORM_SMTP_SENDER_NAME?.trim() || 'Supabase Multitenant',
+    senderName: env.PLATFORM_SMTP_SENDER_NAME?.trim() || 'MultiBasy',
   }
 }
 
@@ -100,7 +100,7 @@ export async function sendInvitationMail(input: {
   inviterEmail: string
   env?: Record<string, string | undefined>
 }): Promise<SentMail> {
-  const subject = `You are invited to ${input.organizationName}`
+  const subject = `You are invited to ${input.organizationName} on MultiBasy`
   const text = [
     `${input.inviterEmail} invited you to join ${input.organizationName}.`,
     '',
@@ -127,7 +127,7 @@ export async function sendPasswordResetMail(input: {
   resetUrl: string
   env?: Record<string, string | undefined>
 }): Promise<SentMail> {
-  const subject = 'Reset your password'
+  const subject = 'Reset your MultiBasy password'
   const text = [
     'Someone asked to reset the password for this address.',
     '',
@@ -168,6 +168,6 @@ function escapeHtml(value: string): string {
 function wrap(body: string): string {
   return `<div style="max-width:560px;margin:0 auto;padding:24px;font-family:system-ui,-apple-system,Segoe UI,sans-serif;line-height:1.5;color:#1f2937">
   ${body}
-  <p class="muted" style="color:#6b7280;font-size:13px">Supabase Multitenant</p>
+  <p class="muted" style="color:#6b7280;font-size:13px">MultiBasy</p>
 </div>`
 }

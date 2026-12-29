@@ -242,7 +242,7 @@ export default function LoginPage() {
         </div>
 
         <p className="mx-auto max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
-          Self-hosted Supabase Multitenant — each project runs its own isolated stack.
+          Each project runs its own isolated stack. An independent project, not affiliated with Supabase or PocketBase.
         </p>
       </div>
 
@@ -264,7 +264,7 @@ export default function LoginPage() {
           </p>
           <footer className="mt-6 flex items-center gap-3">
             <span className="h-9 w-9 rounded-full bg-gradient-to-br from-brand to-brand-strong" />
-            <span className="text-sm text-muted-foreground">Supabase Multitenant</span>
+            <span className="text-sm text-muted-foreground">MultiBasy</span>
           </footer>
         </blockquote>
       </div>

@@ -1,6 +1,6 @@
-# Supabase Multitenant - Testing Guide
+# MultiBasy - Testing Guide
 
-This document describes how to test Supabase Multitenant in different environments.
+This document describes how to test MultiBasy in different environments.
 
 ---
 
@@ -142,7 +142,7 @@ curl -sSL https://get.docker.com | sh
 apt update && apt install -y git
 
 # 4. Clone repository
-git clone https://github.com/supabase-multitenant/supabase-multitenant.git /opt/supabase-multitenant
+git clone https://github.com/multibasy/multibasy.git /opt/supabase-multitenant
 cd /opt/supabase-multitenant
 
 # 5. Build image on server
@@ -171,7 +171,7 @@ NEXTAUTH_URL=http://${SERVER_IP}:3000
 DATA_PATH=/etc/supabase-multitenant
 TRAEFIK_ACME_EMAIL=admin@example.com
 SUPABASE_CORE_REPO_URL=https://github.com/supabase/supabase
-APP_NAME=Supabase Multitenant
+APP_NAME=MultiBasy
 APP_URL=http://${SERVER_IP}:3000
 EOF
 

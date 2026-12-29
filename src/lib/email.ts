@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from './paths'
 import nodemailer from 'nodemailer'
 
 const transporter = nodemailer.createTransport({
@@ -16,11 +17,11 @@ export async function sendPasswordResetEmail(email: string, resetToken: string) 
   const mailOptions = {
     from: process.env.SMTP_USER,
     to: email,
-    subject: `Password Reset - ${process.env.APP_NAME}`,
+    subject: `Password Reset - ${PRODUCT_NAME}`,
     html: `
       <div style="max-width: 600px; margin: 0 auto; padding: 20px; font-family: Arial, sans-serif;">
         <h1 style="color: #006239;">Password Reset Request</h1>
-        <p>You requested a password reset for your ${process.env.APP_NAME} account.</p>
+        <p>You requested a password reset for your ${PRODUCT_NAME} account.</p>
         <p>Click the link below to reset your password:</p>
         <a href="${resetUrl}" style="background-color: #006239; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Reset Password</a>
         <p style="margin-top: 20px; color: #666;">This link will expire in 1 hour.</p>
@@ -38,11 +39,11 @@ export async function sendTeamInviteEmail(email: string, inviterName: string) {
   const mailOptions = {
     from: process.env.SMTP_USER,
     to: email,
-    subject: `Team Invitation - ${process.env.APP_NAME}`,
+    subject: `Team Invitation - ${PRODUCT_NAME}`,
     html: `
       <div style="max-width: 600px; margin: 0 auto; padding: 20px; font-family: Arial, sans-serif;">
         <h1 style="color: #006239;">Team Invitation</h1>
-        <p>${inviterName} has invited you to join their team on ${process.env.APP_NAME}.</p>
+        <p>${inviterName} has invited you to join their team on ${PRODUCT_NAME}.</p>
         <p>Click the link below to accept the invitation:</p>
         <a href="${inviteUrl}" style="background-color: #006239; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Join Team</a>
         <p style="margin-top: 20px; color: #666;">If you don't want to join this team, please ignore this email.</p>

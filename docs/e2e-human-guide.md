@@ -9,9 +9,9 @@ the page you are looking at.
 
 ## Before you start
 
-- **Panel:** https://fmhych0pt0irtksig4kciewg.213.47.80.26.sslip.io/auth/login
-- **Account:** the platform owner (`webboxes.com@gmail.com`) — the password is in the pinned
-  "Supabase Multitenant — test logins" message. Alice's account works for everything except the
+- **Panel:** https://db.webboxes.ai/auth/login
+- **Account:** the platform owner (`owner@example.com`) — the password is in the pinned
+  "MultiBasy — test logins" message. Alice's account works for everything except the
   system view and is the better test: she is an ordinary organization admin.
 - **If a page misbehaves, reload it once before reporting.** Studio keeps the state from the moment
   the page was loaded, so a page opened before a server-side fix can still show a spinner that no

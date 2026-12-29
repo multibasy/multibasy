@@ -1,6 +1,6 @@
 # Self-hosting with Coolify
 
-Supabase Multitenant is designed to be easy to self-host. The friendliest path is a
+MultiBasy is designed to be easy to self-host. The friendliest path is a
 **one-click deploy on [Coolify](https://coolify.io)** — no YAML editing, no manual
 Traefik or SSL configuration. This guide covers the one-click path, a manual
 Coolify import, and the panel image itself.
@@ -33,10 +33,10 @@ curl -fsSL https://cdn.coollabs.io/coolify/install.sh | bash
 
 Then open the Coolify dashboard at the URL it prints.
 
-### 2. Deploy Supabase Multitenant
+### 2. Deploy MultiBasy
 
 1. Click **Add Service**.
-2. Search for **Supabase Multitenant** → click **Deploy**.
+2. Search for **MultiBasy** → click **Deploy**.
 3. Coolify provisions:
    - a **Postgres** instance (`db`) for control-plane metadata,
    - the **panel** container, pulling `webboxes/supabase-multitenant`,

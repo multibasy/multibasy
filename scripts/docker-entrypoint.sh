@@ -4,7 +4,7 @@ set -e
 # Wait for the database to be ready
 # (Optional: we can rely on Docker Compose healthcheck, but a quick check here is good)
 
-echo "Starting Supabase Multitenant..."
+echo "Starting MultiBasy..."
 
 if [ -z "$DATABASE_URL" ]; then
   echo "Error: DATABASE_URL is not set."

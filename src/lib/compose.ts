@@ -1,5 +1,5 @@
 /**
- * Compose namespacing for Supabase Multitenant projects.
+ * Compose namespacing for MultiBasy projects.
  *
  * Every container in a generated project stack must carry the project slug in its
  * `container_name`, otherwise two projects collide on the same global Docker name

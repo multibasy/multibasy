@@ -9,7 +9,7 @@ import {
 } from './paths'
 
 /**
- * Traefik dynamic configuration generator for Supabase Multitenant projects
+ * Traefik dynamic configuration generator for MultiBasy projects
  * Creates routing rules for each project's custom domain
  */
 
@@ -286,7 +286,7 @@ export async function getCertificateInfo(
 }
 
 /**
- * Build the Traefik routing YAML for the Supabase Multitenant panel itself.
+ * Build the Traefik routing YAML for the MultiBasy panel itself.
  * Pure function: does not touch the filesystem.
  */
 export function buildPanelTraefikConfig(domain: string): string {
@@ -389,9 +389,9 @@ http:
 }
 
 /**
- * Generate Traefik routing configuration for the Supabase Multitenant panel
+ * Generate Traefik routing configuration for the MultiBasy panel
  *//**
- * Generate Traefik routing configuration for the Supabase Multitenant panel
+ * Generate Traefik routing configuration for the MultiBasy panel
  */
 export async function generatePanelTraefikConfig(domain: string): Promise<void> {
   const traefikConfig = buildPanelTraefikConfig(domain)

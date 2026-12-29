@@ -6,7 +6,7 @@
 
 ## Context
 
-The purpose of Supabase Multitenant is to reproduce the **Supabase Cloud** operating model on
+The purpose of MultiBasy is to reproduce the **Supabase Cloud** operating model on
 hardware we own:
 
 > One infrastructure, many isolated databases. The platform is stood up **once**. Each new project

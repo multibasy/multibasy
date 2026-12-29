@@ -33,7 +33,7 @@ export function platformSmtpEnv(env: SmtpEnv = process.env): Record<string, stri
     SMTP_USER: user,
     SMTP_PASS: pass,
     SMTP_ADMIN_EMAIL: from,
-    SMTP_SENDER_NAME: env.PLATFORM_SMTP_SENDER_NAME?.trim() || 'Supabase',
+    SMTP_SENDER_NAME: env.PLATFORM_SMTP_SENDER_NAME?.trim() || 'MultiBasy',
   }
 }
 

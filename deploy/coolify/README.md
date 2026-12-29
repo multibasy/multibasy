@@ -1,6 +1,6 @@
-# Coolify 1-Click Deploy — Supabase Multitenant
+# Coolify 1-Click Deploy — MultiBasy
 
-This directory contains everything needed to submit **Supabase Multitenant** as a
+This directory contains everything needed to submit **MultiBasy** as a
 one-click deploy service in Coolify.
 
 ## Files

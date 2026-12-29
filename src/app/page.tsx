@@ -5,7 +5,7 @@ import { getSessionUser } from '@/lib/auth'
 import { BrandMark } from '@/components/brand'
 
 export const metadata = {
-  title: 'Supabase Multitenant — Postgres for every team and every project',
+  title: 'MultiBasy — one platform for your databases',
   description:
     'Spin up organizations, invite your team and give each project a dedicated Postgres database with auth, storage, realtime and edge functions.',
 }
@@ -176,7 +176,7 @@ create policy "members read own org projects"
       </main>
 
       <footer className="mx-auto max-w-6xl px-5 py-10 text-sm text-muted-foreground">
-        © 2026 Supabase Multitenant — self-hosted Supabase, one isolated stack per project.
+        © 2026 MultiBasy — an independent project, not affiliated with or endorsed by Supabase or PocketBase.
       </footer>
     </div>
   )

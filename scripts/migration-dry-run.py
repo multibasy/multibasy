@@ -31,7 +31,7 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_PANEL = 'https://fmhych0pt0irtksig4kciewg.213.47.80.26.sslip.io'
+DEFAULT_PANEL = 'https://db.webboxes.ai'
 TOKEN_FILE = '/home/z370n/.secure-upload/platform-api-token.txt'
 
 steps: list[tuple[str, bool, str, float]] = []

@@ -175,8 +175,8 @@ export default function DashboardPage() {
         <div className="container mx-auto px-4 py-4 flex justify-between items-center">
           <div className="flex items-center gap-3">
             <Image
-              src="/supabase-multitenant-logo-transparent.png"
-              alt="Supabase Multitenant"
+              src="/logo/multibasy-mark.svg"
+              alt="MultiBasy"
               width={150}
               height={150}
               className="object-contain"
@@ -205,7 +205,7 @@ export default function DashboardPage() {
           <div className="flex flex-col items-center justify-center min-h-[400px] text-center">
             <Card className="w-full max-w-md">
               <CardHeader>
-                <CardTitle>Welcome to Supabase Multitenant</CardTitle>
+                <CardTitle>Welcome to MultiBasy</CardTitle>
                 <CardDescription>
                   Initialize your workspace to get started with managing Supabase projects
                 </CardDescription>

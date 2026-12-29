@@ -1,7 +1,7 @@
 /**
  * The shared infrastructure plane (ADR-0003).
  *
- * Supabase Multitenant exists to reproduce the Supabase Cloud model: the platform is stood up
+ * MultiBasy exists to reproduce the Supabase Cloud model: the platform is stood up
  * **once** and each new project adds only a database plus the services that are physically bound
  * to it. The inherited fork design instead copied the entire self-hosted stack per project —
  * including the gateway and the dashboard, which are precisely what the product promises to run

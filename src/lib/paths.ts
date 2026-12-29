@@ -5,13 +5,13 @@ import * as path from 'path'
  *
  * `supabase-multitenant` is the canonical, machine-safe slug used across
  * filesystem paths, Docker container/network names, the Docker image name,
- * and the docker-compose project name. `Supabase Multitenant` is the
+ * and the docker-compose project name. `MultiBasy` is the
  * human-readable product name.
  *
  * Keeping these in one place means a future rename only needs to happen here.
  */
 export const PRODUCT_SLUG = 'supabase-multitenant'
-export const PRODUCT_NAME = 'Supabase Multitenant'
+export const PRODUCT_NAME = 'MultiBasy'
 
 /**
  * Docker container names. These must match the values referenced in

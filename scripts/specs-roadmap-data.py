@@ -29,7 +29,7 @@ PAGE = SPECS / "000-wayfinding" / "visual-roadmap-all-specs" / "index.html"
 START = '<script id="roadmap-data" type="application/json">'
 END = "</script>"
 
-PRODUCT = "Supabase Multitenant"
+PRODUCT = "MultiBasy"
 SUBTITLE = "every milestone spec, its user stories, and what is actually built"
 
 AREAS = [

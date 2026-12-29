@@ -41,7 +41,7 @@ def resolve(email):
     return sql(f"select id from users where email='{email}'")[0]
 
 
-A_EMAIL = 'webboxes.com@gmail.com'      # owns Atlas Labs, org202
+A_EMAIL = 'owner@example.com'      # owns Atlas Labs, org202
 B_EMAIL = 'teammate@webboxes.com'       # owns Usecase Check, nothing else
 A_ID, B_ID = resolve(A_EMAIL), resolve(B_EMAIL)
 
