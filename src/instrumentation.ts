@@ -35,6 +35,13 @@ export async function register(): Promise<void> {
     }
 
     try {
+      const { reconcile } = await import('./lib/engines/pocketbase')
+      void Promise.resolve(reconcile()).catch((error) => console.error(`[instrumentation] PocketBase projects were not reconciled: ${error instanceof Error ? error.message : error}`))
+    } catch (error) {
+      console.error(`[instrumentation] PocketBase engine did not start: ${error instanceof Error ? error.message : error}`)
+    }
+
+    try {
       // A redeploy brings a new image; the relay follows it.
       const { syncMailRelay } = await import('./lib/mail-relay')
       void syncMailRelay()

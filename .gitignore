@@ -108,3 +108,6 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+
+# engine state of a local panel
+/shared/
