@@ -1,0 +1,150 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createProxy } from '../router/proxy.mjs'
+
+const listen = (server, port = 0) => new Promise((r) => server.listen(port, '127.0.0.1', () => r(server)))
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const until = async (check, ms = 3000) => { const t = Date.now(); while (!check()) { assert.ok(Date.now() - t < ms, 'timed out'); await sleep(10) } }
+
+// A pretend project: a controller and an upstream that only listens while "running".
+async function setup(t, { route = {}, running = false, stopMs = 0 } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'proxy-'))
+  const actions = []
+  let upstream = null
+  let port = 0
+  const up = async () => {
+    upstream = http.createServer((req, res) => {
+      if (req.url === '/stream') { res.writeHead(200); res.write('open\n'); return }
+      let body = ''
+      req.on('data', (c) => (body += c))
+      req.on('end', () => res.end(`${req.method} ${req.url} ${body}`))
+    })
+    await listen(upstream, port)
+    port = upstream.address().port
+  }
+  const down = async () => {
+    if (!upstream) return
+    const gone = new Promise((r) => upstream.close(r))
+    upstream.closeAllConnections()
+    await gone
+    upstream = null
+  }
+  await up(); await down() // reserve a port
+  if (running) await up()
+  const controller = await listen(http.createServer(async (req, res) => {
+    const [, action] = req.url.split('/')
+    actions.push(action)
+    if (action === 'start' && !upstream) await up()
+    if (action === 'stop') { await sleep(stopMs); await down(); actions.push('stopped') }
+    res.end(JSON.stringify({ running: Boolean(upstream) }))
+  }))
+  const routesFile = join(dir, 'routes.json')
+  const statusFile = join(dir, 'status.json')
+  const write = (patch = {}) => writeFileSync(routesFile, JSON.stringify({ projects: [{ container: 'p-pb', hosts: ['p.test'], idleMinutes: 1, ...route, ...patch }] }))
+  write()
+  const proxy = await listen(createProxy({
+    routesFile, statusFile, controller: `http://127.0.0.1:${controller.address().port}`,
+    upstream: () => ({ host: '127.0.0.1', port }), tickMs: 20, minute: 200, log: () => {},
+  }))
+  t.after(async () => {
+    proxy.closeAllConnections(); proxy.close(); controller.close(); await down()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const request = (path = '/', { method = 'GET', host = 'p.test', body } = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: proxy.address().port, path, method, headers: { host }, agent: false }, (res) => {
+      let text = ''
+      res.on('data', (c) => (text += c))
+      res.on('end', () => resolve([res.statusCode, text]))
+    })
+    req.on('error', reject)
+    req.end(body)
+  })
+  const stream = () => new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port: proxy.address().port, path: '/stream', headers: { host: 'p.test' }, agent: false }, (res) => res.once('data', () => resolve(req)))
+  })
+  return { request, stream, actions, write, down, statusFile, routesFile }
+}
+
+test('the first request starts the project and its body arrives whole', async (t) => {
+  const { request, actions } = await setup(t)
+  assert.deepEqual(await request('/a', { method: 'POST', body: 'hello' }), [200, 'POST /a hello'])
+  assert.equal(actions.filter((a) => a === 'start').length, 1)
+})
+
+test('many requests at once start it once', async (t) => {
+  const { request, actions } = await setup(t)
+  const answers = await Promise.all(Array.from({ length: 20 }, () => request()))
+  assert.ok(answers.every(([s]) => s === 200))
+  assert.equal(actions.filter((a) => a === 'start').length, 1)
+})
+
+test('it stops after the quiet period and wakes again', async (t) => {
+  const { request, actions } = await setup(t)
+  await request()
+  await until(() => actions.includes('stopped'))
+  assert.equal((await request())[0], 200)
+})
+
+test('a request arriving while a stop is under way is not dropped', async (t) => {
+  const { request, actions } = await setup(t, { stopMs: 300 })
+  await request()
+  await until(() => actions.includes('stop'))
+  assert.ok(!actions.includes('stopped'))
+  const late = await Promise.all([request('/late1'), request('/late2', { method: 'POST', body: 'x' })])
+  assert.deepEqual(late, [[200, 'GET /late1 '], [200, 'POST /late2 x']])
+  assert.deepEqual(actions.filter((a) => a !== 'inspect'), ['start', 'stop', 'stopped', 'start'])
+})
+
+test('an open stream keeps it awake; closing it lets it sleep', async (t) => {
+  const { stream, actions } = await setup(t)
+  const open = await stream()
+  await sleep(600)
+  assert.ok(!actions.includes('stop'))
+  open.destroy()
+  await until(() => actions.includes('stopped'))
+})
+
+test('idle 0 means never sleep, and it is brought up without a request', async (t) => {
+  const { actions } = await setup(t, { route: { idleMinutes: 0 } })
+  await until(() => actions.includes('start'))
+  await sleep(600)
+  assert.ok(!actions.includes('stop'))
+})
+
+test('a project already running is adopted and later put to sleep', async (t) => {
+  const { actions } = await setup(t, { running: true })
+  await until(() => actions.includes('stopped'))
+  assert.ok(!actions.includes('start'))
+})
+
+test('a container stopped behind its back is started again for the next request', async (t) => {
+  const { request, down, actions } = await setup(t, { route: { idleMinutes: 0 } })
+  await request()
+  await down()
+  assert.deepEqual(await request('/b', { method: 'POST', body: 'kept' }), [200, 'POST /b kept'])
+  assert.equal(actions.filter((a) => a === 'start').length, 2)
+})
+
+test('paused projects are stopped and not woken; unknown hosts get 404', async (t) => {
+  const { request, write, actions } = await setup(t)
+  await request()
+  await sleep(30)
+  write({ paused: true })
+  await until(() => actions.includes('stopped'))
+  assert.equal((await request())[0], 503)
+  assert.equal(actions.filter((a) => a === 'start').length, 1)
+  assert.equal((await request('/', { host: 'nobody.test' }))[0], 404)
+})
+
+test('a broken routes file keeps the last good one, and status is written', async (t) => {
+  const { request, routesFile, statusFile } = await setup(t)
+  await request()
+  writeFileSync(routesFile, '{ half')
+  await sleep(60)
+  assert.equal((await request())[0], 200)
+  assert.equal(JSON.parse(readFileSync(statusFile))['p-pb'].running, true)
+})

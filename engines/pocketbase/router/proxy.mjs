@@ -1,0 +1,214 @@
+// Faces the internet, holds no Docker socket. Routes by host name, asks the controller to start a
+// sleeping project, holds requests until it is healthy, and stops it after a quiet period.
+// It depends on the routes file and the controller only, so it keeps working while the panel is down.
+import http from 'node:http'
+import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+export const DEFAULT_IDLE_MINUTES = 60
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+export function createProxy({
+  routesFile,
+  statusFile = null,
+  controller = 'http://controller:8070',
+  upstream = (container) => ({ host: container, port: 8090 }),
+  tickMs = 1000,
+  startTimeoutMs = 60_000,
+  minute = 60_000,
+  log = (...a) => console.log(new Date().toISOString(), ...a),
+}) {
+  let hosts = new Map()
+  let routes = new Map() // container -> route
+  let loadedAt = 0
+  const state = new Map()
+
+  const get = (name) => {
+    if (!state.has(name)) state.set(name, { up: false, starting: null, stopping: null, inflight: 0, last: Date.now() })
+    return state.get(name)
+  }
+
+  const call = async (action, name) => {
+    const res = await fetch(`${controller}/${action}/${name}`, {
+      method: action === 'inspect' ? 'GET' : 'POST',
+      signal: AbortSignal.timeout(40_000),
+    })
+    if (!res.ok) throw new Error(`controller ${action}: HTTP ${res.status}`)
+    return res.json()
+  }
+
+  const healthy = (name) => new Promise((resolve) => {
+    const req = http.get({ ...upstream(name), path: '/api/health', timeout: 1000, agent: false }, (res) => {
+      res.resume()
+      resolve(res.statusCode === 200)
+    })
+    req.on('error', () => resolve(false))
+    req.on('timeout', () => req.destroy())
+  })
+
+  async function start(name) {
+    const t0 = Date.now()
+    await call('start', name)
+    while (!(await healthy(name))) {
+      if (Date.now() - t0 > startTimeoutMs) throw new Error('not healthy in time')
+      await sleep(50)
+    }
+    log('woke', name, `${Date.now() - t0}ms`)
+  }
+
+  async function ensure(name) {
+    const s = get(name)
+    // A stop that has begun is waited out, then the project is started again.
+    while (s.stopping) await s.stopping
+    if (s.up) return
+    s.starting ??= start(name)
+      .then(() => { s.up = true; s.last = Date.now() })
+      .finally(() => { s.starting = null })
+    await s.starting
+  }
+
+  // Running containers this process did not start (after a restart, or started by the panel).
+  async function adopt() {
+    for (const name of routes.keys()) {
+      const s = get(name)
+      if (s.starting || s.stopping) continue
+      try {
+        const { running } = await call('inspect', name)
+        if (running && !s.up && !s.starting && !s.stopping) { s.up = true; s.last = Date.now() }
+        if (!running && !s.starting) s.up = false
+      } catch (e) {
+        log('inspect failed', name, e.message)
+      }
+    }
+  }
+
+  function load() {
+    try {
+      const mtime = statSync(routesFile).mtimeMs
+      if (mtime === loadedAt) return false
+      const list = JSON.parse(readFileSync(routesFile, 'utf8')).projects
+      const nextHosts = new Map()
+      const nextRoutes = new Map()
+      for (const route of list) {
+        nextRoutes.set(route.container, route)
+        for (const host of route.hosts) nextHosts.set(host.toLowerCase(), route.container)
+      }
+      hosts = nextHosts
+      routes = nextRoutes
+      loadedAt = mtime
+      for (const name of state.keys()) if (!routes.has(name)) state.delete(name)
+      return true
+    } catch (e) {
+      log('routes not loaded, keeping the last good ones:', e.message)
+      return false
+    }
+  }
+
+  function reap() {
+    for (const [name, s] of state) {
+      const route = routes.get(name)
+      if (!route || !s.up || s.stopping || s.starting) continue
+      const idle = route.idleMinutes ?? DEFAULT_IDLE_MINUTES
+      const expired = idle > 0 && s.inflight === 0 && Date.now() - s.last >= idle * minute
+      if (!route.paused && !expired) continue
+      s.up = false
+      s.stopping = call('stop', name)
+        .then(() => log(route.paused ? 'paused' : 'slept', name))
+        .catch((e) => { s.up = true; s.last = Date.now(); log('stop failed', name, e.message) })
+        .finally(() => { s.stopping = null })
+    }
+  }
+
+  let written = ''
+  function report() {
+    if (!statusFile) return
+    const body = JSON.stringify(Object.fromEntries([...state].map(([name, s]) =>
+      [name, { running: s.up, lastActiveAt: new Date(s.last).toISOString() }])))
+    if (body === written) return
+    try {
+      writeFileSync(`${statusFile}.tmp`, body)
+      renameSync(`${statusFile}.tmp`, statusFile)
+      written = body
+    } catch (e) {
+      log('status not written:', e.message)
+    }
+  }
+
+  // Projects that never sleep are brought up without waiting for a request (after a reboot).
+  function wakeAlwaysOn() {
+    for (const [name, route] of routes) {
+      if (route.idleMinutes === 0 && !route.paused && !get(name).up) ensure(name).catch((e) => log('wake failed', name, e.message))
+    }
+  }
+
+  function send(req, res, name, retried) {
+    const s = get(name)
+    const up = http.request({ ...upstream(name), method: req.method, path: req.url, headers: req.headers, agent: false })
+    let connected = false
+    up.on('socket', (socket) => socket.once('connect', () => { connected = true; req.pipe(up) }))
+    up.on('response', (r) => {
+      res.writeHead(r.statusCode, r.headers)
+      res.flushHeaders()
+      r.pipe(res)
+    })
+    up.on('error', async (e) => {
+      if (res.destroyed) return
+      // Nothing of the request was sent yet: the container had stopped behind our back. Start it once more.
+      if (!connected && !retried) {
+        s.up = false
+        try {
+          await ensure(name)
+          return send(req, res, name, true)
+        } catch (err) {
+          log('wake failed', name, err.message)
+        }
+      }
+      log('upstream', name, e.code || e.message)
+      if (!res.headersSent) res.writeHead(502)
+      res.end()
+    })
+    res.once('close', () => up.destroy())
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const host = (req.headers.host || '').split(':')[0].toLowerCase()
+    if (!hosts.has(host)) load()
+    const name = hosts.get(host)
+    if (!name) return void res.writeHead(404).end('unknown project')
+    if (routes.get(name).paused) return void res.writeHead(503).end('project is paused')
+    const s = get(name)
+    // Counted before any await, so the reaper cannot stop a project with a request waiting on it.
+    s.inflight++
+    res.once('close', () => { s.inflight--; s.last = Date.now() })
+    try {
+      await ensure(name)
+      if (res.destroyed) return
+      send(req, res, name, false)
+    } catch (e) {
+      log('wake failed', name, e.message)
+      if (!res.headersSent) res.writeHead(503, { 'retry-after': '5' })
+      res.end('project could not start')
+    }
+  })
+  server.requestTimeout = 60 * 60 * 1000
+
+  const timers = []
+  server.on('listening', async () => {
+    load()
+    await adopt()
+    wakeAlwaysOn()
+    timers.push(setInterval(() => { if (load()) adopt().then(wakeAlwaysOn); reap(); report() }, tickMs))
+    timers.push(setInterval(adopt, 30 * tickMs))
+  })
+  server.on('close', () => timers.forEach(clearInterval))
+  return server
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  createProxy({
+    routesFile: process.env.ROUTES_FILE || '/routes/routes.json',
+    statusFile: process.env.STATUS_FILE || null,
+    controller: process.env.CONTROLLER_URL || 'http://controller:8070',
+  }).listen(Number(process.env.PORT || 8090), () => console.log('proxy ready'))
+}
