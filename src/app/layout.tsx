@@ -15,7 +15,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "MultiBasy — one platform for your databases",
+  title: "MultiBasy: one platform for your databases",
   description:
     "Self-hosted platform: organizations, members and projects, each with its own isolated database stack.",
   icons: {

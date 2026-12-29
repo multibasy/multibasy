@@ -5,7 +5,7 @@ import { getSessionUser } from '@/lib/auth'
 import { BrandMark } from '@/components/brand'
 
 export const metadata = {
-  title: 'MultiBasy — one platform for your databases',
+  title: 'MultiBasy: one platform for your databases',
   description:
     'Spin up organizations, invite your team and give each project a dedicated Postgres database with auth, storage, realtime and edge functions.',
 }

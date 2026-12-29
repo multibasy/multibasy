@@ -1,9 +1,10 @@
+import { createWith, requestedEngine } from '@/lib/engines/requests'
 import { NextRequest, NextResponse } from 'next/server'
 
 import { apiTokenErrorResponse, requirePlatformAccess } from '@/lib/api-tokens'
 import { prisma } from '@/lib/db'
 import { createProject } from '@/lib/project'
-import { liveRuntimeStates } from '@/lib/runtime-state-live'
+import { liveStates } from '@/lib/engines/live'
 
 /** Every project on the platform, and creation of one — for a token, not a browser. */
 export async function GET(request: NextRequest) {
@@ -12,11 +13,11 @@ export async function GET(request: NextRequest) {
     const projects = await prisma.project.findMany({
       orderBy: { createdAt: 'asc' },
       select: {
-        id: true, name: true, slug: true, status: true, organizationId: true,
+        id: true, name: true, slug: true, status: true, engine: true, organizationId: true,
         createdAt: true, organization: { select: { name: true, slug: true } },
       },
     })
-    const runtime = await liveRuntimeStates(projects.map((p) => p.slug))
+    const runtime = await liveStates(projects)
     return NextResponse.json({
       projects: projects.map((p) => ({ ...p, runtime: runtime ? runtime[p.slug] : null })),
     })
@@ -35,6 +36,7 @@ export async function POST(request: NextRequest) {
       organization?: string
       region?: string
       databasePassword?: string
+      engine?: string
       security?: { dataApi?: boolean; exposeNewTables?: boolean; autoRls?: boolean }
       /** Optional services (e.g. ["storage"]) to keep from the start — see createProject. */
       enabledServices?: string[]
@@ -51,6 +53,21 @@ export async function POST(request: NextRequest) {
       })
       if (!org) return NextResponse.json({ error: 'No such organization' }, { status: 404 })
       organizationId = org.id
+    }
+
+    const engine = requestedEngine(body.engine)
+    if (engine === undefined) return NextResponse.json({ error: 'That kind of project cannot be created here' }, { status: 400 })
+    if (engine) {
+      const made = await createWith(engine, { name, ownerId: actor.userId, organizationId, description: body.description })
+      await prisma.auditLog
+        .create({
+          data: {
+            action: 'platform.project.created', targetType: 'project', targetId: made.project.id,
+            actorId: actor.userId, actorEmail: actor.email, metadata: { name, engine: engine.id, via: actor.kind },
+          },
+        })
+        .catch(() => undefined)
+      return NextResponse.json({ project: made.project, credentials: made.credentials }, { status: 201 })
     }
 
     // createProject reports success rather than throwing, so an unusable result is surfaced here

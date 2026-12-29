@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { pauseProject } from '@/lib/project'
+import { stopProject } from '@/lib/engines/lifecycle'
 import { recordAudit, requireProjectPermission } from '@/lib/access'
 
 interface RouteContext {
@@ -23,7 +23,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     const auth = await requireProjectPermission(request, id, 'project:deploy')
     if (auth.response) return auth.response
 
-    const result = await pauseProject(id)
+    const result = await stopProject(id)
 
     if (!result.success) {
       return NextResponse.json({ error: result.error }, { status: 500 })

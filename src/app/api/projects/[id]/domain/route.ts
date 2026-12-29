@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 
 import { requireProjectPermission } from '@/lib/access'
 import { getSession, unauthorized } from '@/lib/api-auth'
+import { can, engineOf } from '@/lib/engines'
+import { withProjectLock } from '@/lib/project-lock'
 import { apiTokenErrorResponse, requirePlatformAccess } from '@/lib/api-tokens'
 import { prisma } from '@/lib/db'
 import { publicUrlEntries } from '@/lib/project-domain'
@@ -91,6 +93,16 @@ async function applyPublicUrl(project: {
   await applySettings(project.id, project.slug, entries, ['auth', 'storage', 'functions', 'studio'], (compose) => compose)
 }
 
+/** Make the proxy, and for database stacks the services themselves, follow the stored domains. */
+async function publish(project: NonNullable<Awaited<ReturnType<typeof loadProject>>>, publicAddressChanged: boolean): Promise<void> {
+  if (!can(project, 'sql')) {
+    await withProjectLock(project.id, () => engineOf(project).domainChanged(project))
+    return
+  }
+  await applyRouting(project)
+  if (publicAddressChanged) await applyPublicUrl(project)
+}
+
 /**
  * GET /api/projects/[id]/domain
  *
@@ -170,6 +182,9 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
 
     const project = await loadProject(id)
     if (!project) return NextResponse.json({ error: 'Project not found' }, { status: 404 })
+    if (studioDomain && !can(project, 'studio')) {
+      return NextResponse.json({ error: 'This kind of project has no separate Studio domain' }, { status: 400 })
+    }
 
     if (domain) {
       const taken = await prisma.project.findFirst({ where: { domain, id: { not: project.id } } })
@@ -204,8 +219,7 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
       include: { envVars: true },
     })
 
-    await applyRouting(updated)
-    if (domain !== undefined) await applyPublicUrl(updated)
+    await publish(updated, domain !== undefined)
 
     const messages: string[] = []
     if (domain) {
@@ -266,8 +280,7 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
       data: { domain: null, domainVerified: false, studioDomain: null, studioDomainVerified: false },
       include: { envVars: true },
     })
-    await applyRouting(updated)
-    await applyPublicUrl(updated)
+    await publish(updated, true)
 
     return NextResponse.json({ success: true, domain: null, studioDomain: null })
   } catch (error) {

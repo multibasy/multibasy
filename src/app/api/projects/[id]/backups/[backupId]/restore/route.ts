@@ -1,3 +1,4 @@
+import { otherEngine, restoreOwnBackup } from '@/lib/engines/requests'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireProjectPermission } from '@/lib/access'
 import { getBackup, restoreBackup, serializeBackup } from '@/lib/backup'
@@ -38,6 +39,13 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     // The caller must also be allowed to restore into the target.
     const targetAccess = await requireProjectPermission(request, targetProjectId, 'backup:restore')
     if (targetAccess.response) return targetAccess.response
+
+    const other = await otherEngine(targetProjectId)
+    if (other || (await otherEngine(id))) {
+      // These restore only into the project they were taken from.
+      if (!other || targetProjectId !== id) return NextResponse.json({ error: 'This backup belongs to another kind of project' }, { status: 409 })
+      return restoreOwnBackup(other, backupId)
+    }
 
     const result = await restoreBackup(
       backupId,

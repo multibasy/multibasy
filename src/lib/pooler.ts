@@ -6,6 +6,7 @@
  * has internal ports besides the client ones, so tenant code must not be able to reach it. Each project instead gets a
  * relay that listens only on the pooler's private network and forwards to that project's database.
  */
+import { DATABASE_STACKS } from '@/lib/engines/stacks'
 import { createHmac, randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -248,7 +249,7 @@ export async function removeFromPooler(slug: string): Promise<void> {
 export async function enablePooler(): Promise<{ added: string[]; failed: string[] }> {
   await ensurePooler()
   await fs.writeFile(settingFile(), 'true')
-  const projects = await prisma.project.findMany({ where: { status: 'active' }, select: { slug: true } })
+  const projects = await prisma.project.findMany({ where: { status: 'active', ...DATABASE_STACKS }, select: { slug: true } })
   const added: string[] = []
   const failed: string[] = []
   for (const { slug } of projects) {

@@ -4,7 +4,8 @@ import { getSessionUser } from '@/lib/auth'
 import { loadOrgAccess } from '@/lib/access'
 import { prisma } from '@/lib/db'
 import { displayStatus } from '@/lib/runtime-state'
-import { liveRuntimeStates } from '@/lib/runtime-state-live'
+import { liveStates } from '@/lib/engines/live'
+import { listEngines } from '@/lib/engines'
 import { OrgProjects } from './projects-client'
 
 export const dynamic = 'force-dynamic'
@@ -27,7 +28,7 @@ export default async function OrgPage({ params }: { params: Promise<{ orgId: str
   if (!access) notFound()
 
   // The row says what the project should be; the containers say what it is (#161).
-  const runtime = await liveRuntimeStates(org.projects.map((p) => p.slug))
+  const runtime = await liveStates(org.projects)
 
   return (
     <div className="min-h-screen bg-background">
@@ -41,6 +42,9 @@ export default async function OrgPage({ params }: { params: Promise<{ orgId: str
       <OrgProjects
         org={{ id: org.id, name: org.name }}
         permissions={access.permissions}
+        engines={listEngines()
+          .filter((engine) => engine.available)
+          .map((engine) => ({ id: engine.id, label: engine.label, description: engine.description, database: engine.capabilities.has('sql') }))}
         // +1 for the owner, who is not a membership row.
         memberCount={org._count.members + 1}
         initial={org.projects.map((p) => ({

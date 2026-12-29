@@ -1,6 +1,8 @@
 'use client'
 
 import { ProjectConnect } from '@/components/project-connect'
+import { ProjectDomain } from '@/components/project-domain'
+import type { Capability, Detail } from '@/lib/engines/types'
 import { RequestActivityChart } from '@/components/request-activity'
 import type { RequestActivity } from '@/lib/project-requests'
 import { ProjectFunctions } from '@/components/project-functions'
@@ -40,6 +42,7 @@ const STATUS_TONE: Record<string, string> = {
   active: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   provisioning: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
   paused: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  sleeping: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
   stopped: 'bg-zinc-500/15 text-zinc-300 border-zinc-500/30',
   error: 'bg-destructive/15 text-destructive border-destructive/40',
 }
@@ -80,6 +83,9 @@ function humanBytes(value: number | string | null): string {
 
 export function ProjectClient({
   project,
+  engine,
+  connection,
+  adminUrl,
   organization,
   permissions,
   requestActivity,
@@ -90,6 +96,9 @@ export function ProjectClient({
   backups,
 }: {
   project: Project
+  engine: { label: string; capabilities: Capability[] }
+  connection: Detail[]
+  adminUrl: string | null
   organization: { id: string; name: string } | null
   permissions: string[]
   requestActivity: RequestActivity | null
@@ -101,6 +110,8 @@ export function ProjectClient({
 }) {
   const router = useRouter()
   const can = (p: string) => permissions.includes(p)
+  // What this kind of project can do. The page never asks which kind it is.
+  const has = (capability: Capability) => engine.capabilities.includes(capability)
 
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -122,7 +133,10 @@ export function ProjectClient({
 
   const visible = SECTIONS.filter(([id]) => {
     if (id === 'backups') return can('backup:read')
-    if (id === 'functions' || id === 'logs') return can('project:deploy')
+    // The file browser and the functions editor belong to database stacks.
+    if (id === 'storage') return has('sql')
+    if (id === 'functions') return has('functions') && can('project:deploy')
+    if (id === 'logs') return can('project:deploy')
     if (id === 'reports') return can('analytics:read')
     return true
   })
@@ -177,7 +191,7 @@ export function ProjectClient({
       const res = await fetch(`/api/projects/${project.id}/pause`, { method: 'POST' })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error ?? 'Pause failed.')
-      setNotice('Paused. Containers stopped, all data kept — resume when you need it.')
+      setNotice('Paused. Containers stopped, all data kept. Resume when you need it.')
       router.refresh()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Pause failed.')
@@ -330,7 +344,7 @@ export function ProjectClient({
               </a>
             </li>
           ))}
-          {studioHref && can('db:inspect') && (
+          {has('studio') && studioHref && can('db:inspect') && (
             <>
               <li className="w-full px-3 pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Studio
@@ -373,7 +387,17 @@ export function ProjectClient({
           <p className="mt-0.5 font-mono text-xs text-muted-foreground">{project.slug}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {can('env:read') && (
+          {adminUrl && can('db:inspect') && (
+            <a
+              href={adminUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
+            >
+              <ExternalLink className="h-4 w-4" /> Open admin page
+            </a>
+          )}
+          {has('keys') && can('env:read') && (
             <ProjectConnect apiUrl={publicUrl} anonKey={keys.find((k) => k.key === 'ANON_KEY')?.value ?? null} />
           )}
           {organization && (
@@ -412,7 +436,7 @@ export function ProjectClient({
                   ? new Date(backups[0].createdAt).toLocaleString()
                   : 'No backups yet',
             ],
-            ['Hosting', 'Self-hosted'],
+            has('sql') ? ['Hosting', 'Self-hosted'] : ['Kind', engine.label],
           ].map(([label, value]) => (
             <div key={label} className="rounded-xl border border-border bg-card px-4 py-3">
               <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>
@@ -422,7 +446,39 @@ export function ProjectClient({
         </div>
       )}
 
-      {section === 'overview' && (
+      {section === 'overview' && !has('keys') && (
+        <section className="rounded-xl border border-border bg-card">
+          <header className="border-b border-border px-5 py-4">
+            <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+              <Database className="h-4 w-4" /> Connection
+            </h2>
+          </header>
+          <div className="space-y-4 px-5 py-4">
+            {connection.length === 0 && (
+              <p className="text-sm text-muted-foreground">
+                {can('env:read')
+                  ? 'No address recorded for this project.'
+                  : 'Connection details require the “env:read” permission, which your role does not include.'}
+              </p>
+            )}
+            {connection.map((detail) => (
+              <div key={detail.label}>
+                <div className="mb-1 text-xs font-medium text-muted-foreground">{detail.label}</div>
+                <div className="flex items-center gap-2">
+                  <code className="min-w-0 flex-1 truncate rounded-md border border-border bg-background px-2 py-1.5 text-xs">
+                    {detail.value}
+                  </code>
+                  <button onClick={() => copy(detail.value)} className="rounded-md border border-border p-1.5 hover:bg-accent" title="Copy">
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {section === 'overview' && has('keys') && (
         <section className="rounded-xl border border-border bg-card">
           <header className="border-b border-border px-5 py-4">
             <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
@@ -554,7 +610,7 @@ export function ProjectClient({
         <RequestActivityChart activity={requestActivity} />
       ) : null}
 
-      {section === 'backups' && can('backup:read') && (
+      {section === 'backups' && has('pitr') && can('backup:read') && (
         <ProjectPitr projectId={project.id} canSwitch={can('backup:create')} canRestore={can('backup:restore')} canDelete={can('backup:delete')} />
       )}
 
@@ -562,7 +618,7 @@ export function ProjectClient({
         <section className="rounded-xl border border-border bg-card">
           <header className="flex items-center justify-between border-b border-border px-5 py-4">
             <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Backups</h2>
-            {can('backup:create') && (
+            {has('sql') && can('backup:create') && (
               <label
                 className="mr-2 ml-auto flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent"
                 title="Upload a pg_dump -Fc file; restore it afterwards"
@@ -586,13 +642,13 @@ export function ProjectClient({
               <button
                 onClick={() => void backupNow()}
                 disabled={busy === 'backup'}
-                className="flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50"
+                className={`flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50 ${has('sql') ? '' : 'ml-auto'}`}
               >
                 {busy === 'backup' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 Back up now
               </button>
             )}
-            {can('backup:create') && (
+            {has('sql') && can('backup:create') && (
               <button
                 onClick={() => void backupNow('storage')}
                 disabled={busy === 'backup'}
@@ -660,8 +716,8 @@ export function ProjectClient({
       )}
 
       {section === 'reports' && can('analytics:read') && <ProjectUsage projectId={project.id} />}
-      {section === 'storage' && <ProjectStorage projectId={project.id} canDeploy={can('project:deploy')} />}
-      {section === 'functions' && can('project:deploy') && (
+      {section === 'storage' && has('sql') && <ProjectStorage projectId={project.id} canDeploy={can('project:deploy')} />}
+      {section === 'functions' && has('functions') && can('project:deploy') && (
         <ProjectFunctions projectId={project.id} apiUrl={publicUrl} />
       )}
       {section === 'logs' && can('project:deploy') && <ProjectLogs projectId={project.id} />}
@@ -672,7 +728,7 @@ export function ProjectClient({
             <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">General</h2>
             <p className="mb-3 font-mono text-xs text-muted-foreground">{project.slug}</p>
             <div className="flex flex-wrap items-center gap-2">
-          {can('project:update') && (
+          {has('sql') && can('project:update') && (
             <Link
               href={`/dashboard/projects/${project.id}/configure`}
               className="flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent"
@@ -702,7 +758,7 @@ export function ProjectClient({
               Resume
             </button>
           )}
-          {can('project:deploy') && (
+          {has('sql') && can('project:deploy') && (
             <button
               onClick={() => void deploy()}
               disabled={busy === 'deploy'}
@@ -725,7 +781,11 @@ export function ProjectClient({
           )}
             </div>
           </section>
-          <ProjectServices projectId={project.id} canDeploy={can('project:deploy')} />
+          {has('sql') ? (
+            <ProjectServices projectId={project.id} canDeploy={can('project:deploy')} />
+          ) : (
+            can('project:update') && <ProjectDomain projectId={project.id} initial={project.domain} />
+          )}
         </>
       )}
 

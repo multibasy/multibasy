@@ -32,11 +32,13 @@ export function OrgProjects({
   memberCount,
   initial,
   permissions,
+  engines,
 }: {
   org: { id: string; name: string }
   memberCount: number
   initial: ProjectRow[]
   permissions: string[]
+  engines: Array<{ id: string; label: string; description: string; database: boolean }>
 }) {
   const router = useRouter()
   const [projects, setProjects] = useState<ProjectRow[]>(initial)
@@ -51,6 +53,10 @@ export function OrgProjects({
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [engineId, setEngineId] = useState(engines[0]?.id ?? 'supabase')
+  const database = engines.find((engine) => engine.id === engineId)?.database ?? true
+  // Shown once after creating, and gone when the dialog is closed.
+  const [created, setCreated] = useState<{ id: string; name: string; credentials: Array<{ label: string; value: string }> } | null>(null)
 
   const statuses = useMemo(
     () => Array.from(new Set(projects.map((project) => project.status))).sort(),
@@ -82,8 +88,8 @@ export function OrgProjects({
           name: name.trim(),
           description: '',
           organizationId: org.id,
-          databasePassword: password || undefined,
-          security,
+          engine: engineId,
+          ...(database ? { databasePassword: password || undefined, security } : {}),
         }),
       })
       const data = await res.json()
@@ -104,6 +110,7 @@ export function OrgProjects({
       setName('')
       setPassword('')
       setOpen(false)
+      if (data.credentials?.length) setCreated({ id: data.project.id, name: data.project.name, credentials: data.credentials })
       router.refresh()
     } catch {
       setError('Failed to create project')
@@ -286,13 +293,36 @@ export function OrgProjects({
         </div>
       </main>
 
+      <Dialog open={created !== null} onOpenChange={(next) => !next && setCreated(null)}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{created?.name} is ready</DialogTitle>
+            <DialogDescription>Keep these now. The password is not shown again.</DialogDescription>
+          </DialogHeader>
+          <dl className="space-y-3 py-2">
+            {created?.credentials.map((item) => (
+              <div key={item.label}>
+                <dt className="text-xs font-medium text-muted-foreground">{item.label}</dt>
+                <dd className="mt-1 select-all break-all rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs">{item.value}</dd>
+              </div>
+            ))}
+          </dl>
+          <DialogFooter>
+            <Link href={`/project/${created?.id}`} className="rounded-md bg-brand px-3.5 py-2 text-sm font-medium text-brand-foreground">
+              Open project
+            </Link>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Create a new project</DialogTitle>
             <DialogDescription>
-              Your project gets a dedicated instance and a full Postgres database, with an API ready
-              to use.
+              {database
+                ? 'Your project gets a dedicated instance and a full Postgres database, with an API ready to use.'
+                : 'Your project gets its own small instance with a database, sign-in, files and an API.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -303,6 +333,26 @@ export function OrgProjects({
                 {org.name}
               </div>
             </Field>
+            {engines.length > 1 && (
+              <Field label="Kind of project">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {engines.map((engine) => (
+                    <button
+                      key={engine.id}
+                      type="button"
+                      aria-pressed={engine.id === engineId}
+                      onClick={() => setEngineId(engine.id)}
+                      className={`rounded-md border p-3 text-left ${engine.id === engineId ? 'border-brand bg-brand/10' : 'border-border hover:bg-accent'}`}
+                    >
+                      <span className="block text-sm font-medium text-foreground">{engine.label}</span>
+                      <span className="block text-xs text-muted-foreground">{engine.description}</span>
+                    </button>
+                  ))}
+                </div>
+              </Field>
+            )}
+            {database && (
+              <>
             <Field label="Git (optional)" hint="Push schema changes from your repository and we deploy them.">
               <button
                 type="button"
@@ -376,6 +426,8 @@ export function OrgProjects({
                 ))}
               </div>
             </Field>
+              </>
+            )}
           </div>
 
           <DialogFooter>

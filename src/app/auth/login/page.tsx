@@ -33,6 +33,7 @@ export default function LoginPage() {
   const [providers, setProviders] = useState<string[]>([])
   const [oauthError, setOauthError] = useState('')
   const [error, setError] = useState('')
+  const [firstRun, setFirstRun] = useState(false)
   const router = useRouter()
 
   // First run (no users yet) -> send the operator to the setup/register screen.
@@ -42,6 +43,7 @@ export default function LoginPage() {
         const response = await fetch('/api/auth/registration-status')
         const data = await response.json()
         if (data.registrationOpen) {
+          setFirstRun(true)
           router.push('/auth/register')
           return
         }
@@ -234,10 +236,13 @@ export default function LoginPage() {
           </form>
 
           <p className="mt-6 text-center text-sm text-muted-foreground">
-            Need an account?{' '}
-            <Link href="/auth/register" className="text-foreground underline underline-offset-4">
-              Create the first admin
-            </Link>
+            {firstRun ? (
+              <Link href="/auth/register" className="text-foreground underline underline-offset-4">
+                Create the first admin
+              </Link>
+            ) : (
+              'Need an account? Ask an organization admin for an invitation.'
+            )}
           </p>
         </div>
 
@@ -257,16 +262,9 @@ export default function LoginPage() {
             <BookOpen className="h-3.5 w-3.5" /> Documentation
           </Link>
         </div>
-        <blockquote className="relative max-w-sm px-8">
-          <p className="text-2xl font-medium leading-snug text-foreground">
-            “Every team gets its own Postgres, its own auth and its own storage — without a second
-            control plane.”
-          </p>
-          <footer className="mt-6 flex items-center gap-3">
-            <span className="h-9 w-9 rounded-full bg-gradient-to-br from-brand to-brand-strong" />
-            <span className="text-sm text-muted-foreground">MultiBasy</span>
-          </footer>
-        </blockquote>
+        <p className="relative max-w-sm px-8 text-2xl font-medium leading-snug text-foreground">
+          Every project gets its own database, sign-in and file storage, all managed from one panel.
+        </p>
       </div>
     </div>
   )

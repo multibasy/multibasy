@@ -16,6 +16,7 @@
  *   IDLE_REAPER_INTERVAL_MINUTES=5  how often to look
  */
 
+import { DATABASE_STACKS } from '@/lib/engines/stacks'
 import { exec } from 'node:child_process'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -63,7 +64,7 @@ export function createDeps(): IdleReaperDeps {
 
     async listProjects() {
       const projects = await prisma.project.findMany({
-        where: { status: { not: 'deleted' } },
+        where: { status: { not: 'deleted' }, ...DATABASE_STACKS },
         select: { id: true, slug: true },
       })
       return projects

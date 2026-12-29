@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { apiTokenErrorResponse, requirePlatformAccess } from '@/lib/api-tokens'
 import { prisma } from '@/lib/db'
-import { pauseProject } from '@/lib/project'
+import { stopProject } from '@/lib/engines/lifecycle'
 
 /** Token twin of the session route: pause a project (slug or id), data and volumes untouched. */
 export async function POST(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -11,7 +11,7 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
     const project = await prisma.project.findFirst({ where: { OR: [{ slug: id }, { id }] } })
     if (!project) return NextResponse.json({ error: 'No such project' }, { status: 404 })
 
-    const result = await pauseProject(project.id)
+    const result = await stopProject(project.id)
     if (!result.success) return NextResponse.json({ error: result.error }, { status: 500 })
 
     await prisma.auditLog

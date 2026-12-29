@@ -8,6 +8,7 @@
  *   BACKUP_CHECK_MINUTES=15            how often to look
  */
 
+import { DATABASE_STACKS } from '@/lib/engines/stacks'
 import { prisma } from '@/lib/db'
 import {
   BackupNotReadyError,
@@ -49,7 +50,7 @@ async function walPass(): Promise<void> {
 async function vaultIfDue(intervalMs: number): Promise<void> {
   if (Date.now() - (await lastVaultRun()) < intervalMs) return
   try {
-    const projects = await prisma.project.findMany({ select: { slug: true } })
+    const projects = await prisma.project.findMany({ where: DATABASE_STACKS, select: { slug: true } })
     const result = await runVault(projects)
     console.log(`[vault] snapshot ${result.snapshot.slice(0, 8)}: ${result.projects.length} databases`)
     for (const failure of result.failed) console.error(`[vault] ${failure.slug}: ${failure.error}`)
@@ -66,7 +67,7 @@ export async function backupPass(intervalMs: number): Promise<void> {
     await vaultIfDue(intervalMs)
 
     const projects = await prisma.project.findMany({
-      where: { status: 'active' },
+      where: { status: 'active', ...DATABASE_STACKS },
       select: { id: true, slug: true },
     })
     const latest = await prisma.projectBackup.groupBy({

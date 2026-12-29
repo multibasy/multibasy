@@ -1,3 +1,4 @@
+import { DATABASE_STACKS } from '@/lib/engines/stacks'
 import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -149,7 +150,7 @@ export async function upgradeProject(
     const sick = await waitHealthy(slug, services)
     if (sick.length > 0) throw new UpgradeError(`Not upgrading a project that is not healthy: ${sick.join(', ')}`)
 
-    const copy = await runVault(await prisma.project.findMany({ select: { slug: true } }))
+    const copy = await runVault(await prisma.project.findMany({ where: DATABASE_STACKS, select: { slug: true } }))
     if (copy.failed.some((f) => f.slug === slug)) throw new UpgradeError('The copy taken before upgrading failed')
 
     await fs.writeFile(`${file}.before-upgrade`, before)

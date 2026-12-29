@@ -6,10 +6,12 @@ import { ORG_PERMISSIONS, hasPermission, type Permission } from '@/lib/authz'
 import { readProjectRequestActivity, type RequestActivity } from '@/lib/project-requests'
 import { loadOrgAccess, type OrgAccess } from '@/lib/access'
 import { prisma } from '@/lib/db'
+import type { Detail } from '@/lib/engines/types'
 import { listBackups } from '@/lib/backup'
 import { ProjectClient } from './project-client'
 import { displayStatus } from '@/lib/runtime-state'
-import { liveRuntimeStates } from '@/lib/runtime-state-live'
+import { liveStates } from '@/lib/engines/live'
+import { engineOf } from '@/lib/engines'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,6 +43,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       createdAt: true,
       organizationId: true,
       ownerId: true,
+      engine: true,
+      engineVersion: true,
+      idleMinutes: true,
     },
   })
   if (!project) notFound()
@@ -63,9 +68,12 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const permissions = access.permissions
   const can = (permission: Permission) => hasPermission(permissions, permission)
 
+  const engine = engineOf(project)
+  const has = (capability: Parameters<typeof engine.capabilities.has>[0]) => engine.capabilities.has(capability)
+
   // Request activity comes from service logs and needs analytics:read, like the usage API.
   let requestActivity: RequestActivity | null = null
-  if (can('analytics:read')) {
+  if (can('analytics:read') && has('sql')) {
     try {
       requestActivity = await readProjectRequestActivity(project.slug)
     } catch (error) {
@@ -81,7 +89,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     : null
 
   // The row says what the project should be; the containers say what it is (#161).
-  const runtime = await liveRuntimeStates([project.slug])
+  const runtime = await liveStates([project])
 
   // Each section is fetched only if the caller may see it at all.
   const backups = can('backup:read') ? await listBackups(id) : []
@@ -140,6 +148,18 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     )?.value ?? null
   const studioHost = project.studioDomain || generatedStudioHost
 
+  // Engines without API keys say how to connect themselves. The same permission guards it.
+  let connection: Detail[] = []
+  let adminUrl: string | null = null
+  if (!has('keys') && can('env:read')) {
+    try {
+      connection = await engine.connection(project)
+      adminUrl = await engine.adminUrl(project)
+    } catch (error) {
+      console.error(`Connection details of ${project.slug}:`, error)
+    }
+  }
+
   return (
     <div className="min-h-screen bg-background">
       <AppTopbar
@@ -163,6 +183,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           studioDomain: studioHost,
           createdAt: project.createdAt.toISOString(),
         }}
+        engine={{ label: engine.label, capabilities: Array.from(engine.capabilities) }}
+        connection={connection}
+        adminUrl={adminUrl}
         organization={organization}
         permissions={permissions as string[]}
         requestActivity={requestActivity}

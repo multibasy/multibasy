@@ -12,6 +12,7 @@
  * Regenerating the whole file from the database on every change is deliberate: the config is
  * derived, never hand-edited, so it cannot drift away from what the panel believes exists.
  */
+import { DATABASE_STACKS } from '@/lib/engines/stacks'
 import { exec } from 'child_process'
 import http from 'node:http'
 import net from 'node:net'
@@ -148,7 +149,7 @@ export function tenantInputsFromProjects(
 /** Every project the panel knows about, as `slug` + its stored env. */
 export async function projectsForGateway(): Promise<ProjectForGateway[]> {
   const rows = await prisma.project.findMany({
-    where: { status: { not: 'deleted' } },
+    where: { status: { not: 'deleted' }, ...DATABASE_STACKS },
     select: { slug: true, domain: true, envVars: { select: { key: true, value: true } } },
     orderBy: { createdAt: 'asc' },
   })

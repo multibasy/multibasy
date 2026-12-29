@@ -1,3 +1,4 @@
+import { otherEngine, takeBackup } from '@/lib/engines/requests'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireProjectPermission } from '@/lib/access'
 import {
@@ -39,6 +40,9 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   try {
     const access = await requireProjectPermission(request, id, 'backup:create')
     if (access.response) return access.response
+
+    const other = await otherEngine(id)
+    if (other) return takeBackup(other)
 
     const body = await request.json().catch(() => ({}))
     const kind: BackupKind = body?.kind ?? 'database'

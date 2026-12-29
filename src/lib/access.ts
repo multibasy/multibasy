@@ -1,3 +1,4 @@
+import { engineLacks, guardedPath, REFUSAL } from './engines/guard'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from './db'
 import { getSession, unauthorized, notFound, type Session } from './api-auth'
@@ -123,12 +124,15 @@ export async function requireProjectPermission(
 
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { id: true, slug: true, name: true, status: true, organizationId: true, ownerId: true },
+    select: { id: true, slug: true, name: true, status: true, organizationId: true, ownerId: true, engine: true },
   })
   if (!project) return { response: notFound('Project') }
+  const asked = guardedPath(request.url)
+  const unsupported = asked && engineLacks(project.engine, asked.needs)
 
   if (!project.organizationId) {
     if (project.ownerId !== session.user.id) return { response: forbidden(permission) }
+    if (unsupported) return { response: NextResponse.json({ error: REFUSAL }, { status: 400 }) }
     return {
       project: { ...project },
       access: {
@@ -148,6 +152,8 @@ export async function requireProjectPermission(
   if (!hasPermission(access.permissions, permission)) {
     return { response: forbidden(permission) }
   }
+
+  if (unsupported) return { response: NextResponse.json({ error: REFUSAL }, { status: 400 }) }
 
   return { project: { ...project }, access, session }
 }

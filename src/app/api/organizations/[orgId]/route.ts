@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
-import { deleteProject } from '@/lib/project'
+import { removeProject } from '@/lib/engines/lifecycle'
 import { recordAudit, requireOrgPermission } from '@/lib/access'
 
 interface RouteContext {
@@ -143,7 +143,7 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
     const failed: Array<{ slug: string; error: string }> = []
 
     for (const project of projects) {
-      const result = await deleteProject(project.id)
+      const result = await removeProject(project.id)
       if (result.success) {
         tornDown.push(project.slug)
       } else {

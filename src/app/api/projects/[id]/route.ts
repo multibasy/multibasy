@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { deleteProject } from '@/lib/project'
+import { removeProject } from '@/lib/engines/lifecycle'
 import { recordAudit, requireProjectPermission } from '@/lib/access'
 import { prisma } from '@/lib/db'
 
@@ -16,7 +16,7 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
     const auth = await requireProjectPermission(request, id, 'project:delete')
     if (auth.response) return auth.response
 
-    const result = await deleteProject(id)
+    const result = await removeProject(id)
 
     if (!result.success) {
       return NextResponse.json(

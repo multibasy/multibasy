@@ -7,7 +7,7 @@
  */
 
 /** `missing`: the row exists but no container of the project exists at all (a ghost, #161). */
-export type RuntimeState = 'running' | 'degraded' | 'down' | 'missing'
+export type RuntimeState = 'running' | 'degraded' | 'down' | 'missing' | 'sleeping'
 
 export interface RuntimeSummary {
   state: RuntimeState

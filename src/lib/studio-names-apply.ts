@@ -1,3 +1,4 @@
+import { DATABASE_STACKS } from '@/lib/engines/stacks'
 import path from 'node:path'
 
 import { prisma } from './db'
@@ -20,7 +21,7 @@ export interface StudioNameResult {
 export async function backfillStudioNames(slugs: string[]): Promise<StudioNameResult> {
   const result: StudioNameResult = { renamed: [], failed: [] }
   const projects = await prisma.project.findMany({
-    where: { slug: { in: slugs } },
+    where: { slug: { in: slugs }, ...DATABASE_STACKS },
     select: {
       id: true,
       slug: true,

@@ -1,3 +1,4 @@
+import { DATABASE_STACKS } from '@/lib/engines/stacks'
 import { NextRequest, NextResponse } from 'next/server'
 import { runVault, shipWal } from '@/lib/vault'
 import { disablePitr, enablePitr, pitrProjects } from '@/lib/wal'
@@ -37,12 +38,12 @@ export async function POST(request: NextRequest) {
 
     // `{"vault": true}`: only the encrypted platform snapshot, now.
     if (body?.vault === true) {
-      return NextResponse.json(await runVault(await prisma.project.findMany({ select: { slug: true } })))
+      return NextResponse.json(await runVault(await prisma.project.findMany({ where: DATABASE_STACKS, select: { slug: true } })))
     }
 
     // `{"pitr": "<slug>", "enabled": true|false}`: point-in-time recovery for one project.
     if (typeof body?.pitr === 'string') {
-      const project = await prisma.project.findUnique({ where: { slug: body.pitr }, select: { slug: true } })
+      const project = await prisma.project.findUnique({ where: { slug: body.pitr, ...DATABASE_STACKS }, select: { slug: true } })
       if (!project) return NextResponse.json({ error: 'No such project' }, { status: 404 })
       await (body.enabled === false ? disablePitr : enablePitr)(project.slug)
       return NextResponse.json({ pitr: await pitrProjects() })
@@ -51,7 +52,7 @@ export async function POST(request: NextRequest) {
     if (body?.wal === true) return NextResponse.json({ shipped: await shipWal() })
 
     const projects = await prisma.project.findMany({
-      where: { status: 'active' },
+      where: { status: 'active', ...DATABASE_STACKS },
       select: { id: true, slug: true },
       orderBy: { createdAt: 'asc' },
     })

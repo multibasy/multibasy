@@ -8,8 +8,9 @@ interface Usage {
   endUsers: number | null
   activeUsers30d: number | null
   storageBytes: number | null
+  diskBytes?: number | null
   memoryBytes: number
-  containers: { name: string; memoryBytes: number; cpuPercent: number }[]
+  containers?: { name: string; memoryBytes: number; cpuPercent: number }[]
 }
 
 function bytes(n: number | null): string {
@@ -54,12 +55,21 @@ export function ProjectUsage({ projectId }: { projectId: string }) {
         <p className="px-5 py-4 text-sm text-muted-foreground">Measuring…</p>
       ) : (
         <div className="grid grid-cols-2 gap-3 px-5 py-4 sm:grid-cols-3 lg:grid-cols-6">
+          {!usage.containers ? (
+            <>
+              {cell('Memory', bytes(usage.memoryBytes))}
+              {cell('Stored data', bytes(usage.diskBytes ?? null))}
+            </>
+          ) : (
+            <>
           {cell('Database', bytes(usage.databaseBytes))}
           {cell('Connections', usage.connections?.toString() ?? '—')}
           {cell('End users', usage.endUsers?.toString() ?? '—')}
           {cell('Active, 30 days', usage.activeUsers30d?.toString() ?? '—')}
           {cell('File storage', bytes(usage.storageBytes))}
           {cell(`Memory · ${usage.containers.length} containers`, bytes(usage.memoryBytes))}
+            </>
+          )}
         </div>
       )}
     </section>

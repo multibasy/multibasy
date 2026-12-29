@@ -1,3 +1,4 @@
+import { engineLacks, guardedPath, REFUSAL } from './engines/guard'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
 import { prisma } from './db'
@@ -142,6 +143,11 @@ export async function requirePlatformAccess(
   }
   if (!scopeSatisfies(actor.scope, required)) {
     throw new ApiTokenError(`This token has scope "${actor.scope}"; "${required}" is required`, 403)
+  }
+  const asked = guardedPath(request.url)
+  if (asked) {
+    const project = await prisma.project.findFirst({ where: { OR: [{ id: asked.project }, { slug: asked.project }] }, select: { engine: true } })
+    if (engineLacks(project?.engine, asked.needs)) throw new ApiTokenError(REFUSAL, 400)
   }
   return actor
 }

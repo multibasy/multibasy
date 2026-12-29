@@ -1,3 +1,4 @@
+import { createWith, requestedEngine } from '@/lib/engines/requests'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { createProject } from '@/lib/project'
@@ -8,7 +9,7 @@ import {
   requireOrgPermission,
 } from '@/lib/access'
 import { getSession, unauthorized } from '@/lib/api-auth'
-import { liveRuntimeStates } from '@/lib/runtime-state-live'
+import { liveStates } from '@/lib/engines/live'
 
 /**
  * Projects.
@@ -40,6 +41,7 @@ export async function GET(request: NextRequest) {
         slug: true,
         description: true,
         region: true,
+        engine: true,
         status: true,
         domain: true,
         domainVerified: true,
@@ -53,7 +55,7 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: 'desc' },
     })
 
-    const runtime = await liveRuntimeStates(projects.map((p) => p.slug))
+    const runtime = await liveStates(projects)
     return NextResponse.json({
       projects: projects.map((p) => ({ ...p, runtime: runtime ? runtime[p.slug] : null })),
     })
@@ -68,7 +70,7 @@ export async function POST(request: NextRequest) {
     const session = await getSession(request)
     if (!session) return unauthorized()
 
-    const { name, description = '', organizationId, region, databasePassword, security } = await request.json()
+    const { name, description = '', organizationId, region, databasePassword, security, engine: engineId } = await request.json()
 
     if (!name) {
       return NextResponse.json({ error: 'Project name is required' }, { status: 400 })
@@ -79,6 +81,22 @@ export async function POST(request: NextRequest) {
     if (organizationId) {
       const auth = await requireOrgPermission(request, organizationId, 'project:create')
       if (auth.response) return auth.response
+    }
+
+    const engine = requestedEngine(engineId)
+    if (engine === undefined) return NextResponse.json({ error: 'That kind of project cannot be created here' }, { status: 400 })
+    if (engine) {
+      const made = await createWith(engine, { name: String(name).trim(), ownerId: session.user.id, organizationId: organizationId ?? null, description })
+      await recordAudit({
+        action: 'project.create',
+        organizationId: organizationId ?? null,
+        actorId: session.user.id,
+        actorEmail: session.user.email,
+        targetType: 'project',
+        targetId: made.project.id,
+        metadata: { name, engine: engine.id },
+      })
+      return NextResponse.json(made)
     }
 
     const result = await createProject(name, session.user.id, description, {
@@ -106,6 +124,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(result)
   } catch (error) {
     console.error('Create project error:', error)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    // Engines throw messages a person can act on.
+    return NextResponse.json({ error: error instanceof Error ? error.message : 'Internal server error' }, { status: 500 })
   }
 }

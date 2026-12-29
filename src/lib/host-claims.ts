@@ -26,7 +26,7 @@ export async function hostInUse(host: string, own: { id: string; slug: string })
       OR: [
         { domain: host },
         { studioDomain: host },
-        { envVars: { some: { key: { in: ['GW_API_HOST', 'GW_STUDIO_HOST'] }, value: host } } },
+        { envVars: { some: { key: { in: ['GW_API_HOST', 'GW_STUDIO_HOST', 'PB_HOST'] }, value: host } } },
       ],
     },
     select: { id: true },

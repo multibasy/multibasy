@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 
 import { apiTokenErrorResponse, requirePlatformAccess } from '@/lib/api-tokens'
 import { prisma } from '@/lib/db'
-import { deleteProject } from '@/lib/project'
+import { removeProject } from '@/lib/engines/lifecycle'
 
 /** One project: read it, or remove it and everything it owns. */
 export async function GET(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -28,7 +28,7 @@ export async function DELETE(request: NextRequest, ctx: { params: Promise<{ id: 
     const project = await prisma.project.findFirst({ where: { OR: [{ slug: id }, { id }] } })
     if (!project) return NextResponse.json({ error: 'No such project' }, { status: 404 })
 
-    const cleanup = await deleteProject(project.id)
+    const cleanup = await removeProject(project.id)
 
     await prisma.auditLog
       .create({
