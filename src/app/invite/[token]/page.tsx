@@ -76,7 +76,11 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
                       Sign in to accept
                     </Link>
                     <p className="text-xs text-muted-foreground">
-                      Sign in as {invite.invitedEmail}, or register that address first.
+                      Sign in as {invite.invitedEmail}. No account yet?{' '}
+                      <Link href={`/auth/register?invite=${encodeURIComponent(token)}`} className="underline">
+                        Create one
+                      </Link>
+                      .
                     </p>
                   </div>
                 ) : (

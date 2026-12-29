@@ -1,41 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { hashPassword } from '@/lib/auth'
+import { findByToken, isRedeemable, normalizeEmail } from '@/lib/invitations'
 
 /**
  * Registration.
  *
  * The very first account bootstraps the panel and becomes its owner.
- * After that, registration is **invite-only**: a valid, unexpired invitation for
- * the exact address is the ticket in. That is what makes an invitation link
- * usable by someone who has no account yet.
+ * After that, registration is **invite-only**: the token of a pending, unexpired
+ * invitation, together with the address it was sent to, is the ticket in. Knowing
+ * an invited address is not enough.
  */
 export async function POST(request: NextRequest) {
   try {
-    const { email, password, name } = await request.json()
+    const { email, password, name, invite } = await request.json()
 
     if (!email || !password) {
       return NextResponse.json({ error: 'Email and password are required' }, { status: 400 })
     }
 
-    const normalizedEmail = String(email).toLowerCase()
+    const normalizedEmail = normalizeEmail(String(email))
     const userCount = await prisma.user.count()
 
     if (userCount > 0) {
-      const invitation = await prisma.invitation.findFirst({
-        where: {
-          email: normalizedEmail,
-          status: 'pending',
-          expiresAt: { gt: new Date() },
-        },
-        select: { id: true },
-      })
-
-      if (!invitation) {
+      const invitation = typeof invite === 'string' ? await findByToken(invite) : null
+      // One answer for every failure, so it says nothing about who has been invited.
+      if (!invitation || !isRedeemable(invitation) || normalizeEmail(invitation.email) !== normalizedEmail) {
         return NextResponse.json(
           {
             error: 'Registration is invite-only.',
-            hint: 'Ask an administrator to invite this email address first.',
+            hint: 'Open the invitation link you were sent and use the address it was sent to.',
           },
           { status: 403 }
         )

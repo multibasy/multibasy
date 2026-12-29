@@ -20,11 +20,15 @@ export default function RegisterPage() {
   const [registrationOpen, setRegistrationOpen] = useState(true)
   const [statusMessage, setStatusMessage] = useState('')
   const [error, setError] = useState('')
+  // The token of an invitation link; without it only the first account can be created.
+  const [invite, setInvite] = useState('')
   const router = useRouter()
 
   // Check registration status on page load
   useEffect(() => {
     async function checkRegistrationStatus() {
+      const token = new URLSearchParams(window.location.search).get('invite') ?? ''
+      setInvite(token)
       try {
         const response = await fetch('/api/auth/registration-status')
         const data = await response.json()
@@ -83,16 +87,16 @@ export default function RegisterPage() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ name, email, password }),
+        body: JSON.stringify({ name, email, password, invite: invite || undefined }),
       })
 
       if (response.ok) {
-        // Account created (owner). Establish the Auth.js session, then continue.
+        // Account created. Establish the Auth.js session, then continue.
         const result = await signIn('credentials', { email, password, redirect: false })
         if (result?.error) {
           router.push('/auth/login')
         } else {
-          router.push('/dashboard')
+          router.push(invite ? `/invite/${encodeURIComponent(invite)}` : '/dashboard')
           router.refresh()
         }
       } else {
@@ -122,7 +126,7 @@ export default function RegisterPage() {
   }
 
   // Show registration closed message
-  if (!registrationOpen) {
+  if (!registrationOpen && !invite) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
         <Card className="w-full max-w-md">
@@ -174,9 +178,11 @@ export default function RegisterPage() {
               className="object-contain"
             />
           </div>
-          <CardTitle className="text-2xl text-center">Create Admin Account</CardTitle>
+          <CardTitle className="text-2xl text-center">{invite ? 'Create your account' : 'Create Admin Account'}</CardTitle>
           <CardDescription className="text-center">
-            {statusMessage || 'Set up your MultiBasy administrator account'}
+            {invite
+              ? 'Use the address your invitation was sent to.'
+              : statusMessage || 'Set up your MultiBasy administrator account'}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -228,7 +234,7 @@ export default function RegisterPage() {
               />
             </div>
             <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? 'Creating account...' : 'Create Admin Account'}
+              {loading ? 'Creating account...' : invite ? 'Create account' : 'Create Admin Account'}
             </Button>
           </form>
           <div className="mt-4 text-center text-sm">

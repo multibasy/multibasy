@@ -9,7 +9,7 @@ Registration is closed after the first (bootstrapping) account. New people arriv
 by invitation:
 
 - **Email + password** — someone can only register if a live invitation exists for
-  their exact address (`POST /api/auth/register`).
+  their exact address (`POST /api/auth/register`, which needs the token of the invitation link as `invite`).
 - **OAuth** — a Google or GitHub sign-in is **refused unless the address already
   has an account here or holds a live invitation** (`src/lib/oauth.ts`, enforced in
   the `signIn` callback).
