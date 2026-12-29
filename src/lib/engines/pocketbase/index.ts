@@ -29,4 +29,5 @@ export const pocketbaseEngine: Engine = {
   adminUrl: notYet,
   connection: notYet,
   domainChanged: notYet,
+  settingsChanged: notYet,
 }

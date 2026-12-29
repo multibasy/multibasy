@@ -103,6 +103,8 @@ export const supabaseEngine: Engine = {
     return details.filter((detail) => detail.value)
   },
 
+  settingsChanged: async () => {},
+
   async domainChanged(project) {
     const row = await prisma.project.findUniqueOrThrow({ where: { id: project.id }, include: { envVars: true } })
     await applyRouting(row)

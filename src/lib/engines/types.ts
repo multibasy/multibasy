@@ -101,4 +101,6 @@ export interface Engine {
   connection(project: EngineProject): Promise<Detail[]>
   /** The project's custom domain was set or removed. */
   domainChanged(project: EngineProject): Promise<void>
+  /** The platform changed a field the engine acts on, such as `idleMinutes`. */
+  settingsChanged(project: EngineProject): Promise<void>
 }
