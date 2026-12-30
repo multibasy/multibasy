@@ -101,6 +101,9 @@ function rewriteMarkdown(sourceFile: string, original: string): string {
     )
   }
 
+  // Drawn on the home page; the site has no Mermaid renderer.
+  out = out.replace(/```mermaid\n[\s\S]*?```/g, 'See the drawing under [How it works](https://multibasy.github.io/#how-it-works).')
+
   if (sourceFile === 'docs/authentication.md') {
     out = out.replace(/\n\(\[specs\/017\]\(\.\.\/specs\/017-panel-sign-in\/spec\.md\)\)\./g, '.')
   }

@@ -12,6 +12,3 @@ export const GUIDES_URL = `${REPO_URL}/tree/main/docs`
 export const guideUrl = (path: string) => `${REPO_URL}/blob/main/${path}`
 export const SITE_URL = 'https://multibasy.github.io'
 export const WEBBOXES_URL = 'https://webboxes.ai'
-// One-line installer, served by the site itself at /get (see scripts/postbuild.mjs,
-// which copies the repo's install.sh into dist/get during build).
-export const INSTALL_URL = `${SITE_URL}/get`

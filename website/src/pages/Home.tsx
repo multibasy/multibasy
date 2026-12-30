@@ -19,7 +19,7 @@ const POCKETBASE_POINTS = [
 
 const WORKS_TODAY = [
   'Both engines: create a project, open its admin, take and restore backups, pause and resume; daily backups.',
-  'Panel: organizations, members, roles, custom roles and access tokens; sign in with Google (real Google keys: being tested) and a choice of who may register.',
+  'Panel: organizations, members, roles, custom roles and access tokens; sign in with Google and a choice of who may register.',
   'Supabase engine: email and password, magic links and OTP, OAuth/OIDC providers, TOTP MFA, per-project SMTP.',
   'Supabase engine: REST API, API keys, Storage buckets with image transformations, Realtime changes, broadcast and presence.',
   'Supabase engine: database extensions, pg_cron, database webhooks, Vault, migrations with the Supabase CLI, backups and point-in-time recovery.',

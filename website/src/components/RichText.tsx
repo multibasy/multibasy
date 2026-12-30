@@ -24,14 +24,14 @@ function heading(Tag: 'h2' | 'h3') {
     const id = slugify(textOf(children))
     return (
       <Tag id={id} className="group relative">
+        {children}
         <a
           href={`#${id}`}
-          className="ml-[0.2em] inline-block pr-2 text-transparent no-underline opacity-0 transition-opacity group-hover:opacity-100 hover:text-brand-400 focus-visible:text-brand-400 focus-visible:opacity-100"
+          className="ml-2 text-transparent no-underline opacity-0 transition-opacity group-hover:opacity-100 hover:text-brand-400 focus-visible:text-brand-400 focus-visible:opacity-100"
           aria-hidden="true"
         >
           #
         </a>
-        {children}
       </Tag>
     )
   }
@@ -39,6 +39,8 @@ function heading(Tag: 'h2' | 'h3') {
 
 function CodeBlock({ children }: { children?: ReactNode }) {
   const [copied, setCopied] = useState(false)
+  const language = isValidElement(children) ? /language-(\w+)/.exec((children.props as { className?: string }).className ?? '')?.[1] : undefined
+  const label = !language || /^(sh|bash|shell|console)$/.test(language) ? 'terminal' : language
   const copy = async (el: HTMLPreElement | null | undefined) => {
     const text = el?.innerText ?? ''
     try {
@@ -52,10 +54,10 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   return (
     <div className="group relative my-5 overflow-hidden rounded-xl border border-line bg-[var(--code-bg)]">
       <div className="flex items-center justify-between border-b border-line px-4 py-2">
-        <span className="text-[11px] uppercase tracking-widest text-[var(--code-dim)]">terminal</span>
+        <span className="text-[11px] uppercase tracking-widest text-[var(--code-dim)]">{label}</span>
         <button
           type="button"
-          onClick={(e) => copy(e.currentTarget.closest('div')?.querySelector('pre'))}
+          onClick={(e) => copy(e.currentTarget.closest('.group')?.querySelector('pre'))}
           className="text-[11px] font-medium text-[var(--code-dim)] transition-colors hover:text-[var(--code-ink)]"
         >
           {copied ? 'Copied' : 'Copy'}

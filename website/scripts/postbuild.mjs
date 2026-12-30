@@ -1,31 +1,25 @@
-// Post-build steps for the site's dist/ output.
-//
-// 1. GitHub Pages doesn't rewrite unknown paths to index.html — it serves
-//    404.html instead. We ship a byte-identical copy of the built index.html
-//    as 404.html so BrowserRouter deep links work (any unknown path loads the
-//    SPA, then the client router renders the right page).
-// 2. Publish the installer as /get so `curl -sSL <site>/get | sh` works. The
-//    source install.sh lives at the repository root (one directory above the
-//    website package), so we copy it into dist/get.
-import { copyFileSync, existsSync } from 'node:fs'
+// After the build: GitHub Pages serves files only, so every documentation page gets its own
+// index.html (the app plus that page's title and description). Any other path falls back to 404.html.
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const dist = resolve(process.cwd(), 'dist')
+const index = readFileSync(resolve(dist, 'index.html'), 'utf8')
+copyFileSync(resolve(dist, 'index.html'), resolve(dist, '404.html'))
 
-// 1. SPA fallback
-const index = resolve(dist, 'index.html')
-if (!existsSync(index)) {
-  console.error('dist/index.html not found — run `vite build` first.')
-  process.exit(1)
-}
-copyFileSync(index, resolve(dist, '404.html'))
-console.log('Copied dist/index.html → dist/404.html')
+const escape = (text) => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+const pages = [...readFileSync(resolve(dist, 'llms.txt'), 'utf8')
+  .matchAll(/^- \[(.+?)\]\(https:\/\/[^/)]+\/docs\/([a-z-]+)\): (.*)$/gm)]
+if (pages.length < 2) throw new Error('no documentation pages found in dist/llms.txt')
 
-// 2. Installer entrypoint at /get
-const installSh = resolve(process.cwd(), '..', 'install.sh')
-if (!existsSync(installSh)) {
-  console.warn(`WARNING: ${installSh} not found — /get will not be published.`)
-} else {
-  copyFileSync(installSh, resolve(dist, 'get'))
-  console.log('Copied install.sh → dist/get')
+for (const [, title, slug, description] of pages) {
+  const html = index
+    .replace(/<title>[^<]*<\/title>/, () => `<title>${escape(title)} - MultiBasy</title>`)
+    .replace(/(<meta name="description"\s+content=")[^"]*/, (_, start) => start + escape(description))
+  if (!html.includes(`<title>${escape(title)} - MultiBasy`)) throw new Error('index.html has no title to replace')
+  for (const folder of slug === 'overview' ? ['docs', `docs/${slug}`] : [`docs/${slug}`]) {
+    mkdirSync(resolve(dist, folder), { recursive: true })
+    writeFileSync(resolve(dist, folder, 'index.html'), html)
+  }
 }
+console.log(`404.html and ${pages.length} documentation pages written`)
