@@ -27,6 +27,8 @@ const ACCOUNTS = [
 ]
 
 async function main() {
+  const accountsFile = process.env.TEST_ACCOUNTS_FILE
+  if (!accountsFile) throw new Error('Set TEST_ACCOUNTS_FILE to the file the new passwords are written to (keep it out of the repository)')
   const organization = await prisma.organization.findFirst({
     where: { slug: ORG_SLUG },
     select: { id: true, name: true },
@@ -75,11 +77,11 @@ async function main() {
 
   // The pin is generated from this file so the credentials live in exactly one place.
   writeFileSync(
-    '/home/z370n/.secure-upload/test-accounts.json',
+    accountsFile,
     JSON.stringify({ organization: organization.name, slug: ORG_SLUG, accounts: created }, null, 2),
     { mode: 0o600 }
   )
-  console.log(`  written to ~/.secure-upload/test-accounts.json (0600)`)
+  console.log(`  written to ${accountsFile} (0600)`)
 }
 
 main()

@@ -1,8 +1,8 @@
-# MK as a reference — working protocol and adoption backlog
+# MK as a reference - working protocol and adoption backlog
 
 **MK** is the commercial Supabase starter kit we hold a licence for. It is a **reference** for this
 project, never a source of code. This file records the rule, the inventory it drives, and the
-know-how we take from it — so the boundary is explicit and auditable.
+know-how we take from it - so the boundary is explicit and auditable.
 
 Its name is deliberately abbreviated to `MK`: this project is open source, and the reference is ours
 to learn from, not ours to advertise or to expose.
@@ -38,21 +38,21 @@ Not allowed:
 ### The procedure (do this every time)
 
 1. **Read to understand, then close the file.** Never edit with their code on screen.
-2. **Write the requirement in our own words first** — in the issue or a comment — as behaviour:
+2. **Write the requirement in our own words first** - in the issue or a comment - as behaviour:
    "an invitation is single-use and bound to one email address". No mention of their tables,
    columns or functions.
 3. **Design from that description**, using our own structures, names and helpers. If our existing
    code already has a principle that fits (e.g. our anti-escalation rule), reuse *ours*.
 4. **Check by diff instinct:** if our file and theirs could be placed side by side and look like
    relatives, rewrite ours. Same shape is fine when the shape is generic; same *expression* is not.
-5. **Never copy SQL.** Migrations and DDL are the highest-risk artifacts — pure expression. Write our
+5. **Never copy SQL.** Migrations and DDL are the highest-risk artifacts - pure expression. Write our
    own schema for our own requirements.
 
 The rule is enforced mechanically by `tests/no-upstream-code.test.ts`, which fails the build if
 upstream identifiers appear in `src/`, `prisma/` or `tests/`. It is the one file that must contain
 those identifiers, because a detection rule has to name what it detects.
 
-## What we take from MK — the know-how
+## What we take from MK - the know-how
 
 Grouped by the idea, not by how MK built it. Each entry is the **behaviour worth having**, written
 so it can be implemented from scratch. The backlog items derived from these are on the board
@@ -62,14 +62,14 @@ so it can be implemented from scratch. The backlog items derived from these are 
 
 1. **Authorization lives in the database, not only in application code.**
    The strongest idea in their design. Their permission checks are database functions and their row
-   policies call them, so a bug in a request handler cannot leak another tenant's rows — the
+   policies call them, so a bug in a request handler cannot leak another tenant's rows - the
    database refuses. Our equivalent rule lives in `src/lib/authz.ts`, which is correct but only as
    good as every route remembering to call it. **We want:** a forgotten check on one code path to be
    incapable of leaking data.
 
 2. **One account concept for personal and team tenancy.**
    They have no "project with no organization" state: signing up creates your personal account, and
-   every project belongs to one. Our org-less projects are a special case with real hazards — they
+   every project belongs to one. Our org-less projects are a special case with real hazards - they
    are visible only to their creator, and the project→organization foreign key nulls on delete,
    which would orphan containers and volumes. **We want:** the special case to stop existing.
 
@@ -82,7 +82,7 @@ so it can be implemented from scratch. The backlog items derived from these are 
 ### Credential lifecycle
 
 4. **Multi-factor authentication, and step-up requirements for sensitive operations.**
-   An account can enrol a second factor, and certain actions demand a stronger session — their
+   An account can enrol a second factor, and certain actions demand a stronger session - their
    super-admin check requires both the role *and* a second-factor session. **We want:** a second
    factor available, and destructive or system-wide actions requiring it.
 
@@ -136,7 +136,7 @@ so it can be implemented from scratch. The backlog items derived from these are 
 
 ### Where we already lead
 
-- **Permission granularity**: our catalog has 25 concrete permissions against their 5 coarse flags —
+- **Permission granularity**: our catalog has 25 concrete permissions against their 5 coarse flags -
   necessary for our viewer → developer → admin → custom-rules ladder.
 - **Custom roles defined in-app**: they ship role *assignment* with seeded roles; we let an
   administrator define roles, bounded by an anti-escalation rule (you may only grant what you hold).

@@ -125,7 +125,7 @@ Whenever a review, an incident or a harness run finds debt, it becomes a task in
 
 ## Assumptions
 
-- Single node (z370n) under Coolify. Traefik is the edge.
+- A single node under Coolify. Traefik is the edge.
 - The panel container runs as root with `/data` mounted. Operators on the host may lack write access to `/data/projects/*`.
 
 ## Notes

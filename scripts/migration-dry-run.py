@@ -3,7 +3,7 @@
 
 Owner's instruction (2026-12-02, "trial move first"): prove the migration mechanics — export,
 import into a fresh project, and verify — before touching any real project's data. This script
-touches nothing but two scratch projects it creates and deletes itself. No all0e or webboxes.ai
+touches nothing but two scratch projects it creates and deletes itself. No real project
 data, no real Supabase Cloud project, is read or written.
 
 It builds a SOURCE project with the shapes a Cloud migration has to carry:
@@ -25,14 +25,15 @@ and the uploaded file is still there with the same bytes.
 import argparse
 import hashlib
 import json
+import os
 import ssl
 import sys
 import time
 import urllib.error
 import urllib.request
 
-DEFAULT_PANEL = 'https://db.webboxes.ai'
-TOKEN_FILE = '/home/z370n/.secure-upload/platform-api-token.txt'
+DEFAULT_PANEL = os.environ.get('PANEL_URL', '')
+TOKEN_FILE = os.environ.get('PLATFORM_TOKEN_FILE', '')
 
 steps: list[tuple[str, bool, str, float]] = []
 _last = [time.monotonic()]
@@ -56,7 +57,7 @@ def read_token() -> str:
         with open(TOKEN_FILE) as fh:
             return [l.split(': ', 1)[1].strip() for l in fh if l.startswith('# token:')][0]
     except Exception:
-        raise SystemExit(f'No token: pass --token, set $PLATFORM_API_TOKEN, or write {TOKEN_FILE}')
+        raise SystemExit(f'No token: pass --token, set $PLATFORM_API_TOKEN, or name a file that holds it in $PLATFORM_TOKEN_FILE')
 
 
 def call(panel, method, path, token, body=None, raw_body=None, headers=None, timeout=180):
@@ -147,6 +148,8 @@ def main() -> int:
     ap.add_argument('--token', default=None)
     ap.add_argument('--keep', action='store_true', help='leave both projects behind for inspection')
     args = ap.parse_args()
+    if not args.panel:
+        raise SystemExit('No panel address: pass --panel or set $PANEL_URL')
     token = args.token or read_token()
     stamp = str(int(time.time()))
 

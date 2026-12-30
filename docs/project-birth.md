@@ -1,6 +1,6 @@
 # How a project is born
 
-A project created through the panel is born **slim, routed and registered** — the three
+A project created through the panel is born **slim, routed and registered** - the three
 steps that used to be done by hand (and therefore were not done at all). This file is the
 contract; the code is `src/lib/tenant-provisioning.ts`, `src/lib/slim-compose.ts` and the
 `createProject` / `deployProject` / `deleteProject` paths in `src/lib/project.ts`.
@@ -30,8 +30,8 @@ Written into `docker/.env` and stored in `project_env_vars`:
 | `GATEWAY_LISTENER_PORT` | `8100 + slot`, what the tenant's own services call as `http://<slug>-gw:<port>` |
 | `GATEWAY_PUBLISHED_PORT` | `11130 + slot`, what Traefik targets |
 | `GW_API_HOST` | `<slug-without-trailing-timestamp>.<platform domain>` |
-| `GW_STUDIO_HOST` | `<slug>-studio.<platform domain>` — the host the dashboard links to |
-| `API_EXTERNAL_URL`, `SUPABASE_PUBLIC_URL` | `https://<GW_API_HOST>` — what auth emails and Studio's snippets hand to clients |
+| `GW_STUDIO_HOST` | `<slug>-studio.<platform domain>` - the host the dashboard links to |
+| `API_EXTERNAL_URL`, `SUPABASE_PUBLIC_URL` | `https://<GW_API_HOST>` - what auth emails and Studio's snippets hand to clients |
 | `SITE_URL`, `ADDITIONAL_REDIRECT_URLS` | the Studio host and both hosts, so auth redirects are allowed on them |
 
 The public URLs matter as much as the slot: with the upstream `localhost` defaults a
@@ -43,7 +43,7 @@ can see.
 `slimProjectCompose()` turns the eleven-service upstream template into what a project
 actually needs:
 
-- **kept:** `db`, `auth`, `rest` — plus `studio`, `meta`, `imgproxy`, which are named in
+- **kept:** `db`, `auth`, `rest` - plus `studio`, `meta`, `imgproxy`, which are named in
   `RETAINED_SHARED_SERVICES` because they belong on the shared plane but are not hoisted
   yet. Removing a name from that list is how a service gets hoisted; it is a deliberate
   edit, not a per-project difference.
@@ -79,7 +79,7 @@ is a duplicate-router conflict, so the next deploy of an old project migrates it
 3. reloads envoy (`docker restart smbt-shared-gateway`).
 
 The order is load-bearing: the network the gateway joins is created by `compose up`, and a
-gateway failure is a warning, not a failed deploy — the stack is up and re-deploying
+gateway failure is a warning, not a failed deploy - the stack is up and re-deploying
 retries the step.
 
 `deleteProject()` reverses it: the router file is removed with the other Traefik cleanup,
@@ -104,7 +104,7 @@ python3 scripts/backfill-gateway-slots.py --apply    # write the database rows a
 Each project's slot is read back out of the router file that is serving it today
 (`10.0.2.1:11130` → slot 0), so adoption follows live traffic rather than a guess. Projects
 with no live router are listed and left alone. Until a project is adopted it is skipped by
-every gateway rewrite — which is why this runs **before** the rewrite is relied on.
+every gateway rewrite - which is why this runs **before** the rewrite is relied on.
 
 Both the database and the `.env` are written; the script is idempotent (it treats "database
 agrees *and* `.env` agrees" as done). Reads and writes go through the panel container: the
@@ -121,7 +121,7 @@ TRAEFIK_DYNAMIC_PATH=/data/coolify/proxy/dynamic
 
 (that directory is the proxy's mounted `/traefik/dynamic`; both containers bind the same
 `/data`). Without it the panel writes into its own container and every new project's host
-silently 404s — which is exactly the symptom that started this work.
+silently 404s - which is exactly the symptom that started this work.
 
 ## 9. Operating the shared gateway
 
@@ -129,7 +129,7 @@ Everything here was learned by taking the gateway down, so it is written as rule
 
 **The container must publish the whole slot range, not just today's tenants.**
 Port bindings are fixed at container creation, so a gateway created when four projects
-existed publishes `11130-11133` only — the fifth project gets a listener inside envoy that
+existed publishes `11130-11133` only - the fifth project gets a listener inside envoy that
 nothing on the host can reach, and its API host answers `502` while its Studio (served by
 the panel) works fine. Create it with:
 
@@ -171,7 +171,7 @@ on the gateway returns `502` at once. Write them `0644`.
 **The dashboard credential must be htpasswd, not the Basic header value.** The deployment
 stores `SHARED_GATEWAY_BASIC_AUTH` as base64(`user:password`) because the panel sends it as
 an `authorization` header when proxying Studio; envoy's `basic_auth` filter wants
-`user:hash`. A config carrying the base64 value is rejected — and because the filter is part
+`user:hash`. A config carrying the base64 value is rejected - and because the filter is part
 of the listener chain, envoy creates **no listeners at all**, which is a full gateway
 outage, not a broken login. `resolvePlatformPlaceholders()` performs the translation and
 throws rather than emitting an unresolved placeholder.
@@ -179,7 +179,7 @@ throws rather than emitting an unresolved placeholder.
 **After recreating the container, re-attach the tenants and sync.** A new container has no
 tenant networks; join each one (`docker network connect --alias <slug>-gw <slug>_default
 smbt-shared-gateway`) or simply call `POST /api/gateway/sync`, which does every join from
-the database. Then confirm the tenants answer — `401` from `/auth/v1/health` means the
+the database. Then confirm the tenants answer - `401` from `/auth/v1/health` means the
 gateway and the tenant's auth service are both healthy.
 
 **Diagnosing a tenant that answers 502.** In order: `docker ps` for the gateway (a

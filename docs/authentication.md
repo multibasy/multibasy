@@ -8,9 +8,9 @@ optional and appear on the sign-in screen only when they are configured.
 Registration is closed after the first (bootstrapping) account. New people arrive
 by invitation:
 
-- **Email + password** — someone can only register if a live invitation exists for
+- **Email + password** - someone can only register if a live invitation exists for
   their exact address (`POST /api/auth/register`, which needs the token of the invitation link as `invite`).
-- **OAuth** — a Google or GitHub sign-in is **refused unless the address already
+- **OAuth** - a Google or GitHub sign-in is **refused unless the address already
   has an account here or holds a live invitation** (`src/lib/oauth.ts`, enforced in
   the `signIn` callback).
 
@@ -22,7 +22,7 @@ account for anyone who completes the provider's flow.
 
 The providers are configured with email-matching account linking enabled, so that
 an existing user can sign in with Google or GitHub instead of a password. That is
-only safe if the provider vouches for the address — otherwise someone could
+only safe if the provider vouches for the address - otherwise someone could
 register an unverified address equal to a real user's and attach their OAuth
 identity to that account.
 
@@ -38,7 +38,7 @@ identity to that account.
 1. **Google Cloud Console** → *APIs & Services* → *OAuth consent screen*. Fill it in
    and publish it (an app in "Testing" only accepts listed test users).
 2. *Credentials* → **Create credentials** → *OAuth client ID* → *Web application*.
-3. **Authorised redirect URI** — this must match exactly:
+3. **Authorised redirect URI** - this must match exactly:
 
    ```
    https://<your-panel-domain>/api/auth/callback/google
@@ -84,7 +84,7 @@ it cannot be used to discover which addresses exist.
 
 **While no mail transport is configured** the API returns the link instead of
 emailing it, and the screen labels it "shown once". That trades away enumeration
-resistance — a link coming back reveals the address exists. Setting `SMTP_HOST`
+resistance - a link coming back reveals the address exists. Setting `SMTP_HOST`
 (or `RESEND_API_KEY`) flips the response to `delivery: "email"` and stops returning
 links, with no other change.
 

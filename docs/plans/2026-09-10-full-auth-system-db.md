@@ -1,10 +1,10 @@
-# Full AUTH + System DB + Supabase-like UX — Implementation Plan
+# Full AUTH + System DB + Supabase-like UX - Implementation Plan
 
 > **For Hermes:** execute task-by-task; log new bugs/ideas into the backlog as discovered.
 
 **Goal:** Give `supabase-multitenant` full authentication (Auth.js), a users/roles/admin
 system, and a `supabase-multitenant-system-main-db` control-plane database that indexes
-every managed database — wrapped in a Supabase.com-like dashboard UX.
+every managed database - wrapped in a Supabase.com-like dashboard UX.
 
 **Architecture:**
 - **Auth.js v5** (`next-auth@beta`) + `@auth/prisma-adapter` replaces the bespoke
@@ -14,7 +14,7 @@ every managed database — wrapped in a Supabase.com-like dashboard UX.
 - **System DB** `supabase-multitenant-system-main-db`: the control-plane Postgres that
   holds users, organizations, members, settings and a **registry of every managed DB**
   (name, slug, region, status, owner, ports, key refs). Credentials are generated on first
-  login and stored in `~/.secure-upload/supabase-multitenancy/`.
+  login and stored in a private folder outside the repository.
 - **UX**: organizations → projects → project overview, mirroring the attached Supabase.com
   screenshots (dark theme, breadcrumb, org switcher, ⌘K search, account menu, theme picker).
 
@@ -44,7 +44,7 @@ Tailwind + Radix, recharts, Docker/Coolify.
    owner confirmation because it drives M3.
 3. **Cookie scope.** Sessions are host-scoped today; for a single login across the panel and
    every `<slug>-studio` subdomain set `cookie.domain = .<zone>` (config-driven).
-4. **No global DNS/IP/port-forward changes.** Production (Coolify, All0e) must stay intact.
+4. **No global DNS/IP/port-forward changes.** Production (Coolify, App A) must stay intact.
 
 ## Task order
 M0 → M1 → M2 → M3 → M4 → M5 → M6. Within M1 the critical path is
@@ -52,7 +52,7 @@ deps → schema → auth config → route migration → admin migration → UI �
 
 ## Verification per milestone
 - **M1:** credentials login returns a session; OAuth callback mocked; `/dashboard` gated by Auth.js.
-- **M2:** RBAC matrix test — every role × every action; 403 for insufficient role.
+- **M2:** RBAC matrix test - every role × every action; 403 for insufficient role.
 - **M3:** bootstrap idempotent (2nd run = no-op); registry reflects create/delete.
 - **M4:** visual parity checklist against the 7 reference screenshots.
 - **M5:** admin sees all DBs + users; non-admin 403.

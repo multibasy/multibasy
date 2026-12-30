@@ -17,7 +17,7 @@ It is work in progress, but the result must be a full, usable product.
 | D5 | One PocketBase project = one container, its own volume, memory and CPU cap, no access to other projects | same isolation rule as Supabase projects |
 | D6 | "Supabase" and "PocketBase" appear only as engine names. README and site say: independent project, not affiliated with either | their trademarks |
 | D7 | Visible name and logo change everywhere now. Internal names that live data depends on (database name inside projects, container labels, token prefix, env names) stay until a change is cheap and proven | a rename must not break running projects |
-| D8 | The panel lives at https://db.webboxes.ai. https://multibasy.webboxes.ai redirects there | sign-in cookies belong to one host |
+| D8 | The panel lives at https://panel.example.com. https://multibasy.example.com redirects there | sign-in cookies belong to one host |
 | D9 | supabase-multitenant stays online with a pointer to MultiBasy. New work goes only to MultiBasy. Archiving is the owner's decision | links keep working |
 
 ## Engine interface (first version, refine in code)
@@ -25,7 +25,7 @@ id, label, description, versions; capabilities (sql, studio, keys, oauth, functi
 create, start, stop, delete, status, upgrade, backup, restore, logs, usage, admin address, connection details, settings sections.
 
 ## PocketBase engine: done means, in a browser
-1. New project -> PocketBase -> running at https://<project>.db.webboxes.ai in seconds, admin page opens signed in from the panel
+1. New project -> PocketBase -> running at https://<project>.panel.example.com in seconds, admin page opens signed in from the panel
    or with first-admin details shown once.
 2. Collections, records, file upload, realtime and a password sign-up work with the official JS client.
 3. Backup now, scheduled, download, restore. Pause and resume. Delete leaves nothing behind.
@@ -41,7 +41,7 @@ Later, not first: moving a PocketBase project to Supabase.
 - Platform and Supabase engine (supabase-multitenant agent): move the repository, interface, name and logo, deployment; then the open Supabase Cloud gaps.
 - PocketBase engine (MultiBasy agent): study, port, build and prove engine two behind the interface.
 - Each has its own clone and pushes small commits to main after its tests pass. Only the platform agent deploys and changes the database schema; the other proposes schema changes to it.
-- acryl_main_agent_1 coordinates and checks results.
+- One coordinator checks results.
 
 ## Order
 M1 repository, name, interface with Supabase as engine one, nothing broken.

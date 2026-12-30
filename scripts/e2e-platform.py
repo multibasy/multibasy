@@ -12,7 +12,7 @@ Run it after every deploy:
     python3 scripts/e2e-platform.py --keep           # leave the project behind for inspection
     python3 scripts/e2e-platform.py --panel https://… --token smbt_…
 
-The token is read from --token, then $PLATFORM_API_TOKEN, then /home/z370n/.secure-upload/platform-api-token.txt.
+The token is read from --token, then $PLATFORM_API_TOKEN, then the file named in $PLATFORM_TOKEN_FILE.
 """
 import argparse
 import json
@@ -25,8 +25,8 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_PANEL = 'https://db.webboxes.ai'
-TOKEN_FILE = '/home/z370n/.secure-upload/platform-api-token.txt'
+DEFAULT_PANEL = os.environ.get('PANEL_URL', '')
+TOKEN_FILE = os.environ.get('PLATFORM_TOKEN_FILE', '')
 
 steps: list[tuple[str, bool, str, float]] = []
 context: dict[str, str] = {}
@@ -110,6 +110,8 @@ def main() -> int:
     ap.add_argument('--keep', action='store_true', help='leave the project behind for inspection')
     ap.add_argument('--name', default=None, help='project name (default: e2e-<timestamp>)')
     args = ap.parse_args()
+    if not args.panel:
+        raise SystemExit('No panel address: pass --panel or set $PANEL_URL')
 
     token = args.token or os.environ.get('PLATFORM_API_TOKEN')
     if not token:
@@ -117,7 +119,7 @@ def main() -> int:
             with open(TOKEN_FILE) as fh:
                 token = [l.split(': ', 1)[1].strip() for l in fh if l.startswith('# token:')][0]
         except Exception:
-            print(f'No token: pass --token, set $PLATFORM_API_TOKEN, or write {TOKEN_FILE}')
+            print(f'No token: pass --token, set $PLATFORM_API_TOKEN, or name a file that holds it in $PLATFORM_TOKEN_FILE')
             return 2
 
     stamp = time.strftime('%y%m%d%H%M%S')

@@ -24,6 +24,7 @@ Give them before the command on the first run, for example `sudo PANEL_DOMAIN=pa
 | `ACME_EMAIL` | for certificate notices |
 | `SERVER_ADDRESS` | if the script picks the wrong address |
 | `INTERNAL_ADDRESS` | an unused private address for project gateways, if `10.0.2.1` is taken |
+| `BACKUP_VAULT_REPOSITORY` | a restic repository for the encrypted vault, with `BACKUP_VAULT_KEY` and `AWS_*` or `B2_*` as it needs |
 | `SUPABASE=no` | only PocketBase projects, no 500 MB download |
 
 `sslip.io` is a public DNS service that answers with the address written in the name. Use your own domain for anything that matters.
@@ -36,7 +37,7 @@ Containers for the panel, its database, Traefik and the shared gateway. Everythi
 
 ## Back up
 
-Back up `/data`, including `/data/install.env`, to another machine. MultiBasy does not copy anything off the server by itself. See [backups](backups.md).
+By default every copy stays on the server, so copy `/data`, including `/data/install.env`, to another machine. The panel can instead keep its encrypted vault elsewhere (`BACKUP_VAULT_REPOSITORY`); we have tried that only against a test S3 server. See [backups](backups.md).
 
 ## Upgrade
 

@@ -16,7 +16,7 @@ import {
   tenantHosts,
 } from '../src/lib/tenant-provisioning'
 
-const BASE = '213.47.80.26.sslip.io'
+const BASE = '203.0.113.10.sslip.io'
 const SLUG = 'project101-of-org202-1790168723120'
 
 describe('tenant hosts', () => {

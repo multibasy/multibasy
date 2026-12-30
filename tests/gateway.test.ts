@@ -125,20 +125,20 @@ const LDS_FRAGMENT = `resources:
 const TENANTS = [
   {
     slug: 'aclient-1001',
-    host: 'aclient.213.47.80.26.sslip.io',
+    host: 'aclient.203.0.113.10.sslip.io',
     secrets: {
       anonKey: 'AAAA-anon-key-aaaa',
       serviceRoleKey: 'AAAA-service-role-key-aaaa',
-      publicUrl: 'https://aclient.213.47.80.26.sslip.io',
+      publicUrl: 'https://aclient.203.0.113.10.sslip.io',
     },
   },
   {
     slug: 'bclient-1002',
-    host: 'bclient.213.47.80.26.sslip.io',
+    host: 'bclient.203.0.113.10.sslip.io',
     secrets: {
       anonKey: 'BBBB-anon-key-bbbb',
       serviceRoleKey: 'BBBB-service-role-key-bbbb',
-      publicUrl: 'https://bclient.213.47.80.26.sslip.io',
+      publicUrl: 'https://bclient.203.0.113.10.sslip.io',
     },
   },
 ]
@@ -197,7 +197,7 @@ describe('per-tenant keys are resolved, and never shared', () => {
     const resolved = substituteTenantSecrets(LDS_FRAGMENT, TENANTS[0].secrets)
     expect(resolved).toContain('AAAA-anon-key-aaaa')
     expect(resolved).toContain('AAAA-service-role-key-aaaa')
-    expect(resolved).toContain('https://aclient.213.47.80.26.sslip.io')
+    expect(resolved).toContain('https://aclient.203.0.113.10.sslip.io')
     expect(findUnresolvedPlaceholders(resolved)).toEqual([])
   })
 
@@ -217,7 +217,7 @@ describe('per-tenant keys are resolved, and never shared', () => {
   it('refuses to build when one tenant is missing its keys', () => {
     const broken = [
       TENANTS[0],
-      { slug: 'cclient-1003', host: 'cclient.213.47.80.26.sslip.io' } as never,
+      { slug: 'cclient-1003', host: 'cclient.203.0.113.10.sslip.io' } as never,
     ]
     expect(() => buildSharedGateway(broken, LDS_FRAGMENT)).toThrow()
   })

@@ -1,4 +1,4 @@
-# Parity with Supabase Cloud — feature list
+# Parity with Supabase Cloud - feature list
 
 Cloud features as documented at <https://supabase.com/docs> on 2026-12-29, against this deployment.
 

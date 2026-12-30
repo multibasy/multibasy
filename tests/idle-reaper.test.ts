@@ -172,7 +172,7 @@ describe('a reaping pass', () => {
     const out = await reapOnce(
       deps({
         listProjects: async () => [
-          { id: 'broken', slug: 'all0e' },
+          { id: 'broken', slug: 'app-a' },
           { id: 'fine', slug: 'project101' },
         ],
         stopGroups,
@@ -181,7 +181,7 @@ describe('a reaping pass', () => {
       tracker
     )
     expect(out.map((o) => o.slug)).toEqual(['project101'])
-    expect(logged.some((l) => l.includes('all0e') && l.includes('failed'))).toBe(true)
+    expect(logged.some((l) => l.includes('app-a') && l.includes('failed'))).toBe(true)
   })
 
   it('reaps several projects in one pass', async () => {

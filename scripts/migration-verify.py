@@ -28,8 +28,8 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_PANEL = 'https://db.webboxes.ai'
-TOKEN_FILE = '/home/z370n/.secure-upload/platform-api-token.txt'
+DEFAULT_PANEL = os.environ.get('PANEL_URL', '')
+TOKEN_FILE = os.environ.get('PLATFORM_TOKEN_FILE', '')
 SCHEMAS = ('public', 'auth', 'storage')
 
 # What a backup actually carries for the platform-managed schemas (PLATFORM_DATA_TABLES in
@@ -64,7 +64,7 @@ def read_token() -> str:
         with open(TOKEN_FILE) as handle:
             return [line.split(': ', 1)[1].strip() for line in handle if line.startswith('# token:')][0]
     except Exception:
-        raise SystemExit(f'No token: pass --token, set $PLATFORM_API_TOKEN, or write {TOKEN_FILE}')
+        raise SystemExit(f'No token: pass --token, set $PLATFORM_API_TOKEN, or name a file that holds it in $PLATFORM_TOKEN_FILE')
 
 
 def call(panel, method, path, token, body=None, timeout=180):
@@ -398,6 +398,8 @@ def main() -> int:
                         help='also sign this end user in on both sides')
     parser.add_argument('--json-out', default=None)
     args = parser.parse_args()
+    if not args.panel:
+        raise SystemExit('No panel address: pass --panel or set $PANEL_URL')
 
     token = args.token or read_token()
     probe_login = tuple(args.probe_login.split(':', 1)) if args.probe_login else None

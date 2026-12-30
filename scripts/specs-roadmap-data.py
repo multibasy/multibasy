@@ -155,7 +155,7 @@ WAITING = [
         "spec": "005-system-db-and-registry",
     },
     {
-        "title": "The real All0e migration",
+        "title": "The real App A migration",
         "detail": "The trial move proved password hashes, RLS, definer functions and checksums on "
                   "synthetic data. Moving real users needs the owner's explicit go-ahead.",
         "ref": "spec 009",
@@ -173,7 +173,7 @@ WAITING = [
 # The wayfinding map's order of work, as spec ids with the step they belong to.
 ORDER = [
     ("011", "P1 parity: OAuth round trip, auth mail, service opt-in, backups"),
-    ("009", "Migration: harness, runbook, then All0e when the owner says go"),
+    ("009", "Migration: harness, runbook, then App A when the owner says go"),
     ("010", "Shared plane: phases 2, 3, 5, 6"),
     ("001", "Ledger: #161 ghost rows, #163 storage upload"),
     ("002", "Converge milestones 1-6 and close what is built"),

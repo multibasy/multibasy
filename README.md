@@ -43,7 +43,7 @@ Without a domain the panel is at `https://panel.<server address>.sslip.io`. For 
 | Sleeps when idle, wakes on a request | no | yes |
 | Custom domain | built, not proven here | built, not proven |
 | Engine upgrade from the panel | no | no |
-| Copy of backups off the server | no | no |
+| Encrypted copy of backups off the server (restic: sftp, S3, B2) | built, off by default, not proven with a real provider | built, off by default, not proven |
 
 Not proven by us: certificates on a public address with this installer (our test machine had a private one), ARM, other Linux distributions, and upgrading an older installation.
 

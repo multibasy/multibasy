@@ -13,7 +13,7 @@ import {
   tenantSlot,
 } from '../src/lib/tenant-gateway'
 
-const BASE = '213.47.80.26.sslip.io'
+const BASE = '203.0.113.10.sslip.io'
 
 describe('tenant slots', () => {
   it('maps a slot to its listener and published port', () => {

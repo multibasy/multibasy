@@ -16,7 +16,7 @@ An operator exports a Supabase Cloud project (schema, data, roles, extensions, `
 
 **Why this priority**: it's the reason the milestone exists. A move that loses users is not a move.
 
-**Independent Test**: `scripts/migration-dry-run.py` already does this on synthetic data across two scratch projects. The next step is the same run against a read-only export of the All0e cloud project into a scratch project (#99).
+**Independent Test**: `scripts/migration-dry-run.py` already does this on synthetic data across two scratch projects. The next step is the same run against a read-only export of the App A cloud project into a scratch project (#99).
 
 **Acceptance Scenarios**:
 
@@ -31,7 +31,7 @@ An operator exports a Supabase Cloud project (schema, data, roles, extensions, `
 
 Storage buckets, objects and storage policies (#93), Edge Functions with their secrets (#94), and realtime publications (#96) behave as they did on Cloud.
 
-**Why this priority**: All0e uses avatars (storage), rooms and presence (realtime), and webhooks. Missing any of these breaks the app.
+**Why this priority**: App A uses avatars (storage), rooms and presence (realtime), and webhooks. Missing any of these breaks the app.
 
 **Independent Test**: after import, a signed URL for a migrated avatar returns the same bytes. A function answers a fixture request identically. A subscribed client receives an insert on a migrated table.
 
@@ -55,7 +55,7 @@ A verification harness compares row counts, sequences, extensions and policy cou
 
 ### User Story 4 - Cutover can be executed at a chosen hour, and undone (Priority: P1)
 
-A runbook covers the freeze window, final delta sync, endpoint swap, client config rollout, smoke tests, and a **rehearsed** rollback that keeps the Cloud project authoritative until verification passes (#98). Clients get new keys or URLs (#95). Then All0e is moved for real: dry run (#99), client re-point and regression on web and Android (#100).
+A runbook covers the freeze window, final delta sync, endpoint swap, client config rollout, smoke tests, and a **rehearsed** rollback that keeps the Cloud project authoritative until verification passes (#98). Clients get new keys or URLs (#95). Then App A is moved for real: dry run (#99), client re-point and regression on web and Android (#100).
 
 **Why this priority**: real users. Rollback must be exercised before the real cutover.
 
@@ -64,7 +64,7 @@ A runbook covers the freeze window, final delta sync, endpoint swap, client conf
 **Acceptance Scenarios**:
 
 1. **Given** the cloud project is still authoritative, **When** verification fails, **Then** rollback is reverting the client config, and the cloud remains intact.
-2. **Given** the owner's go-ahead, **When** All0e cuts over, **Then** the web app and the signed Android APK pass the regression list (sign-in, rooms, avatars, notifications, LiveKit webhooks, admin audit).
+2. **Given** the owner's go-ahead, **When** App A cuts over, **Then** the web app and the signed Android APK pass the regression list (sign-in, rooms, avatars, notifications, LiveKit webhooks, admin audit).
 
 ---
 
@@ -112,11 +112,11 @@ A new app gets a stable domain, injected secrets, and a generated `.env` with it
 - **SC-001**: 100% of row counts match after import.
 - **SC-002**: A sample of migrated users signs in with their original passwords.
 - **SC-003**: The harness fails on every deliberately injected defect.
-- **SC-004**: All0e runs on self-hosted infrastructure with a documented regression pass, and Cloud is kept until sign-off.
+- **SC-004**: App A runs on self-hosted infrastructure with a documented regression pass, and Cloud is kept until sign-off.
 
 ## Assumptions
 
-- All0e (Postgres 17, 14 migrations) is the first real target, and webboxes.ai is second.
+- The first real target is a Postgres 17 project with 14 migrations, and a second project follows.
 - The trial move ran on synthetic data only. No real data has been touched.
 
 ## Notes

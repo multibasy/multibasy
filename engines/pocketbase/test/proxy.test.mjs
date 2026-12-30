@@ -169,11 +169,11 @@ test('an unknown host gets 404 and never reaches the controller to start anythin
 
 test('forwarded headers are kept only from the router, and its secret never reaches a project', () => {
   const sent = { host: 'p.test', 'x-forwarded-for': '1.2.3.4', 'x-real-ip': '1.2.3.4', 'x-forwarded-proto': 'https', forwarded: 'for=1.2.3.4' }
-  const fromRouter = forwardHeaders({ ...sent, 'x-multibasy-router': 's3cret' }, '::ffff:10.0.19.1', 's3cret')
+  const fromRouter = forwardHeaders({ ...sent, 'x-multibasy-router': 's3cret' }, '::ffff:198.51.100.1', 's3cret')
   assert.deepEqual(fromRouter, sent)
   for (const [given, secret] of [[undefined, 's3cret'], ['guess', 's3cret'], ['', ''], ['x', null]]) {
-    const headers = forwardHeaders(given === undefined ? sent : { ...sent, 'x-multibasy-router': given }, '::ffff:10.0.19.1', secret)
-    assert.deepEqual(headers, { host: 'p.test', 'x-forwarded-for': '10.0.19.1', 'x-real-ip': '10.0.19.1', 'x-forwarded-proto': 'http' })
+    const headers = forwardHeaders(given === undefined ? sent : { ...sent, 'x-multibasy-router': given }, '::ffff:198.51.100.1', secret)
+    assert.deepEqual(headers, { host: 'p.test', 'x-forwarded-for': '198.51.100.1', 'x-real-ip': '198.51.100.1', 'x-forwarded-proto': 'http' })
   }
 })
 

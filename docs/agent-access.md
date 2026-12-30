@@ -1,7 +1,7 @@
 # Programmatic access: API tokens
 
 A person uses the panel in a browser. An agent or a script has no browser, so it needs a credential
-of its own — that is what an API token is. A token acts **as the platform**, with the rights of the
+of its own - that is what an API token is. A token acts **as the platform**, with the rights of the
 account that minted it, without carrying a password or a cookie.
 
 ## Creating one
@@ -15,7 +15,7 @@ curl -sS -X POST https://<panel-host>/api/tokens \
   -d '{"name":"coding-agent","scope":"admin"}'
 ```
 
-The response contains `token` **once**. It is not stored in readable form anywhere — a lost token is
+The response contains `token` **once**. It is not stored in readable form anywhere - a lost token is
 replaced, not recovered. Then use it on every call:
 
 ```bash
@@ -46,7 +46,7 @@ request, so demoting an account immediately disables the tokens it minted.
 | Backups (create, list) | `POST`/`GET /api/platform/projects/<id>/backups` `{"kind":"database"}` |
 
 `<slug>` and `<id>` are interchangeable everywhere: the path segment is looked up as a slug first,
-then as an id. `format: "unaligned"` returns one value per line (`psql -tA`) — use it in scripts, so
+then as an id. `format: "unaligned"` returns one value per line (`psql -tA`) - use it in scripts, so
 you never have to parse a human-readable table (and never mistake its header row for the value).
 
 ## Verifying the platform after a change
@@ -58,7 +58,7 @@ python3 scripts/e2e-platform.py            # add --keep to leave the project for
 That is the whole lifecycle with nothing but a superadmin token: create an organization, create a
 project inside it, deploy, create a table and write rows through SQL, read and write through the
 REST API with the anon and service_role keys, create an end user and sign that user in for a real
-access token, take a database backup, then delete the project and the organization — asserting every
+access token, take a database backup, then delete the project and the organization - asserting every
 step (21 of them), and cleaning up after itself if one fails. Run it after every deploy; it is the
 difference between "the tests pass" and "the platform works".
 

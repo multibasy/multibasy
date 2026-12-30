@@ -92,7 +92,7 @@ async function main() {
   // Core must be untouchable regardless of how idle it looks.
   const core = sh("docker ps --format '{{.Names}}'").split('\n').filter((n) => /-(db|auth|rest)$/.test(n))
   check('every project keeps its database, auth and rest',
-        core.length >= projects.filter((p) => p.slug !== 'all0e-1788961428823').length,
+        core.length >= projects.filter((p) => p.slug !== 'app-a-1788961428823').length,
         `${core.length} core containers`)
 
   console.log(`\n  stopped: ${stoppedSlugs.join(', ') || '(none)'}`)

@@ -2,17 +2,17 @@ import { describe, expect, it } from 'vitest'
 
 import { resolveCookieDomain } from '@/lib/cookie-domain'
 
-const PLATFORM = 'https://fmhych0pt0irtksig4kciewg.213.47.80.26.sslip.io'
+const PLATFORM = 'https://panel-example.203.0.113.10.sslip.io'
 
 describe('the live deployment', () => {
   it('names the parent that earlier releases scoped the session to', () => {
     // Only used now to expire those cookies; the session itself stays on the panel host.
-    expect(resolveCookieDomain({ authUrl: PLATFORM })).toBe('.213.47.80.26.sslip.io')
+    expect(resolveCookieDomain({ authUrl: PLATFORM })).toBe('.203.0.113.10.sslip.io')
   })
 
   it('covers a Studio-style sibling host', () => {
     const domain = resolveCookieDomain({ authUrl: PLATFORM })
-    const studio = 'project101-of-org202-1790168723120-studio.213.47.80.26.sslip.io'
+    const studio = 'project101-of-org202-1790168723120-studio.203.0.113.10.sslip.io'
     expect(studio.endsWith(domain!.slice(1))).toBe(true)
   })
 })
@@ -44,7 +44,7 @@ describe('when it must refuse and fall back to host-only', () => {
   })
 
   it('refuses a raw IP, which has no scopeable parent', () => {
-    expect(resolveCookieDomain({ authUrl: 'http://213.47.80.26:3000' })).toBeNull()
+    expect(resolveCookieDomain({ authUrl: 'http://203.0.113.10:3000' })).toBeNull()
     expect(resolveCookieDomain({ host: '10.0.2.1' })).toBeNull()
   })
 
@@ -77,7 +77,7 @@ describe('the explicit override', () => {
   it('does not treat an unset override as the empty-string override', () => {
     // '' means "force host-only"; undefined means "decide for me". Conflating them would silently
     // disable single-sign-on everywhere.
-    expect(resolveCookieDomain({ authUrl: PLATFORM, explicit: undefined })).toBe('.213.47.80.26.sslip.io')
+    expect(resolveCookieDomain({ authUrl: PLATFORM, explicit: undefined })).toBe('.203.0.113.10.sslip.io')
   })
 
   it('drops a port from an explicit value', () => {
