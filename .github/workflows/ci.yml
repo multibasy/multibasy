@@ -66,8 +66,8 @@ jobs:
   docker:
     name: Build & Push Docker Image
     runs-on: ubuntu-latest
-    # Run ONLY when a version tag is created
-    if: "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}"
+    # Only on a version tag, and only where the repository variable PUBLISH_IMAGE is 'true'.
+    if: "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.PUBLISH_IMAGE == 'true' }}"
     
     permissions:
       contents: read
