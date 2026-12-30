@@ -5,6 +5,7 @@
  */
 const OWNED = [
   /^GOTRUE_/, // sign-in providers, e-mail templates and the sign-in settings, secrets among them
+  /^THIRD_PARTY_(AUTH|JWKS)$/, // outside token issuers and their keys
   /^(JWT_KEYS|JWT_JWKS|ANON_KEY_ASYMMETRIC|SERVICE_ROLE_KEY_ASYMMETRIC)$/, // signing keys
   /^SUPABASE_(PUBLISHABLE|SECRET)_KEY$/,
   /^OPENAI_(API_KEY|BASE_URL)$/, // the assistant card

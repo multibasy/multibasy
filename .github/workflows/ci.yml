@@ -112,3 +112,25 @@ jobs:
           cache-to: type=gha,mode=max
           provenance: false
           sbom: false
+
+  gateway:
+    name: Gateway token check in the shipped Envoy
+    runs-on: ubuntu-latest
+    if: "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}"
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      # The template as new installs get it (install.sh clones the core's default branch).
+      - name: Fetch the core's listener template
+        run: curl -fsSL -o "$RUNNER_TEMP/lds.template.yaml" https://raw.githubusercontent.com/supabase/supabase/master/docker/volumes/api/envoy/lds.template.yaml
+      - name: Run it
+        run: npx vitest run tests/gateway-envoy.test.ts
+        env:
+          ENVOY_TEST: "1"
+          LDS_TEMPLATE: ${{ runner.temp }}/lds.template.yaml

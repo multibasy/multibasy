@@ -23,6 +23,7 @@ import { promisify } from 'util'
 
 import { prisma } from './db'
 import { buildSharedGateway, type TenantGatewayInput } from './gateway'
+import { gatewayThirdParty } from './third-party-gateway-input'
 import { getCoreBasePath } from './paths'
 import {
   TENANT_LISTENER_PORT_BASE,
@@ -127,7 +128,17 @@ export function tenantInputsFromProjects(
     }
 
     const host = apiHostFor(project.slug, projectDomainOf(project.env, baseDomain))
+    let thirdParty
+    try {
+      thirdParty = gatewayThirdParty(project.env)
+    } catch (error) {
+      // Its services may hold outside keys: unrouted is the only safe answer to a list that cannot be read.
+      console.error(`Gateway sync: ${project.slug} left out, its third-party list cannot be read: ${error instanceof Error ? error.message : error}`)
+      skipped.push(project.slug)
+      continue
+    }
     tenants.push({
+      ...(thirdParty ? { thirdParty } : {}),
       slug: project.slug,
       host,
       port: tenantSlot(slot).listenerPort,
@@ -232,9 +243,9 @@ export async function removeTenantNetwork(slug: string): Promise<void> {
 /** Rewrite the gateway's clusters and listeners from the database. */
 export async function writeGatewayConfig(
   tenants: TenantGatewayInput[]
-): Promise<Record<string, number>> {
+): Promise<{ ports: Record<string, number>; leftOut: string[] }> {
   const template = await fs.readFile(ldsTemplatePath(), 'utf8')
-  const { cds, lds, ports } = buildSharedGateway(tenants, template, {
+  const { cds, lds, ports, leftOut } = buildSharedGateway(tenants, template, {
     basePort: TENANT_LISTENER_PORT_BASE,
   })
 
@@ -264,7 +275,7 @@ export async function writeGatewayConfig(
   await writeConfigFile(cdsFile, cds)
   await waitForGatewayConfig({ clusters: clusterNames(cds), listeners: [] })
 
-  return ports
+  return { ports, leftOut }
 }
 
 /** The admin unix socket as the PANEL sees it (both mount the same host directory). */
@@ -399,6 +410,32 @@ export async function gatewayGuardsForwardedAddress(slug: string, timeoutMs = 10
     await new Promise((resolve) => setTimeout(resolve, 300))
   } while (Date.now() < deadline)
   return false
+}
+
+/** Is every one of these in the listener Envoy is running for this project now? */
+export async function gatewayListenerHas(slug: string, wanted: string[], timeoutMs = 10_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  do {
+    const listener = (await readGatewayAdmin())?.listeners.get(`supabase-${slug}`)
+    if (listener && !listener.rejected && wanted.every((text) => listener.config.includes(text))) return true
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  } while (Date.now() < deadline)
+  return false
+}
+
+/** Does Envoy's own count say that no connection is left on a replaced configuration? */
+export function drainedStats(stats: string): boolean {
+  const counts = [...stats.matchAll(/^listener_manager\.total_(?:filter_chains|listeners)_draining: (\d+)$/gm)].map((m) => Number(m[1]))
+  return counts.length === 2 && counts.every((count) => count === 0)
+}
+
+/** False also when the gateway cannot be asked: a caller waiting to open something keeps waiting. */
+export async function gatewayDrained(): Promise<boolean> {
+  try {
+    return drainedStats(await gatewayAdminRequest('/stats?filter=listener_manager.total_.*_draining'))
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -604,12 +641,13 @@ export async function syncSharedGateway(): Promise<{
     return { tenants: 0, ports: {}, skipped }
   }
 
-  const ports = await writeGatewayConfig(joined)
+  const { ports, leftOut } = await writeGatewayConfig(joined)
+  skipped.push(...leftOut)
   await reloadGateway()
   const notListening = await waitForGatewayPorts(Object.values(ports))
   if (notListening.length > 0) {
     console.error(`Gateway sync: listeners not ready after 15s on ports ${notListening.join(', ')}`)
   }
 
-  return { tenants: joined.length, ports, skipped }
+  return { tenants: joined.length - leftOut.length, ports, skipped }
 }
