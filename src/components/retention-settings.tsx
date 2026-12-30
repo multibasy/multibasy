@@ -14,7 +14,10 @@ export function RetentionSettings() {
   useEffect(() => {
     void fetch('/api/admin/retention')
       .then((res) => (res.ok ? res.json() : null))
-      .then(setRules)
+      .then((data) => {
+        setRules(data)
+        if (data?.unreadable) setMessage('The stored setting cannot be read and nothing is being deleted. Save to set it again.')
+      })
       .catch(() => undefined)
   }, [])
 

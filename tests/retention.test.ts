@@ -1,13 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const settings = new Map<string, string>()
+let broken = ''
 const invitations = vi.fn(async (_: unknown) => ({ count: 2 }))
 const tokens = vi.fn(async (_: unknown) => ({ count: 1 }))
 const audit = vi.fn(async (_: unknown) => ({ count: 5 }))
 vi.mock('@/lib/db', () => ({
   prisma: {
     panelSettings: {
-      findUnique: async ({ where }: { where: { key: string } }) => (settings.has(where.key) ? { value: settings.get(where.key) } : null),
+      findUnique: async ({ where }: { where: { key: string } }) => {
+        if (where.key === broken) throw new Error('connection lost')
+        return settings.has(where.key) ? { value: settings.get(where.key) } : null
+      },
       upsert: async ({ where, create }: { where: { key: string }; create: { value: string } }) => settings.set(where.key, create.value),
     },
     invitation: { deleteMany: (args: unknown) => invitations(args) },
@@ -23,6 +27,7 @@ const now = new Date('2026-06-15T12:00:00Z')
 describe('how long records are kept', () => {
   beforeEach(() => {
     settings.clear()
+    broken = ''
     vi.clearAllMocks()
   })
 
@@ -53,11 +58,34 @@ describe('how long records are kept', () => {
     expect(audit).not.toHaveBeenCalled()
   })
 
-  it('runs once a day', async () => {
-    expect(await retentionPassIfDue(now)).not.toBeNull()
-    expect(await retentionPassIfDue(new Date(now.getTime() + 60 * 60 * 1000))).toBeNull()
-    expect(await retentionPassIfDue(new Date(now.getTime() + 25 * 60 * 60 * 1000))).not.toBeNull()
+  it('waits a day after the first start, then runs once a day', async () => {
+    const after = (hours: number) => new Date(now.getTime() + hours * 60 * 60 * 1000)
+    expect(await retentionPassIfDue(now)).toBeNull()
+    expect(await retentionPassIfDue(after(23))).toBeNull()
+    expect(audit).not.toHaveBeenCalled()
+    expect(await retentionPassIfDue(after(25))).not.toBeNull()
+    expect(await retentionPassIfDue(after(26))).toBeNull()
+    expect(await retentionPassIfDue(after(50))).not.toBeNull()
     expect(audit).toHaveBeenCalledTimes(2)
+  })
+
+  it('deletes nothing when the stored rules cannot be read', async () => {
+    settings.set('retentionLastRun', '2026-06-01T00:00:00Z')
+    broken = 'retention'
+    await expect(retentionPassIfDue(now)).rejects.toThrow('connection lost')
+    expect(audit).not.toHaveBeenCalled()
+    expect(invitations).not.toHaveBeenCalled()
+  })
+
+  it('deletes nothing when the stored rules are not valid', async () => {
+    settings.set('retentionLastRun', '2026-06-01T00:00:00Z')
+    for (const bad of ['', 'not json', '{"recordDays":-1,"auditMonths":12}', '{}']) {
+      settings.set('retention', bad)
+      await expect(retentionPassIfDue(now)).rejects.toThrow('cannot be read')
+    }
+    expect(audit).not.toHaveBeenCalled()
+    expect(invitations).not.toHaveBeenCalled()
+    expect(tokens).not.toHaveBeenCalled()
   })
 
   it('counts months by the calendar', () => {
