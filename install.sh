@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs MultiBasy on a Linux server from this checkout. Run it again after `git pull` to upgrade.
+# Installs MultiBasy on a Linux server from this checkout. Run it again on a newer checkout to upgrade.
 #
 #   git clone https://github.com/multibasy/multibasy.git
 #   sudo multibasy/install.sh
