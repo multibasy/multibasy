@@ -125,7 +125,7 @@ services:
       system-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "imgproxy", "health"]
+      test: ["CMD", "/bin/sh", "/secrets/run.sh", "imgproxy", "health"]
       interval: 5s
       timeout: 5s
       retries: 24
