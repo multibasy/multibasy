@@ -64,6 +64,14 @@ export async function backupPass(intervalMs: number): Promise<void> {
   running = true
   try {
     await walPass()
+    // Before the vault, so that a new archive is in the snapshot that follows. Loaded here: the
+    // engines bring Docker code this module does not otherwise need.
+    try {
+      const { backUpOtherEngines } = await import('@/lib/engines/archives')
+      await backUpOtherEngines(intervalMs)
+    } catch (error) {
+      console.error(`[backup-scheduler] ${error instanceof Error ? error.message : error}`)
+    }
     await vaultIfDue(intervalMs)
 
     const projects = await prisma.project.findMany({

@@ -68,8 +68,12 @@ domain, backups, restore, logs and usage (`src/lib/engines/{lifecycle,requests,l
 only a database stack can serve are refused inside the two access guards (`engines/guard.ts`), and
 background jobs filter with `DATABASE_STACKS` (`engines/stacks.ts`).
 
-Not yet for PocketBase projects: scheduled backups, the encrypted vault (their backups stay on this
-host only), the idle time setting in the panel, and engine upgrade from the panel.
+PocketBase projects are copied daily (`engines/archives.ts`) and the newest archive of each goes
+into the vault with the panel dump that holds its row. To bring one back on a rebuilt machine:
+restore the panel dump, `restic restore` the archive to the same path, then use Restore.
+
+Not yet for PocketBase projects: engine upgrade from the panel, and an off-site copy (none is
+configured for any project).
 
 ## Internal names kept (D7)
 

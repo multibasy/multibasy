@@ -621,9 +621,9 @@ export function ProjectClient({
       )}
 
       {section === 'backups' && !has('sql') && (
-        <p className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-300">
-          Backups of this kind of project stay on this server only: they are not copied to the encrypted
-          vault, and there is no schedule yet. Download the ones you cannot lose.
+        <p className="mb-4 rounded-lg border border-border p-3 text-sm text-muted-foreground">
+          A copy is taken every day and the newest one is kept in the encrypted vault. Taking a copy pauses
+          the project for a few seconds. The vault is on this server: download the copies you cannot lose.
         </p>
       )}
 

@@ -16,6 +16,7 @@ import { randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
+import { prisma } from './db'
 import { getBackupsBasePath, getCoreBasePath, getProjectsBasePath } from './paths'
 import { must, run } from './shell'
 
@@ -220,6 +221,21 @@ export async function shipWal(): Promise<boolean> {
   return true
 }
 
+/**
+ * The newest archive of every project whose engine backs up to one file (PocketBase). The panel
+ * dump beside it holds the matching row, so a file put back in place can be restored from the panel.
+ */
+export async function newestArchives(): Promise<string[]> {
+  const rows = await prisma.projectBackup.findMany({
+    where: { kind: 'pocketbase', status: 'completed' },
+    orderBy: { createdAt: 'desc' },
+    distinct: ['projectId'],
+    select: { filePath: true },
+  })
+  const present = await Promise.all(rows.map((row) => fs.access(row.filePath).then(() => row.filePath, () => null)))
+  return present.filter((file): file is string => file !== null)
+}
+
 async function snapshot(projects: { slug: string }[]): Promise<VaultRun> {
   const paths = vaultPaths()
   const env = await vaultEnv(paths)
@@ -261,7 +277,8 @@ async function snapshot(projects: { slug: string }[]): Promise<VaultRun> {
     // The compose files and gateway templates the panel was running with. Without them a rebuilt
     // machine has no gateway to write, and would fetch whatever upstream has by then.
     const core = path.join(getCoreBasePath(), 'docker')
-    const extra = await fs.access(core).then(() => [core], () => [])
+    const extra: string[] = await fs.access(core).then(() => [core], () => [])
+    extra.push(...(await newestArchives()))
     const output = await must(
       'snapshot',
       'restic',
