@@ -141,8 +141,13 @@ OWN = {
 TEMPLATE_OF = {'master-db': 'db', 'system-gateway': 'gateway'}
 # The panel is where the installation's settings belong.
 UNLIMITED = {'panel'}
+# The main process and what it started. A health check or an exec is not a child of it: Docker starts
+# those with every setting of the container, which no entrypoint can change.
 SCAN = r'''
 for d in /proc/[0-9]*; do
+    p=${d#/proc/}
+    while [ "$p" -gt 1 ] 2>/dev/null; do p=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$p/status 2>/dev/null); done
+    [ "$p" = 1 ] || continue
     e=$(tr '\0' '\n' < $d/environ 2>/dev/null) || continue
     case "$e" in *ACCEPT_PROBE=1*) continue ;; esac
     printf '%s\n' "$e" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'
