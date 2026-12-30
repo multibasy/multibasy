@@ -1,5 +1,6 @@
 import { prisma } from './db'
 import { panelMailConfigured, sendWaitingAccountsMail } from './panel-mail'
+import { DEFAULT_REGISTRATION_LIMITS, type RegistrationLimits } from './registration-limits'
 import { slugify } from './slug'
 import { revokeByUser } from './studio-session'
 
@@ -29,6 +30,38 @@ export async function readRegistration(): Promise<Registration> {
 
 export async function writeRegistration(next: Registration): Promise<void> {
   for (const [key, value] of [[MODE_KEY, next.mode], [LIMIT_KEY, String(next.projectLimit)]]) {
+    await prisma.panelSettings.upsert({ where: { key }, create: { key, value }, update: { value } })
+  }
+}
+
+const REGISTRATION_LIMIT_KEYS = {
+  perAddressPerDay: 'registrationPerAddressPerDay',
+  perNetworkPerDay: 'registrationPerNetworkPerDay',
+  perDay: 'registrationPerDay',
+} as const
+
+/** Owner settings (specs/018): how many self-registration attempts one address, one network, and the whole panel may make a day. */
+export async function readRegistrationLimits(): Promise<RegistrationLimits> {
+  const keys = Object.values(REGISTRATION_LIMIT_KEYS)
+  const rows = await prisma.panelSettings.findMany({ where: { key: { in: keys } } })
+  const value = (key: string) => rows.find((row) => row.key === key)?.value
+  const int = (raw: string | undefined, fallback: number) => {
+    const n = Number(raw)
+    return raw !== undefined && Number.isInteger(n) && n > 0 ? n : fallback
+  }
+  return {
+    perAddressPerDay: int(value(REGISTRATION_LIMIT_KEYS.perAddressPerDay), DEFAULT_REGISTRATION_LIMITS.perAddressPerDay),
+    perNetworkPerDay: int(value(REGISTRATION_LIMIT_KEYS.perNetworkPerDay), DEFAULT_REGISTRATION_LIMITS.perNetworkPerDay),
+    perDay: int(value(REGISTRATION_LIMIT_KEYS.perDay), DEFAULT_REGISTRATION_LIMITS.perDay),
+  }
+}
+
+export async function writeRegistrationLimits(next: RegistrationLimits): Promise<void> {
+  for (const [key, value] of [
+    [REGISTRATION_LIMIT_KEYS.perAddressPerDay, String(next.perAddressPerDay)],
+    [REGISTRATION_LIMIT_KEYS.perNetworkPerDay, String(next.perNetworkPerDay)],
+    [REGISTRATION_LIMIT_KEYS.perDay, String(next.perDay)],
+  ]) {
     await prisma.panelSettings.upsert({ where: { key }, create: { key, value }, update: { value } })
   }
 }

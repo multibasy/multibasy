@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { hashPassword } from '@/lib/auth'
+import { callerAddress } from '@/lib/caller-address'
 import { findByToken, isRedeemable, normalizeEmail } from '@/lib/invitations'
 import { MIN_PASSWORD_LENGTH } from '@/lib/password-reset'
 import { accountStart } from '@/lib/registration'
@@ -34,10 +35,21 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: `Use at least ${MIN_PASSWORD_LENGTH} characters.` }, { status: 400 })
           }
           const origin = (process.env.AUTH_URL || request.nextUrl.origin).replace(/\/+$/, '')
-          const sent = await startEmailSignup({ email: normalizedEmail, password: String(password), name: name || null, origin })
-          return sent === 'busy'
-            ? NextResponse.json({ error: 'Too many registrations just now. Try again later.' }, { status: 429 })
-            : NextResponse.json({ confirm: true }, { status: 202 })
+          const sent = await startEmailSignup({
+            email: normalizedEmail,
+            password: String(password),
+            name: name || null,
+            origin,
+            address: callerAddress(request),
+          })
+          if (sent === 'busy') return NextResponse.json({ error: 'Too many registrations just now. Try again later.' }, { status: 429 })
+          if (sent === 'limited') {
+            return NextResponse.json(
+              { error: 'Too many accounts have been registered from this address recently. Try again tomorrow.' },
+              { status: 429 }
+            )
+          }
+          return NextResponse.json({ confirm: true }, { status: 202 })
         }
         return NextResponse.json(
           {
