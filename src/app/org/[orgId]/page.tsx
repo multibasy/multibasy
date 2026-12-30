@@ -19,7 +19,7 @@ export default async function OrgPage({ params }: { params: Promise<{ orgId: str
     where: { id: orgId, OR: [{ ownerId: user.id }, { members: { some: { userId: user.id } } }] },
     include: {
       projects: { orderBy: { createdAt: 'desc' } },
-      _count: { select: { members: true } },
+      members: { select: { userId: true } },
     },
   })
   if (!org) notFound()
@@ -45,8 +45,8 @@ export default async function OrgPage({ params }: { params: Promise<{ orgId: str
         engines={listEngines()
           .filter((engine) => engine.available)
           .map((engine) => ({ id: engine.id, label: engine.label, description: engine.description, database: engine.capabilities.has('sql') }))}
-        // +1 for the owner, who is not a membership row.
-        memberCount={org._count.members + 1}
+        // The owner may or may not have a membership row: count people, not rows.
+        memberCount={new Set([org.ownerId, ...org.members.map((m) => m.userId)]).size}
         initial={org.projects.map((p) => ({
           id: p.id,
           name: p.name,

@@ -15,6 +15,7 @@
  */
 
 /** In-container listener port of slot 0. Slot N listens on `8100 + N`. */
+import { internalAddress } from './internal-address'
 import { routerTls } from './router-tls'
 import { parentDomainOf } from './parent-domain'
 
@@ -239,7 +240,7 @@ export function buildTenantRouterConfig(input: {
     ${slug}-api:
       loadBalancer:
         # The tenant's own listener on the SHARED gateway (one gateway serves every tenant).
-        servers: [ { url: "http://10.0.2.1:${publishedPort}" } ]
+        servers: [ { url: "http://${internalAddress()}:${publishedPort}" } ]
     ${slug}-panel:
       loadBalancer:
         servers: [ { url: "http://${panelHost}:${panelPort}" } ]

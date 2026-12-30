@@ -14,6 +14,14 @@ export async function register(): Promise<void> {
   // with it the import — from the edge bundle. With an early return the import survives into the
   // edge compilation, which then fails on the node-only modules it pulls in.
   if (process.env.NEXT_RUNTIME === 'nodejs') {
+    if (process.env.NODE_ENV === 'production') {
+      const { publishedSecrets } = await import('./lib/published-secrets')
+      const open = publishedSecrets(process.env)
+      if (open.length > 0) {
+        console.error(`[instrumentation] not starting: ${open.join(', ')} still holds a value printed in the repository. Set your own.`)
+        process.exit(1)
+      }
+    }
     try {
       const { startOnce } = await import('./lib/idle-reaper-runtime')
       startOnce()

@@ -3,6 +3,9 @@
 This directory contains everything needed to submit **MultiBasy** as a
 one-click deploy service in Coolify.
 
+> ⚠️ Not ready to submit: the published image is older than this repository and has no PocketBase
+> projects. To run the current code, use `install.sh` from a clone, or build from the repository.
+
 ## Files
 
 | File | Purpose |

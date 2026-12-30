@@ -1,3 +1,4 @@
+import { internalAddress } from '@/lib/internal-address'
 import { NextRequest, NextResponse } from 'next/server'
 import { request as httpRequest } from 'node:http'
 import path from 'node:path'
@@ -26,7 +27,7 @@ import { getProjectsBasePath } from '@/lib/paths'
 // src/middleware.ts, so Studio's absolute asset paths (/_next/..., /project/...)
 // resolve at the subdomain root and keep the pretty URL.
 
-const HOST_GATEWAY = process.env.HOST_GATEWAY || '10.0.2.1'
+const HOST_GATEWAY = internalAddress()
 
 interface RouteContext {
   params: Promise<{ slug: string; rest?: string[] }>

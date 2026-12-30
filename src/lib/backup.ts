@@ -222,7 +222,8 @@ interface RunResult {
 /** Run a command, streaming stdout into a file (binary-safe). */
 function pipeToFile(command: string, args: string[], filePath: string): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    const out = createWriteStream(filePath)
+    // A dump holds every row of a project: readable by the panel's own user only.
+    const out = createWriteStream(filePath, { mode: 0o600 })
     let stderr = ''
     const child = spawn(command, args)
 

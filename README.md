@@ -10,9 +10,14 @@ MultiBasy is an independent project. It is not affiliated with or endorsed by Su
 
 ## Run it
 
+On a Linux server with ports 80 and 443 reachable:
+
 ```bash
-./scripts/smt up
+git clone https://github.com/multibasy/multibasy.git
+sudo multibasy/install.sh
 ```
+
+The script builds the panel from the clone, generates its secrets and prints the address.
 
 See [the Supabase engine guide](docs/supabase-engine.md) for Coolify, a server with Traefik, and local development. Guides are still under the project's former name.
 

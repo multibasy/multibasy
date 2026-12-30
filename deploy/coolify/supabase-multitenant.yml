@@ -13,7 +13,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${SERVICE_USER_POSTGRES:-supabase_multitenant}
-      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES:-supabase_multitenant}
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES:?set a database password}
       POSTGRES_DB: supabase_multitenant
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -31,8 +31,8 @@ services:
         condition: service_healthy
     environment:
       SUPABASE_MULTITENANT_MODE: production
-      DATABASE_URL: postgresql://${SERVICE_USER_POSTGRES:-supabase_multitenant}:${SERVICE_PASSWORD_POSTGRES:-supabase_multitenant}@db:5432/supabase_multitenant
-      NEXTAUTH_SECRET: ${SERVICE_PASSWORD_NEXTAUTHSECRET:-supabase-multitenant-change-me}
+      DATABASE_URL: postgresql://${SERVICE_USER_POSTGRES:-supabase_multitenant}:${SERVICE_PASSWORD_POSTGRES:?set a database password}@db:5432/supabase_multitenant
+      NEXTAUTH_SECRET: ${SERVICE_PASSWORD_NEXTAUTHSECRET:?set a session secret}
       NEXTAUTH_URL: http://localhost:3000
       APP_NAME: ${APP_NAME:-MultiBasy}
       APP_URL: http://localhost:3000

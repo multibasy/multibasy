@@ -12,6 +12,7 @@
  * Regenerating the whole file from the database on every change is deliberate: the config is
  * derived, never hand-edited, so it cannot drift away from what the panel believes exists.
  */
+import { internalAddress } from './internal-address'
 import { DATABASE_STACKS } from '@/lib/engines/stacks'
 import { exec } from 'child_process'
 import http from 'node:http'
@@ -438,7 +439,7 @@ export async function waitForGatewayConfig(
 export async function waitForGatewayPorts(
   ports: number[],
   timeoutMs = 15000,
-  host = '10.0.2.1'
+  host = internalAddress()
 ): Promise<number[]> {
   const deadline = Date.now() + timeoutMs
   let pending = [...new Set(ports)]
