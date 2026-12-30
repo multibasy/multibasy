@@ -58,8 +58,9 @@ describe('rebrand completeness', () => {
 describe('install script identifier consistency', () => {
   const installScript = fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8')
 
-  it('names what it creates after the product, and publishes no secret', () => {
-    for (const name of ['multibasy-traefik', 'multibasy-postgres', 'multibasy-panel']) expect(installScript).toContain(name)
+  it('keeps the internal container and database names, and publishes no secret', () => {
+    for (const name of ['traefik', 'postgres', 'panel']) expect(installScript).toContain(`supabase-multitenant-${name}`)
+    expect(installScript).toContain('POSTGRES_DB: supabase_multitenant')
     expect(installScript).toContain('POSTGRES_PASSWORD=$(openssl rand')
     expect(installScript).toContain('SESSION_SECRET=$(openssl rand')
   })
