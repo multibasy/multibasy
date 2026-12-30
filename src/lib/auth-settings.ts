@@ -1,9 +1,15 @@
 import { prisma } from '@/lib/db'
-import { AUTH_FIELDS, HOOKS, CALLER_ADDRESS_HEADER, RATE_LIMIT_HEADER, combinedError, fieldError, needsAddressHeader, wireAuthSettings, withAuthIssuer } from '@/lib/auth-settings-fields'
+import { AUTH_FIELDS, HOOKS, CALLER_ADDRESS_HEADER, RATE_LIMIT_HEADER, combinedError, fieldError, needsAddressHeader, wireAuthSettings, withAuthIssuer, withSamlUrl } from '@/lib/auth-settings-fields'
+import { generateKeyPairSync } from 'node:crypto'
 import { PLATFORM_MAILS_PER_HOUR, PLATFORM_MAIL_KEY, usesRelay } from '@/lib/platform-smtp'
 import { withProjectLock } from '@/lib/project-lock'
 import { SettingsRolledBack, applySettings } from '@/lib/settings-apply'
 import { gatewayGuardsForwardedAddress, syncSharedGateway } from '@/lib/tenant-gateway-apply'
+
+/** RSA 2048 in the form the auth service reads: PKCS#1, DER, base64. */
+export function newSamlKey(): string {
+  return generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'der' }, publicKeyEncoding: { type: 'pkcs1', format: 'der' } }).privateKey.toString('base64')
+}
 
 export class AuthOptionsError extends Error {
   constructor(
@@ -82,10 +88,14 @@ async function saveLocked(projectId: string, sent: unknown) {
   }
 
   try {
+    // The service will not start with SAML on and no key. Made once: identity providers know it.
+    const saml = (changes.GOTRUE_SAML_ENABLED ?? env.GOTRUE_SAML_ENABLED) === 'true'
+    if (saml && !env.GOTRUE_SAML_PRIVATE_KEY) changes.GOTRUE_SAML_PRIVATE_KEY = newSamlKey()
     const oauthServer = (changes.GOTRUE_OAUTH_SERVER_ENABLED ?? env.GOTRUE_OAUTH_SERVER_ENABLED) === 'true'
     await applySettings(projectId, slug, changes, ['auth'], (compose) => {
       const wired = wireAuthSettings(compose, changes)
-      return oauthServer ? withAuthIssuer(wired) : wired
+      const issued = oauthServer ? withAuthIssuer(wired) : wired
+      return saml ? withSamlUrl(issued) : issued
     })
   } catch (error) {
     if (error instanceof SettingsRolledBack) throw new AuthOptionsError(error.message, 422)

@@ -13,6 +13,7 @@ import { AuthProvidersSettings } from '@/components/auth-providers-settings'
 import { ApiKeysSettings } from '@/components/api-keys-settings'
 import { StorageS3Settings } from '@/components/storage-s3-settings'
 import { OAuthAppsSettings } from '@/components/oauth-apps-settings'
+import { SsoProvidersSettings } from '@/components/sso-providers-settings'
 import { SchedulerSettings } from '@/components/scheduler-settings'
 import { MailTemplatesSettings } from '@/components/mail-templates-settings'
 import { AuthOptionsSettings } from '@/components/auth-options-settings'
@@ -993,6 +994,7 @@ export default function ConfigureProjectPage({ params }: ConfigureProjectPagePro
             {projectId && <StorageS3Settings projectId={projectId} />}
             {projectId && <AuthOptionsSettings projectId={projectId} />}
             {projectId && <OAuthAppsSettings projectId={projectId} />}
+            {projectId && <SsoProvidersSettings projectId={projectId} apiUrl={envVars.SUPABASE_PUBLIC_URL} />}
             {projectId && <MailTemplatesSettings projectId={projectId} />}
             {projectId && <SchedulerSettings projectId={projectId} />}
             {projectId && <AuthUrlsSettings projectId={projectId} />}
