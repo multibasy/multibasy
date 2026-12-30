@@ -23,6 +23,14 @@ project of it.
 database types (`gen types`) and an empty pooler list, so that `link` goes through. A read token is
 shown the anon and publishable keys only.
 
+SQL: `supabase db query --linked` and the MCP tools for tables, SQL and migrations. A read token's
+SQL runs as the database's read-only role: one statement, 30 seconds, 10,000 rows or 5 MiB, two at
+once per project. A full token's runs as `postgres`, 2 minutes.
+
+**No direct database connection.** There is no public database port, so `db push`, `db pull`,
+`migration list` and `migration up` do not work. Apply migrations with the MCP tool
+`apply_migration`; it records them where the CLI would.
+
 PocketBase projects are not part of `/v1`. The same token reaches them on `/api/platform`: list,
 state, logs (full), pause and resume (full), backups (list; full takes one).
 

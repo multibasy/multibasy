@@ -5,7 +5,8 @@ export function v1<P extends Record<string, string> = Record<string, never>>(
   route: string,
   handler: (actor: TokenActor, request: Request, params: P) => Promise<unknown>,
   /** `changes: false` for a POST that only reads, like a read token's SQL. */
-  options: { changes?: boolean } = {}
+  /** A function where the token decides, like SQL: read-only for a read token. */
+  options: { changes?: boolean | ((actor: TokenActor) => boolean) } = {}
 ) {
   return async (request: Request, context?: { params: Promise<P> }): Promise<Response> => {
     let actor: TokenActor | null = null
@@ -25,7 +26,7 @@ export function v1<P extends Record<string, string> = Record<string, never>>(
       }
     }
     if (actor) {
-      const changes = options.changes ?? request.method !== 'GET'
+      const changes = (typeof options.changes === 'function' ? options.changes(actor) : options.changes) ?? request.method !== 'GET'
       await recordTokenUse(actor, { method: request.method, route, ...(params.ref ? { project: params.ref.slice(0, 20) } : {}), status: response.status, changes })
     }
     return response
