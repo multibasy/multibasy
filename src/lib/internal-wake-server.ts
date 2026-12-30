@@ -63,21 +63,24 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return
   }
 
-  let body: { name?: string }
+  let parsed: unknown
   try {
-    body = JSON.parse(raw || '{}')
+    parsed = JSON.parse(raw || '{}')
   } catch {
     res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false }))
     return
   }
-  if (!body.name) {
+  // JSON.parse accepts any JSON value, not only an object - "null", "42" and "\"x\"" all parse
+  // without throwing, so the shape still has to be checked before `.name` is read off it.
+  const name = parsed !== null && typeof parsed === 'object' ? (parsed as { name?: unknown }).name : undefined
+  if (typeof name !== 'string' || !name) {
     res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false }))
     return
   }
 
   // "name" here is the route file's container name (see routesFile in names.ts), the project's
   // slug with its container suffix - not the slug alone.
-  const slug = body.name.replace(/-pb$/, '')
+  const slug = name.replace(/-pb$/, '')
   const { ok } = await decideWake(slug)
   res.writeHead(ok ? 200 : 503, { 'content-type': 'application/json' }).end(JSON.stringify({ ok }))
 }

@@ -105,6 +105,12 @@ describe('the internal wake listener', () => {
     expect(wake.decideWake).not.toHaveBeenCalled()
   })
 
+  it.each(['null', '42', '"x"', '[]'])('a body that parses to valid JSON but not an object with a name (%s) is a 400, not a 500', async (raw) => {
+    const status = await postRaw(raw, { 'x-multibasy-router': 'the-real-secret', 'content-type': 'application/json' })
+    expect(status).toBe(400)
+    expect(wake.decideWake).not.toHaveBeenCalled()
+  })
+
   it('a body over 1 KB is refused with 400, never buffered in full or parsed', async () => {
     const status = await postRaw(
       JSON.stringify({ name: 'x'.repeat(2000) }),
