@@ -57,6 +57,13 @@ export async function register(): Promise<void> {
     }
 
     try {
+      const { publishRefs } = await import('./lib/project-refs-publish')
+      void publishRefs().catch((error) => console.error(`[instrumentation] project refs were not published: ${error instanceof Error ? error.message : error}`))
+    } catch (error) {
+      console.error(`[instrumentation] project refs did not start: ${error instanceof Error ? error.message : error}`)
+    }
+
+    try {
       const { reconcile } = await import('./lib/engines/pocketbase')
       void Promise.resolve(reconcile()).catch((error) => console.error(`[instrumentation] PocketBase projects were not reconciled: ${error instanceof Error ? error.message : error}`))
     } catch (error) {

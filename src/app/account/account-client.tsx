@@ -4,16 +4,19 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Check, Copy, KeyRound, Loader2, Plus, Trash2 } from 'lucide-react'
 
+import { PersonalTokens } from '@/components/access-tokens'
+
 /**
  * Account settings for the signed-in person.
  *
  * Three sections, each backed by a real endpoint:
  *  - Profile      -> PATCH /api/account
  *  - Password     -> POST  /api/account/password (current password required)
- *  - Access tokens-> GET/POST /api/tokens, DELETE /api/tokens/:id
+ *  - Access tokens-> components/access-tokens.tsx (anyone), and the platform tokens below
+ *                    (GET/POST /api/tokens, DELETE /api/tokens/:id)
  *
- * The token section is only rendered for system administrators, because that is who the API
- * issues platform tokens to. Nothing here is shown disabled-but-clickable: a control that cannot
+ * The platform token section is only rendered for system administrators, because that is who the
+ * API issues platform tokens to. Nothing here is shown disabled-but-clickable: a control that cannot
  * act is not rendered, and an endpoint answers what the UI claims.
  */
 
@@ -95,7 +98,8 @@ export function AccountClient({
 
       <ProfileSection user={user} />
       <PasswordSection user={user} minPasswordLength={minPasswordLength} />
-      <TokensSection enabled={canManageTokens} />
+      <PersonalTokens />
+      {canManageTokens ? <TokensSection /> : null}
     </div>
   )
 }
@@ -325,7 +329,8 @@ function PasswordSection({
   )
 }
 
-function TokensSection({ enabled }: { enabled: boolean }) {
+function TokensSection() {
+  const enabled = true
   const [tokens, setTokens] = useState<TokenRow[]>([])
   const [loading, setLoading] = useState(enabled)
   const [loadError, setLoadError] = useState('')
@@ -426,25 +431,14 @@ function TokensSection({ enabled }: { enabled: boolean }) {
     }
   }
 
-  if (!enabled) {
-    return (
-      <section className="mt-12">
-        <h2 className="text-lg font-medium text-foreground">Access tokens</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Platform access tokens are available to system administrators.
-        </p>
-      </section>
-    )
-  }
-
   const active = tokens.filter((token) => !token.revokedAt)
   const revoked = tokens.filter((token) => token.revokedAt)
 
   return (
     <section className="mt-12">
-      <h2 className="text-lg font-medium text-foreground">Access tokens</h2>
+      <h2 className="text-lg font-medium text-foreground">Platform tokens</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        A token lets a script or an agent act as you without your password. The secret is shown once,
+        For scripts that run the whole panel, as a system administrator. The secret is shown once,
         when it is created, and only its hash is stored.
       </p>
 

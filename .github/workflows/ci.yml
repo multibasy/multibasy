@@ -134,3 +134,21 @@ jobs:
         env:
           ENVOY_TEST: "1"
           LDS_TEMPLATE: ${{ runner.temp }}/lds.template.yaml
+
+  readonly-sql:
+    name: Read-only SQL against the shipped Postgres
+    runs-on: ubuntu-latest
+    if: "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}"
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - name: Run it
+        run: npx vitest run tests/readonly-sql.test.ts
+        env:
+          PG_TEST: "1"

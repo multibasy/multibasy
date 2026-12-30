@@ -1,5 +1,6 @@
 import { notFound, redirect } from 'next/navigation'
 
+import { OrganizationTokens } from '@/components/access-tokens'
 import { AppTopbar } from '@/components/app-topbar'
 import { OrgSidebar } from '@/components/org-sidebar'
 import { getSessionUser } from '@/lib/auth'
@@ -55,6 +56,7 @@ export default async function OrgSettingsPage({ params }: { params: Promise<{ or
             canUpdate={access.permissions.includes('org:update')}
             canDelete={access.permissions.includes('org:delete')}
           />
+          {access.permissions.includes('member:update') ? <OrganizationTokens orgId={org.id} /> : null}
         </main>
       </div>
     </div>
