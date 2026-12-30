@@ -63,6 +63,45 @@ jobs:
           SKIP_ENV_VALIDATION: "true"
           DATABASE_URL: "postgresql://user:pass@localhost:5432/db"
 
+  # A host such as Coolify adds the panel's settings to every container of the app. The master
+  # database once took its administrator's name from there and never became healthy.
+  master-stack:
+    name: Master database stack under a host's own settings
+    runs-on: ubuntu-latest
+    if: "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}"
+    permissions:
+      contents: read
+    env:
+      SERVICE_PASSWORD_POSTGRES: ci-only
+      SERVICE_PASSWORD_NEXTAUTHSECRET: ci-only-session-secret
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start it the way such a host does
+        run: |
+          printf '%s\n' POSTGRES_USER=supabase_multitenant POSTGRES_PASSWORD=ci-only POSTGRES_DB=supabase_multitenant HOST=0.0.0.0 APP_NAME=Panel AUTH_URL=https://panel.example NEXTAUTH_SECRET=ci-only-session-secret PLATFORM_SMTP_PASS=ci-only DATABASE_URL=postgresql://nobody@nowhere/none > host.env
+          docker compose config --services | awk 'BEGIN { print "services:" } { print "  " $1 ":\n    env_file: [host.env]" }' > host.yml
+          docker compose -f docker-compose.yml -f host.yml up -d --build
+      - name: Every service is healthy, and the panel uses the master database
+        run: |
+          for i in $(seq 1 60); do
+            bad=$(docker compose ps -a --format '{{.Service}} {{.State}} {{.Health}}' | awk '$1 != "system-init" && ($2 != "running" || ($3 != "" && $3 != "healthy"))')
+            [ -z "$bad" ] && sudo test -f /data/system/master-in-use && break
+            sleep 5
+          done
+          docker compose ps -a
+          [ -z "$bad" ] || { echo "not healthy: $bad"; exit 1; }
+          sudo test -f /data/system/master-in-use
+          sleep 20
+          test -z "$(docker compose ps -a --format '{{.Service}} {{.State}}' | awk '$1 != "system-init" && $2 != "running"')"
+      - name: No service holds the panel's secrets
+        run: |
+          for service in master-db auth storage meta realtime functions studio imgproxy; do
+            if docker compose exec -T "$service" sh -c "tr '\\0' '\\n' < /proc/1/environ" | grep -E '^(NEXTAUTH_SECRET|PLATFORM_SMTP_PASS)='; then echo "$service holds them"; exit 1; fi
+          done
+      - name: What happened
+        if: failure()
+        run: docker compose logs --no-color --tail 40
+
   docker:
     name: Build & Push Docker Image
     runs-on: ubuntu-latest
