@@ -1,7 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArchDiagram } from '../components/ArchDiagram'
-import { PARITY_URL, README_URL, REPO_URL, SELF_HOSTING_URL, WEBBOXES_URL } from '../lib/site'
+import { REPO_URL, WEBBOXES_URL } from '../lib/site'
 
 const SUPABASE_POINTS = [
   'An isolated Supabase stack per project: its own Postgres, Auth, REST API, Storage, Realtime and Studio.',
@@ -39,6 +39,44 @@ const INSTALL_FACTS: { label: string; value: string }[] = [
   { label: 'Disk', value: '14 GB including the system, with one project of each kind.' },
 ]
 
+
+type Shot = { src: string; title: string; sentence: string; alt: string; width: number; height: number }
+
+const SHOTS: Shot[] = [
+  {
+    src: '/screenshots/supabase-project.png',
+    title: 'Supabase project page',
+    sentence: 'The Supabase project page: API address, keys and a link to Studio.',
+    alt: 'The page of the Supabase project demo app: status active, its API address, hidden keys and a link to Studio',
+    width: 1360,
+    height: 900,
+  },
+  {
+    src: '/screenshots/supabase-studio.png',
+    title: 'Supabase Studio',
+    sentence: 'Supabase Studio table editor, served for each Supabase project.',
+    alt: "Supabase Studio's table editor of a Supabase project, showing a products table with four sample rows",
+    width: 1360,
+    height: 900,
+  },
+  {
+    src: '/screenshots/pocketbase-admin.png',
+    title: 'PocketBase admin',
+    sentence: "PocketBase's own admin page, opened from the project page.",
+    alt: "PocketBase's own admin page showing a products collection with four sample records",
+    width: 1280,
+    height: 800,
+  },
+  {
+    src: '/screenshots/pocketbase-backups.png',
+    title: 'Backups',
+    sentence: 'Backups of a project, with Download, Restore and Delete.',
+    alt: 'The Backups page of the project with one backup listed and buttons to download, restore and delete it',
+    width: 1280,
+    height: 800,
+  },
+]
+
 function Check() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="mt-0.5 shrink-0">
@@ -55,9 +93,25 @@ function Check() {
 }
 
 export function Home() {
+  const [shot, setShot] = useState<Shot | null>(null)
+
   useEffect(() => {
     document.title = 'MultiBasy - One self-hosted platform for Supabase and PocketBase projects'
   }, [])
+
+  useEffect(() => {
+    if (!shot) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShot(null)
+    }
+    document.addEventListener('keydown', onKey)
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = previous
+    }
+  }, [shot])
 
   return (
     <>
@@ -91,9 +145,9 @@ export function Home() {
               <Link to="/#install" className="btn btn-primary w-full sm:w-auto">
                 Get started
               </Link>
-              <a href={README_URL} target="_blank" rel="noreferrer" className="btn btn-secondary w-full sm:w-auto">
+              <Link to="/docs/overview" className="btn btn-secondary w-full sm:w-auto">
                 Read the docs
-              </a>
+              </Link>
               <a
                 href={REPO_URL}
                 target="_blank"
@@ -126,12 +180,15 @@ export function Home() {
                 />
               </div>
               <div className="hero-shot-light">
-                <img
-                  src="/screenshots/supabase-studio.png"
-                  alt="Supabase Studio's table editor of a Supabase project, showing a products table with four sample rows"
-                  width={1360}
-                  height={900}
-                />
+                <picture>
+                  <source media="(max-width: 639px)" srcSet="/screenshots/studio-phone.png" />
+                  <img
+                    src="/screenshots/supabase-studio.png"
+                    alt="Supabase Studio's table editor of a Supabase project, showing a products table with four sample rows"
+                    width={1360}
+                    height={900}
+                  />
+                </picture>
               </div>
             </div>
           </div>
@@ -216,6 +273,44 @@ export function Home() {
         </div>
       </section>
 
+
+      <section id="see-it" className="border-y border-line bg-surface-950/60">
+        <div className="shell scroll-mt-20 py-20">
+          <div className="mx-auto max-w-2xl text-center">
+            <h2 className="font-display text-3xl font-extrabold tracking-tight text-ink sm:text-4xl">
+              See it
+            </h2>
+            <p className="mt-4 text-base leading-relaxed text-muted sm:text-lg">
+              Real screens from a local panel with sample data. Select a picture to enlarge it.
+            </p>
+          </div>
+          <div className="mt-10 grid gap-5 sm:mt-12 sm:grid-cols-2">
+            {SHOTS.map((item) => (
+              <figure key={item.src} className="card overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShot(item)}
+                  className="block w-full cursor-zoom-in text-left"
+                  aria-label={`Enlarge picture: ${item.title}`}
+                >
+                  <img
+                    src={item.src}
+                    alt={item.alt}
+                    width={item.width}
+                    height={item.height}
+                    className="block h-auto w-full"
+                  />
+                </button>
+                <figcaption className="border-t border-line p-4 sm:p-5">
+                  <div className="font-display text-base font-bold text-ink">{item.title}</div>
+                  <p className="mt-1 text-sm leading-relaxed text-muted">{item.sentence}</p>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      </section>
+
       <section id="install" className="border-y border-line bg-surface-950/60">
         <div className="shell scroll-mt-20 py-20">
           <div className="mx-auto grid max-w-5xl gap-8 lg:grid-cols-[1fr_1.1fr] lg:items-start">
@@ -235,9 +330,9 @@ export function Home() {
                 ))}
               </dl>
               <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-                <a href={SELF_HOSTING_URL} target="_blank" rel="noreferrer" className="btn btn-secondary">
+                <Link to="/docs/self-hosting" className="btn btn-secondary">
                   Self-hosting guide
-                </a>
+                </Link>
                 <a href={REPO_URL} target="_blank" rel="noreferrer" className="btn btn-secondary">
                   Source on GitHub
                 </a>
@@ -298,14 +393,12 @@ export function Home() {
                   </li>
                 ))}
               </ul>
-              <a
-                href={PARITY_URL}
-                target="_blank"
-                rel="noreferrer"
+              <Link
+                to="/docs/parity-gap"
                 className="mt-5 inline-flex text-sm font-medium text-brand-400 underline underline-offset-4 hover:text-brand-300"
               >
-                Full feature and gap list on GitHub
-              </a>
+                Full feature and gap list
+              </Link>
             </div>
           </div>
         </div>
@@ -336,6 +429,36 @@ export function Home() {
           </div>
         </div>
       </section>
+
+      {shot && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${shot.title} enlarged`}
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-3 sm:p-8"
+          onClick={() => setShot(null)}
+        >
+          <div className="relative max-h-full max-w-full" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setShot(null)}
+              aria-label="Close enlarged picture"
+              className="absolute right-3 top-3 z-10 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/70 text-xl text-white hover:bg-black"
+            >
+              ×
+            </button>
+            <img
+              src={shot.src}
+              alt={shot.alt}
+              className="max-h-[86vh] w-auto max-w-[94vw] rounded-xl border border-white/15 object-contain"
+            />
+            <p className="mx-auto mt-3 max-w-2xl text-center text-sm leading-relaxed text-white/90">
+              {shot.title}: {shot.sentence}
+            </p>
+          </div>
+        </div>
+      )}
     </>
   )
 }

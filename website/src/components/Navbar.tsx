@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { Logo } from './Logo'
 import { ThemeToggle } from './ThemeToggle'
-import { GUIDES_URL, REPO_URL } from '../lib/site'
+import { REPO_URL } from '../lib/site'
 
 const LINKS = [
   { to: '/', label: 'Home', end: true },
@@ -33,14 +33,12 @@ export function Navbar() {
               {l.label}
             </NavLink>
           ))}
-          <a
-            href={GUIDES_URL}
-            target="_blank"
-            rel="noreferrer"
+          <NavLink
+            to="/docs/overview"
             className="rounded-lg px-3 py-2 text-sm font-medium text-muted transition-colors hover:text-ink"
           >
             Docs
-          </a>
+          </NavLink>
           <a
             href={REPO_URL}
             target="_blank"
@@ -91,14 +89,13 @@ export function Navbar() {
               {l.label}
             </NavLink>
           ))}
-          <a
-            href={GUIDES_URL}
-            target="_blank"
-            rel="noreferrer"
+          <NavLink
+            to="/docs/overview"
+            onClick={() => setOpen(false)}
             className="rounded-lg px-3 py-2.5 text-sm font-medium text-muted"
           >
             Docs
-          </a>
+          </NavLink>
           <a
             href={REPO_URL}
             target="_blank"

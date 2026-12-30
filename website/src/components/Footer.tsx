@@ -1,14 +1,6 @@
 import { Link } from 'react-router-dom'
 import { BrandMark } from './BrandMark'
-import {
-  LICENSE_URL,
-  PARITY_URL,
-  README_URL,
-  REPO_URL,
-  SELF_HOSTING_URL,
-  WEBBOXES_URL,
-  guideUrl,
-} from '../lib/site'
+import { LICENSE_URL, REPO_URL, WEBBOXES_URL } from '../lib/site'
 
 const COLUMNS: { title: string; links: { label: string; to?: string; href?: string }[] }[] = [
   {
@@ -17,16 +9,17 @@ const COLUMNS: { title: string; links: { label: string; to?: string; href?: stri
       { label: 'Home', to: '/' },
       { label: 'Engines', to: '/#engines' },
       { label: 'How it works', to: '/#how-it-works' },
+      { label: 'See it', to: '/#see-it' },
       { label: 'Install', to: '/#install' },
     ],
   },
   {
     title: 'Guides',
     links: [
-      { label: 'README', href: README_URL },
-      { label: 'Self-hosting', href: SELF_HOSTING_URL },
-      { label: 'Supabase engine', href: guideUrl('docs/supabase-engine.md') },
-      { label: 'PocketBase engine', href: guideUrl('docs/pocketbase-engine.md') },
+      { label: 'Overview', to: '/docs/overview' },
+      { label: 'Self-hosting', to: '/docs/self-hosting' },
+      { label: 'Supabase engine', to: '/docs/supabase-engine' },
+      { label: 'PocketBase engine', to: '/docs/pocketbase-engine' },
     ],
   },
   {
@@ -34,8 +27,9 @@ const COLUMNS: { title: string; links: { label: string; to?: string; href?: stri
     links: [
       { label: 'GitHub', href: REPO_URL },
       { label: 'License (MIT)', href: LICENSE_URL },
-      { label: 'Feature list', href: PARITY_URL },
-      { label: 'Contributing', href: guideUrl('CONTRIBUTING.md') },
+      { label: 'Feature list', to: '/docs/parity-gap' },
+      { label: 'Contributing', to: '/docs/contributing' },
+      { label: 'Security', to: '/docs/security' },
     ],
   },
 ]
