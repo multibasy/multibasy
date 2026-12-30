@@ -133,7 +133,7 @@ function main() {
   const store = process.env.SYSTEM_DIR || '/data/system'
   const out = process.env.SECRETS_DIR || '/out'
   if (unmigratedDatabase(process.env.OLD_DATA_DIR || '/old-db', path.join(store, 'migrated'))) {
-    console.error('This installation still keeps its data in the old panel database. Run scripts/migrate-to-master-db.sh first; nothing was changed.')
+    console.error('This installation still keeps its data in the old panel database. Run scripts/migrate-to-master-db.sh first. No data was changed; the previous release starts again as it was.')
     process.exit(1)
   }
   const secrets = keptSecrets(path.join(store, 'secrets.json'))
