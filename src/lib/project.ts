@@ -1030,14 +1030,40 @@ export function updateFunctionSecrets(...args: Parameters<typeof updateFunctionS
 // its own active count: a brand-new row is made `stopped` (see createProject), so this is what
 // actually claims its first slot, and a redeploy of an already-active database must not be
 // refused for counting itself.
+/** Whether the project's db container is actually up right now, independent of the row's own status. */
+async function dbContainerRunning(slug: string): Promise<boolean> {
+  try {
+    const { stdout } = await execAsync(`docker inspect -f "{{.State.Running}}" ${slug}-db`)
+    return stdout.trim() === 'true'
+  } catch {
+    return false
+  }
+}
+
 async function guardedProjectStart<T extends { success: boolean; error?: string }>(
   projectId: string,
   work: () => Promise<T>,
 ): Promise<T> {
-  const project = await prisma.project.findUnique({ where: { id: projectId }, select: { ownerId: true } })
+  const project = await prisma.project.findUnique({ where: { id: projectId }, select: { ownerId: true, slug: true } })
   if (!project) return { success: false, error: 'Project not found' } as T
-  const guard = await guardedStart(project.ownerId, 'supabase', projectId, work)
-  return guard.ok ? guard.result : ({ success: false, error: guard.error, status: guard.status } as unknown as T)
+  try {
+    const guard = await guardedStart(
+      project.ownerId,
+      'supabase',
+      projectId,
+      async () => {
+        const result = await work()
+        // `work`'s own failure is a value, not a throw — guardedStart's after-the-fact check
+        // (is it actually running?) needs a throw to run at all, so this is where that happens.
+        if (!result.success) throw new Error(result.error ?? 'The start did not succeed')
+        return result
+      },
+      () => dbContainerRunning(project.slug),
+    )
+    return guard.ok ? guard.result : ({ success: false, error: guard.error, status: guard.status } as unknown as T)
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) } as T
+  }
 }
 
 export function deployProject(...args: Parameters<typeof deployProjectLocked>): ReturnType<typeof deployProjectLocked> {

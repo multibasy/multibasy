@@ -1,15 +1,18 @@
 /**
  * specs/018: guardedStart is the single place every container-start path calls. It must claim
  * both limits up front (not be satisfied by the caller returning), hold the account lock only for
- * the brief claim rather than the whole (possibly minutes-long) start, and put a claimed-but-never
- * -landed database back to `failed` — including after what stands in for a panel restart, where
- * the claim was made but nothing ever calls back to say how it went.
+ * the brief claim rather than the whole (possibly minutes-long) start, and settle the row's status
+ * on its own afterward: active once something lands, back to whatever it already was (a failed
+ * Resume returns to paused, not stuck on provisioning) when nothing ends up running, or active
+ * anyway - with the error still surfaced - when the containers are in fact up despite the failure,
+ * so a redeploy's last step failing does not make a running database stop counting as active and
+ * drop out of anything (backups included) that looks for one.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
-  project: { count: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+  project: { count: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   panelSettings: { findMany: vi.fn(), upsert: vi.fn() },
 }))
 vi.mock('@/lib/db', () => ({ prisma: db }))
@@ -31,6 +34,7 @@ describe('guardedStart', () => {
     vi.clearAllMocks()
     db.panelSettings.findMany.mockResolvedValue([])
     db.project.count.mockResolvedValue(0)
+    db.project.findUnique.mockResolvedValue({ status: 'stopped' })
     db.project.update.mockResolvedValue({})
     db.project.updateMany.mockResolvedValue({ count: 1 })
     setFreeMemoryGb(50)
@@ -38,58 +42,68 @@ describe('guardedStart', () => {
   })
   afterEach(() => __clearPendingStartsForTests())
 
-  it('claims the slot (writes provisioning) before running work, and reports success', async () => {
+  it('claims the slot (writes provisioning) before running work, then marks it active once it lands', async () => {
     db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
-    const result = await guardedStart('acct', 'supabase', 'p-1', async () => 'landed')
+    const isRunningNow = vi.fn(async () => true)
+    const result = await guardedStart('acct', 'supabase', 'p-1', async () => 'landed', isRunningNow)
     expect(result).toEqual({ ok: true, result: 'landed' })
     expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { status: 'provisioning' } })
+    expect(db.project.updateMany).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { status: 'active' } })
   })
 
-  it('refuses with 403 when the account is already at its active limit, and never calls work', async () => {
+  it('refuses with 403 when the account is already at its active limit, and never touches the row', async () => {
     db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
     db.project.count.mockResolvedValue(2)
     const work = vi.fn(async () => 'should not run')
-    const result = await guardedStart('acct', 'supabase', 'p-3', work)
+    const result = await guardedStart('acct', 'supabase', 'p-3', work, async () => false)
     expect(result).toEqual(expect.objectContaining({ ok: false, status: 403 }))
     expect(work).not.toHaveBeenCalled()
+    expect(db.project.updateMany).not.toHaveBeenCalled()
   })
 
-  it('refuses with 503 when the full-server guard says no, before even checking the account', async () => {
+  it('refuses with 503 when the full-server guard says no, before even checking the account or claiming', async () => {
     setFreeMemoryGb(1)
     db.user.findUnique.mockResolvedValue({ projectLimit: null })
     const work = vi.fn(async () => 'should not run')
-    const result = await guardedStart('acct', 'supabase', 'p-1', work)
+    const result = await guardedStart('acct', 'supabase', 'p-1', work, async () => false)
     expect(result).toEqual(expect.objectContaining({ ok: false, status: 503 }))
     expect(work).not.toHaveBeenCalled()
+    expect(db.project.update).not.toHaveBeenCalled()
   })
 
-  it('puts the database back to failed when work does not land, and releases the capacity reservation', async () => {
+  it('a failed first start (nothing landed) goes to failed, not stuck on provisioning', async () => {
     db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
-    await expect(guardedStart('acct', 'supabase', 'p-1', async () => { throw new Error('docker compose up failed') })).rejects.toThrow(
-      'docker compose up failed',
-    )
+    db.project.findUnique.mockResolvedValue({ status: 'stopped' })
+    await expect(
+      guardedStart('acct', 'supabase', 'p-1', async () => { throw new Error('docker compose up failed') }, async () => false),
+    ).rejects.toThrow('docker compose up failed')
     expect(db.project.updateMany).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { status: 'failed' } })
   })
 
-  it('does the same after what stands in for a panel restart: the claim landed but nothing ever reports back', async () => {
-    // Simulates a process that died mid-start: the claim (provisioning) happened, but the
-    // function that would call back never does — represented here by work() never resolving
-    // within this test and the test instead checking that *a* failure, once observed, still
-    // reverts the status (the actual recovery-on-restart path is deploy-jobs.ts's own job-state
-    // check, exercised in its own tests; this confirms guardedStart's own half holds up).
+  it('a failed Resume (nothing landed) goes back to paused, not stuck on provisioning', async () => {
     db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
-    await expect(guardedStart('acct', 'supabase', 'p-1', async () => { throw new Error('interrupted') })).rejects.toThrow()
-    expect(db.project.updateMany).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { status: 'failed' } })
+    db.project.findUnique.mockResolvedValue({ status: 'paused' })
+    await expect(
+      guardedStart('acct', 'supabase', 'p-1', async () => { throw new Error('could not resume') }, async () => false),
+    ).rejects.toThrow('could not resume')
+    expect(db.project.updateMany).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { status: 'paused' } })
+  })
+
+  it('a redeploy that fails but whose containers are still actually running stays active, not failed', async () => {
+    db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
+    db.project.findUnique.mockResolvedValue({ status: 'active' })
+    await expect(
+      guardedStart('acct', 'supabase', 'p-1', async () => { throw new Error('a later step failed') }, async () => true),
+    ).rejects.toThrow('a later step failed')
+    expect(db.project.updateMany).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { status: 'active' } })
   })
 
   it('holds the account lock only for the claim, not for work: a second account operation is not kept waiting for a long start', async () => {
     db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
     let resolveWork: (v: string) => void = () => {}
-    const slowStart = guardedStart('acct', 'supabase', 'p-1', () => new Promise((resolve) => { resolveWork = resolve }))
-    // A second, unrelated check for the same account (e.g. a sibling database's total-limit
-    // check) must resolve promptly, not hang behind the first start's still-open work().
+    const slowStart = guardedStart('acct', 'supabase', 'p-1', () => new Promise((resolve) => { resolveWork = resolve }), async () => true)
     const second = await Promise.race([
-      guardedStart('acct', 'supabase', 'p-2', async () => 'second'),
+      guardedStart('acct', 'supabase', 'p-2', async () => 'second', async () => true),
       new Promise((resolve) => setTimeout(() => resolve('timed out'), 50)),
     ])
     expect(second).not.toBe('timed out')
