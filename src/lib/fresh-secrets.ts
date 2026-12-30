@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { getProjectsBasePath } from '@/lib/paths'
+import { newS3Keys } from '@/lib/storage-s3'
 import { generateJwtSecret, mintProjectKeys } from '@/lib/supabase-jwt'
 
 /** Hex, so it is safe inside a connection URL and a .env line. `VAULT_ENC_KEY` wants exactly 32. */
@@ -23,6 +24,7 @@ export function freshProjectSecrets(): Record<string, string> {
     POOLER_TENANT_ID: `project-${secret(16)}`,
     LOGFLARE_PUBLIC_ACCESS_TOKEN: secret(64),
     LOGFLARE_PRIVATE_ACCESS_TOKEN: secret(64),
+    ...newS3Keys(),
   }
 }
 

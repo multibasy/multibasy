@@ -70,10 +70,10 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 
 | Feature | State | What was run or seen |
 |---|---|---|
-| Buckets, upload, public and signed URLs, row rules | Works | upload and signed URL 200; rules proven in spec 014 |
+| Buckets, upload, public and signed URLs, row rules | Works | upload and signed URL 200; rules proven in spec 014. On for new projects, off under Services; older ones turn it on there |
 | Image transformations | Works | resized PNG returned |
-| Resumable upload (TUS) | Partly | upload created (201); not completed |
-| S3 protocol | Missing | no S3 access keys configured |
+| Resumable upload (TUS) | Works | `tus-js-client`, 200 MB broken off at 84 MB and continued, checksum equal, test VM 2026-12-30, with the service key and the upload limit raised to 500 MB (default 50 MB, set on the project's Configure page). Signed-in user under row rules: own folder allowed, another user's folder and no sign-in refused |
+| S3 protocol | Works | AWS SDK for JavaScript: create and list buckets, upload, 30 MB multipart, list, signed link, download, delete; another project's key and a wrong secret refused (403). One key pair per project; older projects turn it on in Configure (Storage restarts). Session-token (row rules) access: not run |
 | Object versioning, lifecycle rules | Not checked | |
 | Vector and analytics buckets (alpha on Cloud) | Missing | |
 | CDN | Not possible | one server, no edge network; a third-party CDN in front would be an outside account |
@@ -127,10 +127,9 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 4. Auth settings: anonymous, phone and SMS, templates, hooks, rate limits, sessions, passwords, CAPTCHA.
 5. Panel pages: point-in-time restore, compute size per project, usage against caps, log search gaps.
 6. Database settings; webhooks, queues and GraphQL proven or fixed.
-7. Storage S3 keys, resumable upload completed.
-8. Passkeys, OAuth server, SAML, third-party auth, signing key rotation without sign-out, several secret keys.
-9. CLI and MCP: the part of the Management API they need.
-10. Branching.
+7. Passkeys, OAuth server, SAML, third-party auth, signing key rotation without sign-out, several secret keys.
+8. CLI and MCP: the part of the Management API they need.
+9. Branching.
 
 ## Moving from a hosted project
 
