@@ -18,13 +18,8 @@ interface SystemMetrics {
         used: number
         total: number
         percentage: number
-    }
-    network: {
-        bytesIn: number
-        bytesOut: number
-    }
+    } | null
     uptime: number
-    hostname: string
 }
 
 interface MetricCardProps {
@@ -174,7 +169,7 @@ export default function ServerMetricsCards() {
 
     if (loading) {
         return (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
                 {[...Array(4)].map((_, i) => (
                     <Card key={i} className="bg-gradient-to-br from-slate-900 to-slate-800 border-slate-700/50">
                         <CardHeader className="pb-2">
@@ -210,9 +205,7 @@ export default function ServerMetricsCards() {
                 <div className="flex items-center gap-3">
                     <div className="flex items-center gap-2">
                         <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
-                        <span className="text-sm text-slate-400 font-medium">
-                            {metrics.hostname}
-                        </span>
+                        <span className="text-sm text-slate-400 font-medium">This server</span>
                     </div>
                     <span className="text-xs text-slate-600">|</span>
                     <span className="text-xs text-slate-500">
@@ -225,7 +218,7 @@ export default function ServerMetricsCards() {
             </div>
 
             {/* Metrics Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {/* CPU */}
                 <MetricCard
                     title="CPU Usage"
@@ -257,7 +250,7 @@ export default function ServerMetricsCards() {
                 />
 
                 {/* Disk */}
-                <MetricCard
+                {metrics.disk && <MetricCard
                     title="Disk Usage"
                     value={metrics.disk.percentage}
                     subtitle={`${formatBytes(metrics.disk.used)} / ${formatBytes(metrics.disk.total)}`}
@@ -269,22 +262,7 @@ export default function ServerMetricsCards() {
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
                         </svg>
                     }
-                />
-
-                {/* Network */}
-                <MetricCard
-                    title="Network"
-                    value={Math.min(100, Math.round((metrics.network.bytesIn / (metrics.network.bytesIn + metrics.network.bytesOut + 1)) * 100))}
-                    subtitle={`↓ ${formatBytes(metrics.network.bytesIn)} ↑ ${formatBytes(metrics.network.bytesOut)}`}
-                    color="#a855f7"
-                    gradientFrom="#a855f7"
-                    gradientTo="#ec4899"
-                    icon={
-                        <svg className="w-4 h-4 text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0" />
-                        </svg>
-                    }
-                />
+                />}
             </div>
         </div>
     )

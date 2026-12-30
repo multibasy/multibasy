@@ -26,7 +26,9 @@ function statusLabel(status: string) {
   if (status === 'missing') return 'Containers missing'
   if (status === 'down') return 'Not running'
   if (status === 'degraded') return 'Degraded'
-  return 'Healthy'
+  if (status === 'sleeping') return 'Asleep'
+  if (status === 'active') return 'Active'
+  return status
 }
 
 export function OrgProjects({
@@ -204,8 +206,7 @@ export function OrgProjects({
                 >
                   <p className="truncate text-sm font-medium text-foreground">{p.name}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {/* These run on our own host, not in a cloud region. */}
-                    Self-hosted{p.region ? ` · ${p.region}` : ''}
+                    Self-hosted
                   </p>
                   <p className="mt-6 flex items-center gap-2 text-xs text-muted-foreground">
                     <span
@@ -249,7 +250,7 @@ export function OrgProjects({
                             {p.name}
                           </Link>
                           <div className="text-xs text-muted-foreground">
-                            Self-hosted{p.region ? ` · ${p.region}` : ''}
+                            Self-hosted
                           </div>
                         </td>
                         <td className="px-4 py-3 text-muted-foreground">{statusLabel(p.status)}</td>

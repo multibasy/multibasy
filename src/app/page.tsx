@@ -14,19 +14,19 @@ const features = [
   {
     icon: Database,
     title: 'Postgres database',
-    body: 'Every project gets a dedicated Postgres instance with extensions, backups and branching.',
+    body: 'Every project gets a dedicated Postgres instance with extensions and backups.',
     points: ['100% portable', 'Row Level Security', 'Point-in-time recovery'],
     wide: true,
   },
   {
     icon: Lock,
     title: 'Authentication',
-    body: 'Email, OAuth and SSO logins wired to your tables through row level policies.',
+    body: 'Email and OAuth sign-in wired to your tables through row level policies.',
   },
   {
     icon: Zap,
     title: 'Edge functions',
-    body: 'Deploy TypeScript functions close to your users without managing servers.',
+    body: 'Deploy TypeScript functions next to your database without managing servers.',
   },
   {
     icon: HardDrive,
@@ -159,10 +159,10 @@ create policy "members read own org projects"
           <div className="mx-auto flex max-w-6xl flex-col items-start gap-6 px-5 py-16 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-2xl font-semibold text-foreground">
-                Start with a free organization
+                Start with an organization
               </h2>
               <p className="mt-2 text-sm text-muted-foreground">
-                Two projects, 500 MB database and unlimited API requests. No card needed.
+                Invite your team and give each project its own database. It runs on this server: no plans, no card.
               </p>
             </div>
             <Link

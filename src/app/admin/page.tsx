@@ -66,7 +66,6 @@ export default async function AdminPage() {
         name: true,
         slug: true,
         status: true,
-        region: true,
         createdAt: true,
         owner: { select: { email: true } },
         organization: { select: { name: true, slug: true } },
@@ -196,7 +195,6 @@ export default async function AdminPage() {
                   <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2">Organization</th>
                   <th className="px-3 py-2">Owner</th>
-                  <th className="px-3 py-2">Region</th>
                   <th className="px-3 py-2">Env vars</th>
                 </tr>
               </thead>
@@ -216,7 +214,6 @@ export default async function AdminPage() {
                       )}
                     </td>
                     <td className="px-3 py-2 text-muted-foreground">{p.owner.email}</td>
-                    <td className="px-3 py-2 text-muted-foreground">{p.region ?? '—'}</td>
                     <td className="px-3 py-2">{p._count.envVars}</td>
                   </tr>
                 ))}
