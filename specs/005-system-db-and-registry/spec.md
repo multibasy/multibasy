@@ -4,7 +4,10 @@
 
 **Feature Directory**: `specs/005-system-db-and-registry/`
 **Created**: 2026-12-10
-**Status**: Blocked on a decision. ADR-0002 is *Proposed* and needs the owner's sign-off (#69). There is no `managed_databases` registry in `prisma/schema.prisma` yet. The `projects` table plays that role today. All 7 issues are open.
+**Status**: Decided 2026-12-30: the master database is Supabase (ADR-0002, Accepted). Plan and tasks are
+in `plan.md` and `tasks.md`, target 0.2.0. Where the text below speaks of a mirrored registry or of
+"option A or C", the plan replaces it: the panel's database is the master database, and the
+`projects` table is the registry.
 **Authority**: `.specify/memory/constitution.md`, ADR-0002 (`docs/adr/0002-system-db.md`)
 **Input**: Milestone description: "supabase-multitenant-system-main-db bootstrapped; registry synced." Issues #41–#47.
 
