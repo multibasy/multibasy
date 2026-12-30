@@ -1,0 +1,186 @@
+services:
+  init:
+    build: .
+    restart: "no"
+    volumes:
+      - secrets:/secrets
+  db:
+    image: supabase/postgres:17.6.1.136
+    restart: unless-stopped
+    volumes:
+      - secrets:/secrets:ro
+      - db-data:/var/lib/postgresql/data
+      - db-config:/etc/postgresql-custom
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    entrypoint: ["/bin/sh", "/secrets/db.sh"]
+  rest:
+    image: postgrest/postgrest:v14.18
+    restart: unless-stopped
+    volumes:
+      - secrets:/secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "postgrest", "--ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    environment:
+      PGRST_DB_URI: "@/secrets/rest-db-uri"
+      PGRST_JWT_SECRET: "@/secrets/rest-jwt"
+      PGRST_DB_SCHEMAS: public,storage,graphql_public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_ADMIN_SERVER_PORT: 3001
+      PGRST_ADMIN_SERVER_HOST: localhost
+  auth:
+    image: supabase/gotrue:v2.200.0
+    restart: unless-stopped
+    volumes:
+      - secrets:/secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9999/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    entrypoint: ["/bin/sh", "/secrets/run.sh", "auth"]
+    command: ["auth"]
+  imgproxy:
+    image: ghcr.io/imgproxy/imgproxy:v4.0.25
+    restart: unless-stopped
+    volumes:
+      - secrets:/secrets:ro
+      - storage:/var/lib/storage
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "imgproxy", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    environment:
+      IMGPROXY_BIND: ":5001"
+      IMGPROXY_LOCAL_FILESYSTEM_ROOT: /
+  storage:
+    image: supabase/storage-api:v1.112.8
+    restart: unless-stopped
+    volumes:
+      - secrets:/secrets:ro
+      - storage:/var/lib/storage
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5000/status"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    entrypoint: ["/bin/sh", "/secrets/run.sh", "storage"]
+    command: ["docker-entrypoint.sh", "node", "dist/start/server.js"]
+  meta:
+    image: supabase/postgres-meta:v1.1.1
+    restart: unless-stopped
+    volumes:
+      - secrets:/secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    entrypoint: ["/bin/sh", "/secrets/run.sh", "meta"]
+    command: ["docker-entrypoint.sh", "node", "dist/server/server.js"]
+  realtime:
+    image: supabase/realtime:v2.190.20
+    restart: unless-stopped
+    volumes:
+      - secrets:/secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/secrets/health-realtime.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    entrypoint: ["/bin/sh", "/secrets/run.sh", "realtime"]
+    command: ["/bin/sh", "/secrets/realtime-entrypoint.sh", "/app/bin/server"]
+  functions:
+    image: supabase/edge-runtime:v1.82.0
+    restart: unless-stopped
+    volumes:
+      - secrets:/secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /tmp/main && cp /secrets/functions-main.ts /tmp/main/index.ts && exec /bin/sh /secrets/run.sh functions edge-runtime start --main-service /tmp/main"]
+  studio:
+    image: supabase/studio:2026.12.21-sha-0ceff90
+    restart: unless-stopped
+    volumes:
+      - secrets:/secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/platform/profile').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    entrypoint: ["/bin/sh", "/secrets/run.sh", "studio"]
+    command: ["docker-entrypoint.sh", "node", "apps/studio/server.js"]
+    environment:
+      HOSTNAME: "0.0.0.0"
+  system-gateway:
+    image: envoyproxy/envoy:v1.39.1
+    restart: unless-stopped
+    volumes:
+      - secrets:/secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    command: ["envoy", "-c", "/secrets/envoy.json"]
+volumes:
+  secrets:
+  db-data:
+  db-config:
+  storage:
