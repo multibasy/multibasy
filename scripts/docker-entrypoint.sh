@@ -7,10 +7,11 @@ set -e
 echo "Starting MultiBasy..."
 
 # With a master database (docker-compose.yml): move the data into it if that is still to be done.
-# The script never stops the start; which database is used follows from the file it leaves.
+# The script stops the start in one case only (exit 3): the old database changed after the move, and
+# going on would serve data that is out of date. Otherwise the file it leaves says which database.
 system_dir=${SYSTEM_DIR:-/data/system}
 if [ -f /secrets/env ]; then
-  node /app/system/migrate.mjs || true
+  node /app/system/migrate.mjs || { code=$?; [ "$code" -ne 3 ] || exit 1; }
 fi
 if [ -f "$system_dir/master-in-use" ] || [ -f "$system_dir/../shared/master-in-use" ]; then
   # The data is there. Starting on the old database instead would show, and change, stale data.

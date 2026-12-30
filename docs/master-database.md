@@ -45,10 +45,33 @@ update: everything written since then is missing from it (it is still in the mas
 
 To move forward again, remove `/data/system/return-to-old` and update.
 
+If you went back **without** that step, worked on the old release and update again, the two databases
+differ. The panel then does not start; its log says why. Choose, and restart it:
+
+- `touch /data/system/move-again`: copy the old database again. It replaces what the master database
+  holds; what was written there after the first move is only in the vault copy.
+- `touch /data/system/keep-master-data`: go on with the master database. The changes made on the old
+  release are left behind, in the old database.
+
+The release before knows nothing of the master database. After a way back its log may complain that it
+cannot follow `multibasy-system`; remove that name from `/data/shared/pitr.json` to silence it, and
+stop the container `multibasy-system-walreceiver`.
+
+## Checking an update
+
+```sh
+sudo python3 system/accept.py --wait-vault 900
+```
+
+Reads only, and prints names and counts, never values: every service healthy, no service holding
+another's settings, both databases' row counts, a vault copy made after the move, the sign-in page,
+who may open the master Studio, and each project's address.
+
 ## Backups and restore
 
 The vault holds a physical copy of the whole database, a dump of the panel's schema, the roles, the
-stack's secrets and Storage files. Point-in-time recovery is always on.
+stack's secrets and Storage files. Point-in-time recovery is always on. The first copy is made by the
+panel itself, a few minutes after the move; the log says so loudly until it has succeeded.
 
 With the panel broken or gone, on the host:
 

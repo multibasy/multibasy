@@ -11,7 +11,7 @@ failed=0
 say() { printf '\n== %s\n' "$*"; }
 check() { label=$1; shift; if "$@" >/dev/null 2>&1; then echo "ok   $label"; else echo "FAIL $label"; failed=$((failed + 1)); fi; }
 old() { (cd "$OLD" && docker compose "$@"); }
-new() { (cd "$NEW" && docker compose "$@"); }
+new() { (cd "$NEW" && COMPOSE_FILE=docker-compose.yml:/tmp/host.yml docker compose "$@"); }
 old_sql() { new exec -T db sh -c 'psql -X -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d supabase_multitenant'; }
 master_sql() { new exec -T master-db psql -X -qAt -v ON_ERROR_STOP=1 -U supabase_admin -d postgres; }
 in_panel() { new exec -T panel "$@"; }
@@ -41,6 +41,10 @@ log_says() { new logs panel 2>&1 | grep -q "$1"; }
 restart_panel() { new restart panel >/dev/null 2>&1; healthy; }
 recreate_panel() { new up -d --no-deps --force-recreate panel >/dev/null 2>&1; healthy; }
 
+# Some hosts give every container the settings of the whole app; none of them may reach the master database stack.
+printf '%s\n' POSTGRES_USER=supabase_multitenant POSTGRES_PASSWORD=$SERVICE_PASSWORD_POSTGRES POSTGRES_DB=supabase_multitenant HOST=0.0.0.0 APP_NAME=Panel NEXTAUTH_SECRET=$SERVICE_PASSWORD_NEXTAUTHSECRET PLATFORM_SMTP_PASS=rehearsal >/tmp/host.env
+(cd "$NEW" && docker compose config --services) | awk 'BEGIN { print "services:" } { print "  " $1 ":\n    env_file: [/tmp/host.env]" }' >/tmp/host.yml
+
 say "the release before, with data of the live installation's size and shape"
 new down -v --remove-orphans >/dev/null 2>&1
 old up -d --build --quiet-pull db panel >/dev/null 2>&1
@@ -63,7 +67,7 @@ echo "     $(old_counts)"
 
 say "1. upgrade while the master database does not start: the panel goes on with the old one"
 printf 'services:\n  master-db:\n    entrypoint: ["sleep", "infinity"]\n    healthcheck: { test: ["CMD", "true"] }\n  panel:\n    environment: { MASTER_WAIT_SECONDS: "20" }\n' >/tmp/broken.yml
-new -f docker-compose.yml -f /tmp/broken.yml up -d --build --quiet-pull >/dev/null 2>&1
+new -f docker-compose.yml -f /tmp/host.yml -f /tmp/broken.yml up -d --build --quiet-pull >/dev/null 2>&1
 check "the panel runs" healthy
 check "the owner signs in on the old data" signs_in
 check "nothing is marked as moved" not_marked
@@ -103,6 +107,31 @@ docker rm -f second-panel >/dev/null 2>&1
 check "the data is marked as moved" marked
 check "row counts match, with the later writes and without the left-over" same_counts
 check "the later account is there" [ "$(echo "select count(*) from multibasy.users where email = 'later@rehearsal.test'" | master_sql)" = 1 ]
+check "the owner signs in" signs_in
+
+say "3b. acceptance, with nothing triggered by hand (the vault copy comes by itself)"
+accept() { (cd "$NEW" && sudo python3 system/accept.py "$@"); }
+check "the acceptance passes" accept --later --wait-vault 900
+accept --later | grep -E "FAIL|PASSED|FAILED"
+
+say "3c. back to the release before without return-to-old, one row written, updated again"
+old up -d --build --remove-orphans db panel >/dev/null 2>&1
+check "the old release runs" healthy
+echo "insert into audit_logs (id, action) values ('written-after-going-back', 'rehearsal.back')" | old_sql
+new up -d --build >/dev/null 2>&1; sleep 40
+check "the panel does not serve" serves_nothing
+check "it says why and what to do" log_says "move-again"
+sudo touch /data/system/keep-master-data; new restart panel >/dev/null 2>&1
+check "keep-master-data: the panel runs on the master database" healthy
+check "and the row of the old database is not there" [ "$(echo "select count(*) from multibasy.audit_logs where id = 'written-after-going-back'" | master_sql)" = 0 ]
+old up -d --build --remove-orphans db panel >/dev/null 2>&1
+check "back once more" healthy
+echo "insert into audit_logs (id, action) values ('written-the-second-time', 'rehearsal.back')" | old_sql
+new up -d --build >/dev/null 2>&1; sleep 40
+check "it stops again" serves_nothing
+sudo touch /data/system/move-again; new restart panel >/dev/null 2>&1
+check "move-again: the panel runs" healthy
+check "both rows of the old database are in the master one" [ "$(echo "select count(*) from multibasy.audit_logs where id like 'written-%'" | master_sql)" = 2 ]
 check "the owner signs in" signs_in
 
 say "4. after the move the old data is never served again"

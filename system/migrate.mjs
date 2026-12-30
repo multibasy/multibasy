@@ -9,6 +9,10 @@
  *   return-to-old        written by the operator: copy everything back and run on the old database
  *   migration-failed.txt why the last attempt did not switch
  *   migration.json       what the last copy moved, and how long it took
+ *   old-database-at-move.json  what the old database held when it was copied; if it holds something
+ *                        else later, somebody went back and worked there, and the panel stops
+ *   move-again           written by the operator: copy the old database again, over the master one
+ *   keep-master-data     written by the operator: go on with the master one, leave the old as it is
  */
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -31,6 +35,16 @@ export function decide({ inUse, returnAsked, masterSaysInUse, oldTables }) {
   if (masterSaysInUse) return 'mark'
   return oldTables === 0 ? 'fresh' : 'migrate'
 }
+
+/** Ends the panel's start: going on would show, or change, data that is out of date. */
+export const STALE_EXIT = 3
+export class StaleCopy extends Error {}
+
+export const STALE_MESSAGE =
+  'the old database has changed since its data was moved into the master database, so the two differ and the panel will not choose. ' +
+  'Somebody went back to the release before and worked there. Nothing was changed. Do one of these, then restart the panel: ' +
+  'to copy the old database again, replacing what the master database holds, create the file /data/system/move-again; ' +
+  'to go on with the master database and leave the old changes behind, create the file /data/system/keep-master-data'
 
 /**
  * The tables and columns to copy from `source` to `target`, as `{ table: [columns] }`. Moving forward,
@@ -111,6 +125,33 @@ async function fingerprint(db, table, columns) {
   const query = `select count(*) || ' ' || coalesce(md5(string_agg(h, '' order by h)), '-') from
     (select md5(row(${columns.map(ident).join(', ')})::text) as h from ${ident(db.schema)}.${ident(table)}) x`
   return (await rows(db, query))[0]
+}
+
+/** What `db` holds in these `{ table: [columns] }`, as `{ table: "count checksum" }`. */
+async function fingerprints(db, columns) {
+  const found = {}
+  for (const [table, names] of Object.entries(columns)) found[table] = await fingerprint(db, table, names)
+  return found
+}
+
+/**
+ * Does the old database still hold what it held when it was copied? `record` is what was written
+ * then. An old database with no tables has nothing to differ. Without a record nothing can be said,
+ * which is not the same as unchanged.
+ */
+export async function changedSince(old, record) {
+  const now = await columnsOf(old)
+  if (!Object.keys(now).length) return false
+  if (!record) return true
+  if (Object.keys(now).sort().join() !== Object.keys(record.columns).sort().join()) return true
+  const found = await fingerprints(old, record.columns)
+  return Object.keys(record.columns).some((table) => found[table] !== record.tables[table])
+}
+
+/** The record of the old database as it is now. */
+async function describe(old) {
+  const columns = await columnsOf(old)
+  return { columns, tables: await fingerprints(old, columns) }
 }
 
 async function sequences(db) {
@@ -225,10 +266,22 @@ async function main() {
     fs.rmSync(file('migration-failed.txt'), { force: true })
   }
 
+  const recordFile = file('old-database-at-move.json')
+  const remember = async () => fs.writeFileSync(recordFile, JSON.stringify(await describe(old)), { mode: 0o600 })
+  const recorded = () => (fs.existsSync(recordFile) ? JSON.parse(fs.readFileSync(recordFile, 'utf8')) : null)
+  // An old database that is not there any more cannot have been worked in since.
+  const stale = async () => (await reachable(old, 60)) && (await changedSince(old, recorded()))
+
   const waitForOthers = Number(process.env.OTHERS_WAIT_SECONDS || 60)
   const returnAsked = has('return-to-old')
   if (marked()) writeMarks()
-  if (marked() && !returnAsked) {
+  if (marked() && !returnAsked && !has('move-again')) {
+    if (has('keep-master-data')) {
+      if (await reachable(old, 60)) await remember()
+      fs.rmSync(file('keep-master-data'), { force: true })
+    } else if (await stale()) {
+      throw new StaleCopy(STALE_MESSAGE)
+    }
     // Nothing to move. The schema update that follows needs the database, which may be starting
     // along with this panel: wait for it, and go on either way.
     await reachable(admin(), Number(process.env.MASTER_WAIT_SECONDS || 180))
@@ -238,6 +291,11 @@ async function main() {
 
   if (!(await reachable(admin(), Number(process.env.MASTER_WAIT_SECONDS || 180)))) throw new Error('the master database does not answer')
   await withLock(admin(), async () => {
+    if (has('move-again') && !returnAsked) {
+      // Forget the earlier move; the copy below replaces what the master database holds.
+      for (const mark of marks) fs.rmSync(mark, { force: true })
+      await psql(admin(), ['comment on schema multibasy is null']).catch(() => {})
+    }
     // Read again: another panel may have done it while this one waited.
     const inUse = marked()
     const masterSaysInUse = (await rows(admin(), `select coalesce(obj_description('multibasy'::regnamespace), '')`))[0]?.startsWith('in use')
@@ -247,7 +305,11 @@ async function main() {
     const started = Date.now()
 
     if (what === 'use-master' || what === 'stay-old') return
-    if (what === 'mark') return mark()
+    if (what === 'mark') {
+      // Both marks were lost; the master database says it is in use.
+      if (await stale()) throw new StaleCopy(STALE_MESSAGE)
+      return mark()
+    }
     if (what === 'refuse-return') throw new Error('not going back: the old database holds nothing, so there is nowhere to go back to')
     if (what === 'return') {
       const panelRole = { of: 'multibasy' }
@@ -264,11 +326,13 @@ async function main() {
       fs.writeFileSync(file('migration.json'), JSON.stringify({ direction: 'back', seconds: (Date.now() - started) / 1000, ...done }, null, 1))
       await psql(admin(), ['comment on schema multibasy is null'])
       for (const mark of marks) fs.rmSync(mark, { force: true })
+      fs.rmSync(recordFile, { force: true })
       return console.log('master database: left; the panel runs on the old database again')
     }
 
     await pushSchema(masterUrl)
     if (what === 'fresh') {
+      fs.rmSync(file('move-again'), { force: true })
       await mark()
       return console.log('master database: in use')
     }
@@ -276,7 +340,9 @@ async function main() {
     console.log('master database: copying the panel’s data into it...')
     const done = await copy(old, { ...admin(), schema: 'multibasy' }, { everything: true })
     if (!(await alone(old))) throw new Error(BUSY)
+    await remember()
     fs.writeFileSync(file('migration.json'), JSON.stringify({ direction: 'forward', seconds: (Date.now() - started) / 1000, ...done }, null, 1))
+    fs.rmSync(file('move-again'), { force: true })
     await mark()
     console.log(`master database: in use, ${Object.keys(done.tables).length} tables copied and compared in ${Math.round((Date.now() - started) / 1000)} s`)
   })
@@ -285,12 +351,13 @@ async function main() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
     const dir = process.env.SYSTEM_DIR || '/data/system'
-    console.error(`WARNING: master database: ${error.message}. The panel goes on with the database it was using.`)
+    const stop = error instanceof StaleCopy
+    console.error(stop ? `ERROR: master database: ${error.message}.` : `WARNING: master database: ${error.message}. The panel goes on with the database it was using.`)
     try {
       fs.writeFileSync(path.join(dir, 'migration-failed.txt'), `${new Date().toISOString()} ${error.message}\n`)
     } catch {
       // The warning above is what is left.
     }
-    process.exit(1)
+    process.exit(stop ? STALE_EXIT : 1)
   })
 }
