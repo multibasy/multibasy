@@ -119,7 +119,7 @@ export async function tellOwnerAboutWaiting(): Promise<void> {
     const last = await prisma.panelSettings.findMany({ where: { key: NOTIFIED_KEY } })
     if (last[0] && Date.now() - Date.parse(last[0].value) < 60 * 60 * 1000) return
     const [owner, waiting] = await Promise.all([
-      prisma.user.findFirst({ where: { role: 'owner', disabled: false }, select: { email: true } }),
+      prisma.user.findFirst({ where: { role: 'owner', disabled: false }, orderBy: { createdAt: 'asc' }, select: { email: true } }),
       prisma.user.count({ where: { approval: 'pending' } }),
     ])
     if (!owner || !waiting) return
