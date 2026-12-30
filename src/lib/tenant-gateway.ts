@@ -125,6 +125,17 @@ export function platformBaseDomain(panelUrl: string | undefined | null): string 
   return parent ? parent.replace(/^\./, '') : null
 }
 
+/**
+ * `<ref>.<domain>`, where it is published: a wildcard certificate covers it, or the operator sets
+ * `PROJECT_REF_HOSTS=1`. Never by itself one more certificate request for every project.
+ */
+export function refHostFor(ref: string | null | undefined, baseDomain: string, env: Record<string, string | undefined> = process.env): string | null {
+  if (!ref) return null
+  const host = `${ref}.${baseDomain}`
+  const switchedOn = ['1', 'true'].includes(env.PROJECT_REF_HOSTS?.trim().toLowerCase() ?? '')
+  return switchedOn || routerTls(host, env) === '{}' ? host : null
+}
+
 /** Router file name in the router's dynamic directory (.yml — what the panel's remover unlinks). */
 export function tenantRouterFileName(slug: string): string {
   return `${slug}.yml`
@@ -163,6 +174,8 @@ export function buildTenantRouterConfig(input: {
   customApiDomain?: string | null
   /** The project's custom Studio domain, routed to the panel with the Studio gateway header. */
   customStudioDomain?: string | null
+  /** The project's ref: the official CLI builds `https://<ref>.<domain>` for itself. */
+  ref?: string | null
 }): string {
   const { slug, baseDomain, publishedPort } = input
   const panelHost = input.panelHost ?? 'panel'
@@ -192,6 +205,21 @@ export function buildTenantRouterConfig(input: {
       service: ${slug}-api
       rule: Host(\`${input.customApiDomain}\`) && ${apiPaths}
       tls: { certResolver: letsencrypt }`
+    : ''
+
+  const refHost = refHostFor(input.ref, baseDomain)
+  const apiRef = refHost
+    ? `
+    ${slug}-api-ref-http:
+      entryPoints: [http]
+      service: ${slug}-api
+      rule: Host(\`${refHost}\`)
+      middlewares: [${redirect}]
+    ${slug}-api-ref-https:
+      entryPoints: [https]
+      service: ${slug}-api
+      rule: Host(\`${refHost}\`) && ${apiPaths}
+      tls: ${routerTls(refHost)}`
     : ''
 
   const studioCustom = input.customStudioDomain
@@ -231,7 +259,7 @@ export function buildTenantRouterConfig(input: {
       service: ${slug}-panel
       rule: Host(\`${studioHost}\`)
       middlewares: [${studioHeader}]
-      tls: ${routerTls(studioHost)}${apiCustom}${studioCustom}
+      tls: ${routerTls(studioHost)}${apiCustom}${studioCustom}${apiRef}
   middlewares:
     ${redirect}: { redirectScheme: { scheme: https, permanent: true } }
     # A header, not addPrefix: the panel normalises the trailing slash and the browser would loop.

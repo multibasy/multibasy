@@ -19,6 +19,7 @@
  * Registration on the gateway itself (network join + config rewrite + reload) happens
  * after the containers exist, and de-registration before they disappear.
  */
+import { refForSlug } from './project-refs'
 import { promises as fs } from 'fs'
 import * as path from 'path'
 
@@ -207,9 +208,11 @@ export async function writeTenantRouterFile(input: {
   await fs.mkdir(dir, { recursive: true })
 
   const file = path.join(dir, tenantRouterFileName(input.slug))
+  const ref = await refForSlug(input.slug)
   await fs.writeFile(
     file,
     buildTenantRouterConfig({
+      ref,
       slug: input.slug,
       baseDomain: input.baseDomain,
       publishedPort: input.slot.publishedPort,

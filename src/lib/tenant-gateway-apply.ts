@@ -12,6 +12,7 @@
  * Regenerating the whole file from the database on every change is deliberate: the config is
  * derived, never hand-edited, so it cannot drift away from what the panel believes exists.
  */
+import { ensureRefs } from './project-refs'
 import { internalAddress } from './internal-address'
 import { DATABASE_STACKS } from '@/lib/engines/stacks'
 import { exec } from 'child_process'
@@ -28,6 +29,7 @@ import { getCoreBasePath } from './paths'
 import {
   TENANT_LISTENER_PORT_BASE,
   apiHostFor,
+  refHostFor,
   platformBaseDomain,
   publishedPortOf,
   slotFromEnv,
@@ -100,6 +102,8 @@ export interface ProjectForGateway {
   env: Record<string, string>
   /** The project's verified-free custom API domain, routed through the shared gateway (#152). */
   domain?: string | null
+  /** The project's Management API ref, a second host of its API. */
+  ref?: string | null
 }
 
 /**
@@ -128,7 +132,9 @@ export function tenantInputsFromProjects(
       continue
     }
 
-    const host = apiHostFor(project.slug, projectDomainOf(project.env, baseDomain))
+    const domain = projectDomainOf(project.env, baseDomain)
+    const host = apiHostFor(project.slug, domain)
+    const refHost = refHostFor(project.ref, domain)
     let thirdParty
     try {
       thirdParty = gatewayThirdParty(project.env)
@@ -143,7 +149,10 @@ export function tenantInputsFromProjects(
       slug: project.slug,
       host,
       port: tenantSlot(slot).listenerPort,
-      customDomains: project.domain ? [project.domain] : [],
+      customDomains: [
+        ...(project.domain ? [project.domain] : []),
+        ...(refHost ? [refHost] : []),
+      ],
       secrets: {
         anonKey,
         serviceRoleKey,
@@ -163,11 +172,13 @@ export function tenantInputsFromProjects(
 export async function projectsForGateway(): Promise<ProjectForGateway[]> {
   const rows = await prisma.project.findMany({
     where: { status: { not: 'deleted' }, ...DATABASE_STACKS },
-    select: { slug: true, domain: true, envVars: { select: { key: true, value: true } } },
+    select: { id: true, slug: true, domain: true, envVars: { select: { key: true, value: true } } },
     orderBy: { createdAt: 'asc' },
   })
 
+  const refs = await ensureRefs()
   return rows.map((row) => ({
+    ref: refs.get(row.id) ?? null,
     slug: row.slug,
     env: Object.fromEntries(row.envVars.map((v) => [v.key, v.value])),
     domain: row.domain,

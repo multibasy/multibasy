@@ -369,3 +369,34 @@ model ApiToken {
   @@index([createdById])
   @@map("api_tokens")
 }
+
+// Personal access tokens: a person's own credential for the Management API (/v1), limited to one
+// organization or one project of it. Its rights are looked up again at every call.
+model AccessToken {
+  id             String    @id @default(uuid())
+  name           String
+  tokenHash      String    @unique
+  prefix         String
+  access         String    @default("read") // read | full
+  userId         String
+  organizationId String
+  projectId      String?
+  createdAt      DateTime  @default(now())
+  lastUsedAt     DateTime?
+  expiresAt      DateTime
+  revokedAt      DateTime?
+
+  @@index([userId])
+  @@index([organizationId])
+  @@map("access_tokens")
+}
+
+// The 20 letters a project goes by in the Management API. A table of its own, without a relation:
+// a ref outlives its project, so it is never given out again.
+model ProjectRef {
+  ref       String   @id
+  projectId String   @unique
+  createdAt DateTime @default(now())
+
+  @@map("project_refs")
+}

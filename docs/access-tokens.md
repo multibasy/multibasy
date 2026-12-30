@@ -1,0 +1,33 @@
+# Access tokens for the official CLI and MCP server
+
+Account, Access tokens. Any person can make one for an organization they belong to, or for one
+project of it.
+
+- `sbp_` and 40 hex characters, the form the official CLI accepts. Shown once; only its hash is kept.
+- Ends after 30 days unless you choose otherwise, at most a year.
+- **Read**: lists and read-only SQL. **Full**: also change, deploy and reveal keys.
+- Never more than you may at the moment of the call. Remove a person, change their role, disable
+  their account or move a project, and the token stops reaching it.
+- No token makes tokens, deletes a project or an organization, or changes members.
+- **A read token sees every row of its projects, the auth tables included.**
+- The organization's activity log has who, which token and which route, never the SQL or values
+  sent: a row for each change and each refusal, and for successful reads one row for each token,
+  route and project in an hour, with the count.
+- 120 calls a minute for each token; failed tokens count against their address.
+- Organization administrators see the tokens that reach their organization, under its settings,
+  and can revoke them.
+
+This first part answers `/v1/profile`, `/v1/organizations` and `/v1/projects`.
+
+## Project refs
+
+Every project has a **ref**, 20 lowercase letters that never change and are never given out again.
+
+The official CLI also builds `https://<ref>.<your domain>` by itself. A project's API answers there
+when a wildcard certificate covers the name (`WILDCARD_CERT_DOMAIN`), or when you set
+`PROJECT_REF_HOSTS=1`, which asks the certificate issuer for one more certificate per project and so
+counts against its weekly limit.
+
+Without it, everything that goes to the panel still works. What the CLI misses: `link` cannot read
+the versions of the project's services, `storage` commands against the linked project fail, and the
+SSO commands print an address that does not answer.

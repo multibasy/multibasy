@@ -34,7 +34,7 @@ ENVOY_IMAGE=envoyproxy/envoy:v1.39.1
 
 # Optional settings handed to the panel as they are. In install.env their values are in single
 # quotes, so that any character of a password survives.
-PASSTHROUGH='BACKUP_VAULT_REPOSITORY|BACKUP_VAULT_KEY|AWS_[A-Z_]+|B2_[A-Z_]+|AUTH_(GOOGLE|GITHUB)_(ID|SECRET)|PLATFORM_SMTP_[A-Z_]+|PRIVACY_URL'
+PASSTHROUGH='BACKUP_VAULT_REPOSITORY|BACKUP_VAULT_KEY|AWS_[A-Z_]+|B2_[A-Z_]+|AUTH_(GOOGLE|GITHUB)_(ID|SECRET)|PLATFORM_SMTP_[A-Z_]+|PRIVACY_URL|WILDCARD_CERT_DOMAIN|PROJECT_REF_HOSTS'
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
