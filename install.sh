@@ -11,14 +11,14 @@
 #                    with the address in the name.
 #   ACME_EMAIL       optional, for certificate notices from Let's Encrypt.
 #   SERVER_ADDRESS   the address people reach this server at, if detection picks the wrong one.
+#   INTERNAL_ADDRESS an unused private address for project gateways, if 10.0.2.1 is taken.
 #   SUPABASE=no      skip downloading what Supabase projects are made from (PocketBase only).
 set -eu
 
 # The panel works with this path as a fixed one, inside its container and on the host.
 DATA_DIR=/data
 # Project gateways listen on this address of the server, reachable from containers only.
-INTERNAL_ADDRESS=10.0.2.1
-INTERNAL_SUBNET=10.0.2.0/24
+WANTED_ADDRESS=${INTERNAL_ADDRESS:-10.0.2.1}
 INTERNAL_NETWORK=multibasy-internal
 # Container, network, database and image names are the panel's internal ones.
 NETWORK=supabase-multitenant-network
@@ -63,6 +63,7 @@ if [ "$FIRST_RUN" = yes ]; then
         {
             say "PANEL_URL=$panel_url"
             say "PROJECT_DOMAIN=$project_domain"
+            say "INTERNAL_ADDRESS=$WANTED_ADDRESS"
             say "ACME_EMAIL=${ACME_EMAIL:-}"
             say "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
             say "SESSION_SECRET=$(openssl rand -hex 32)"
@@ -73,6 +74,8 @@ if [ "$FIRST_RUN" = yes ]; then
 fi
 # shellcheck disable=SC1090
 . "$ENV_FILE"
+INTERNAL_ADDRESS=${INTERNAL_ADDRESS:-10.0.2.1}
+INTERNAL_SUBNET=${INTERNAL_ADDRESS%.*}.0/24
 
 say "Building the panel from $SOURCE_DIR (a few minutes the first time)..."
 docker build -q -t "$IMAGE" "$SOURCE_DIR" >/dev/null
@@ -158,6 +161,8 @@ $email_flag
       APP_URL: \${PANEL_URL}
       AUTH_TRUST_HOST: "true"
       SMBT_PROJECT_DOMAIN: \${PROJECT_DOMAIN}
+      INTERNAL_ADDRESS: $INTERNAL_ADDRESS
+      POCKETBASE_PROXY_BIND: $INTERNAL_ADDRESS:11150
       TRAEFIK_DYNAMIC_PATH: $DATA_DIR/traefik/dynamic
     volumes:
       - $DATA_DIR:$DATA_DIR
