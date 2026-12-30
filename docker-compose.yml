@@ -70,6 +70,8 @@ services:
     volumes:
       - /data:/data
       - /var/run/docker.sock:/var/run/docker.sock
+    # This file is the WebBoxes deployment through Coolify: replace the host names below with your
+    # own, or use install.sh instead.
     labels:
       - traefik.enable=true
       - traefik.http.routers.smt-panel-http.entryPoints=http

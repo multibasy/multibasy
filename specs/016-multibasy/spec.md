@@ -80,3 +80,9 @@ configured for any project).
 `supabase_multitenant` (database name inside projects and the panel), `smbt-*` and `smt*` container,
 network and label names, the access token prefix, `SERVICE_*` and `PLATFORM_*` variable names, the
 image name `webboxes/supabase-multitenant`, the npm package name, data paths under `/data`.
+
+## Later: the panel's route out of the compose file
+
+`docker-compose.yml` still names one deployment's hosts in its Traefik labels. Coolify escapes `$` in
+labels, so a variable there is not filled in. When the panel's route changes for another reason,
+delete the `smt-panel-*` labels and set the hosts in Coolify's own Domains field, which writes them.
