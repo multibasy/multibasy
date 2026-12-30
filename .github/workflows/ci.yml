@@ -5,10 +5,10 @@ name: CI
 
 on:
   push:
-    branches: [main, master, dev]
+    branches: [main, master, dev, "release/**"]
     tags: ["v*"]
   pull_request:
-    branches: [main, master, dev]
+    branches: [main, master, dev, "release/**"]
 
 env:
   REGISTRY: docker.io
