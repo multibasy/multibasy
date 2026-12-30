@@ -14,7 +14,7 @@ export const namesHost = (text: string, host: string): boolean =>
   )
 
 /** Names the platform keeps for itself wherever projects and the panel live. */
-export const RESERVED_HOST_LABELS = ['api', 'db', 'www', 'admin', 'mail', 'studio', 'panel', 'multibasy', 'auth']
+export const RESERVED_HOST_LABELS = ['api', 'db', 'www', 'admin', 'mail', 'studio', 'panel', 'multibasy', 'auth', 'multibasy-system', 'multibasy-system-studio']
 
 /** The panel, its other names, and reserved names beside them or on the project domain. */
 export function platformKeeps(host: string, env: Record<string, string | undefined> = process.env): boolean {

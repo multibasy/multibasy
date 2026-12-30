@@ -7,6 +7,7 @@ vi.mock('@/lib/db', () => ({ prisma: { user: { findUnique: () => findUnique() },
 
 import { canOpenStudio } from '@/lib/studio-access'
 import { MASTER_SLUG, masterStudioHost } from '@/lib/master'
+import { platformKeeps } from '@/lib/host-claims'
 import { ensurePanelFileRoute } from '@/lib/traefik'
 
 describe('the master database Studio', () => {
@@ -38,6 +39,12 @@ describe('the master database Studio', () => {
     expect(masterStudioHost()).toBeNull()
     await ensurePanelFileRoute()
     expect(String(vi.mocked(fs.writeFile).mock.calls[0][1])).not.toContain('master-studio')
+  })
+
+  it('keeps its host, so no project or custom domain can take it', () => {
+    for (const host of [masterStudioHost()!, 'multibasy-system.example.test']) {
+      expect(platformKeeps(host, { AUTH_URL: 'https://panel.example.test' })).toBe(true)
+    }
   })
 
   it('has a host of its own that goes to the panel, marked for the Studio gateway', async () => {

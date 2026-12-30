@@ -1,0 +1,44 @@
+# Starts the master database stack as an installation would and asks for the panel's tables with all
+# three API keys, through REST, GraphQL and Realtime. See system/check-closed.mjs.
+name: Master database
+
+on:
+  push:
+    branches: [main, 'master-db*']
+    paths: [docker-compose.yml, Dockerfile, 'system/**', 'prisma/**', scripts/docker-entrypoint.sh, .github/workflows/master-db.yml]
+  pull_request:
+    paths: [docker-compose.yml, Dockerfile, 'system/**', 'prisma/**', scripts/docker-entrypoint.sh]
+
+permissions:
+  contents: read
+
+jobs:
+  closed:
+    name: Panel tables are closed to every API key
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # For this throwaway runner only; a real installation makes its own.
+      SERVICE_PASSWORD_NEXTAUTHSECRET: ci-only-session-secret-not-used-anywhere-else
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Start the stack
+        run: docker compose up -d --build --quiet-pull
+
+      - name: Wait for the panel
+        run: |
+          for i in $(seq 1 60); do
+            docker compose exec -T panel node -e 'fetch("http://localhost:3000/api/health").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))' && exit 0
+            sleep 5
+          done
+          exit 1
+
+      - name: Ask with all three keys
+        run: docker compose exec -T panel node --experimental-websocket /app/system/check-closed.mjs
+
+      - name: Logs, if something failed
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 40 system-init db panel rest realtime system-gateway
