@@ -1,0 +1,96 @@
+/**
+ * How long finished records are kept. One pass a day deletes what is older.
+ *
+ * Invitations go a while after they were accepted or ran out, sign-up confirmation tokens a while
+ * after they expired, audit entries after a number of months. 0 means never delete.
+ */
+import { prisma } from './db'
+
+export interface Retention {
+  recordDays: number
+  auditMonths: number
+}
+
+export const DEFAULT_RETENTION_RULES: Retention = { recordDays: 30, auditMonths: 12 }
+export const RETENTION_LIMITS: Retention = { recordDays: 3650, auditMonths: 120 }
+
+const SETTINGS_KEY = 'retention'
+const LAST_RUN_KEY = 'retentionLastRun'
+const DAY = 24 * 60 * 60 * 1000
+
+export function validRetention(value: unknown): Retention | null {
+  const given = (value ?? {}) as Record<string, unknown>
+  const whole = (n: unknown, max: number) => (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= max ? n : null)
+  const recordDays = whole(given.recordDays, RETENTION_LIMITS.recordDays)
+  const auditMonths = whole(given.auditMonths, RETENTION_LIMITS.auditMonths)
+  return recordDays === null || auditMonths === null ? null : { recordDays, auditMonths }
+}
+
+async function setting(key: string): Promise<string | null> {
+  return (await prisma.panelSettings.findUnique({ where: { key } }))?.value ?? null
+}
+
+async function store(key: string, value: string): Promise<void> {
+  await prisma.panelSettings.upsert({ where: { key }, create: { key, value }, update: { value } })
+}
+
+export async function readRetention(): Promise<Retention> {
+  try {
+    return validRetention(JSON.parse((await setting(SETTINGS_KEY)) ?? '')) ?? DEFAULT_RETENTION_RULES
+  } catch {
+    return DEFAULT_RETENTION_RULES
+  }
+}
+
+export const writeRetention = (rules: Retention) => store(SETTINGS_KEY, JSON.stringify(rules))
+
+export function monthsBefore(now: Date, months: number): Date {
+  const then = new Date(now)
+  then.setUTCDate(1)
+  then.setUTCMonth(then.getUTCMonth() - months)
+  // The same day of that month, or its last one: 31 March less one month is the end of February.
+  const lastDay = new Date(Date.UTC(then.getUTCFullYear(), then.getUTCMonth() + 1, 0)).getUTCDate()
+  then.setUTCDate(Math.min(now.getUTCDate(), lastDay))
+  return then
+}
+
+export async function deleteOldRecords(rules: Retention, now = new Date()) {
+  const removed = { invitations: 0, tokens: 0, auditEntries: 0 }
+  if (rules.recordDays > 0) {
+    const before = new Date(now.getTime() - rules.recordDays * DAY)
+    removed.invitations = (
+      await prisma.invitation.deleteMany({
+        where: { OR: [{ expiresAt: { lt: before } }, { status: 'accepted', acceptedAt: { lt: before } }] },
+      })
+    ).count
+    removed.tokens = (await prisma.verificationToken.deleteMany({ where: { expires: { lt: before } } })).count
+  }
+  if (rules.auditMonths > 0) {
+    removed.auditEntries = (await prisma.auditLog.deleteMany({ where: { createdAt: { lt: monthsBefore(now, rules.auditMonths) } } })).count
+  }
+  return removed
+}
+
+/** The daily pass. Asked often, it works at most once a day, also across restarts. */
+export async function retentionPassIfDue(now = new Date()) {
+  const last = Date.parse((await setting(LAST_RUN_KEY)) ?? '')
+  if (now.getTime() - last < DAY) return null
+  const removed = await deleteOldRecords(await readRetention(), now)
+  await store(LAST_RUN_KEY, now.toISOString())
+  return removed
+}
+
+let started = false
+
+export function startRetentionOnce(): void {
+  if (started) return
+  started = true
+  const pass = () =>
+    retentionPassIfDue()
+      .then((removed) => {
+        if (removed && Object.values(removed).some(Boolean)) console.log('[retention] removed', removed)
+      })
+      .catch((error) => console.error(`[retention] ${error instanceof Error ? error.message : error}`))
+  setTimeout(pass, 60 * 1000).unref()
+  setInterval(pass, 60 * 60 * 1000).unref()
+}

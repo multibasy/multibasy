@@ -1,6 +1,7 @@
 import { notFound, redirect } from 'next/navigation'
 
 import { AppTopbar } from '@/components/app-topbar'
+import { RetentionSettings } from '@/components/retention-settings'
 import { RegistrationSettings } from '@/components/registration-settings'
 import { getSessionUser } from '@/lib/auth'
 import { prisma } from '@/lib/db'
@@ -95,6 +96,7 @@ export default async function AdminPage() {
       <main className="mx-auto max-w-6xl space-y-10 px-6 py-8">
         {/* Only the panel owner decides who may register. */}
         {record.role === 'owner' && <RegistrationSettings />}
+        {record.role === 'owner' && <RetentionSettings />}
 
         <section>
           <h1 className="text-xl font-semibold">Platform</h1>
