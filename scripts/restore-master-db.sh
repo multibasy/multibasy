@@ -147,13 +147,16 @@ chown -R "$owner" "$data"
 chown -R "$config_owner" "$config"
 
 say "Starting the database ($image)..."
+restarts=$(docker inspect -f '{{.RestartCount}}' "$db")
 docker start "$db" >/dev/null || put_back "the database did not start"
 q() { docker exec "$db" psql -U supabase_admin -d postgres -qAtc "$1" 2>/dev/null; }
 tries=0
 until [ "$(q 'select pg_is_in_recovery()')" = f ]; do
     tries=$((tries + 1))
     [ "$tries" -lt 300 ] || put_back "the recovery did not finish"
-    [ "$(docker inspect -f '{{.State.Running}}' "$db")" = true ] || put_back "the recovery stopped; the log may not reach that moment"
+    # One that fails is started again by Docker and still counts as running; the count of starts shows it.
+    [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$db")" = "true $restarts" ] ||
+        put_back "the recovery stopped; the log may not reach that moment"
     sleep 2
 done
 users=$(q 'select count(*) from multibasy.users') || put_back "the panel's tables are not in the restored database"
