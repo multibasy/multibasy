@@ -70,9 +70,22 @@ export function fill(text, secrets) {
   })
 }
 
+// What this container has by itself: from its image, Docker and the compose file.
+const OWN_NAMES = new Set(['PATH', 'HOME', 'HOSTNAME', 'PWD', 'SHLVL', 'NODE_VERSION', 'YARN_VERSION', 'NODE_ENV', 'NEXT_TELEMETRY_DISABLED', 'PORT', 'SYSTEM_DIR', 'SECRETS_DIR', 'MASTER_DATA_DIR'])
+
+/**
+ * The names a host such as Coolify adds to every container of the app, this one included: the
+ * panel's own settings. One of them (POSTGRES_USER) once made the image create its database with
+ * the wrong administrator, and the others are secrets no other service should hold.
+ */
+export function foreignNames(env) {
+  return Object.keys(env).filter((name) => !OWN_NAMES.has(name) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)).sort()
+}
+
 /** What each service gets: its own variables, filled in, and only its own. */
-export function serviceFiles(templates, secrets) {
-  const envFile = (values) => Object.entries(values).map(([key, value]) => `${key}=${quote(fill(value, secrets))}\n`).join('')
+export function serviceFiles(templates, secrets, foreign = []) {
+  const forget = foreign.length ? `unset ${foreign.join(' ')}\n` : ''
+  const envFile = (values) => forget + Object.entries(values).map(([key, value]) => `${key}=${quote(fill(value, secrets))}\n`).join('')
   const run = '#!/bin/sh\nset -a\n. /secrets/env\nset +a\nexec "$@"\n'
   const files = {}
   for (const [service, values] of Object.entries(templates)) files[service] = { env: envFile(values), 'run.sh': run }
@@ -144,7 +157,7 @@ function main() {
   }
   const secrets = keptSecrets(path.join(store, 'secrets.json'))
   const templates = JSON.parse(fs.readFileSync(path.join(HERE, 'env.json'), 'utf8'))
-  for (const [service, files] of Object.entries(serviceFiles(templates, secrets))) {
+  for (const [service, files] of Object.entries(serviceFiles(templates, secrets, foreignNames(process.env)))) {
     const dir = path.join(out, service)
     fs.mkdirSync(dir, { recursive: true })
     for (const [name, content] of Object.entries(files)) write(path.join(dir, name), content)

@@ -5,11 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { fill, gatewayConfig, keptSecrets, makeSecrets as make, secretsLost, serviceFiles as filesFor } from '../system/init.mjs'
+import { fill, foreignNames, gatewayConfig, keptSecrets, makeSecrets as make, secretsLost, serviceFiles as filesFor } from '../system/init.mjs'
 
 // The script is plain JavaScript; these are the shapes the tests read.
 const makeSecrets = make as () => Record<string, string>
-const serviceFiles = filesFor as unknown as (templates: unknown, secrets: Record<string, string>) => Record<string, Record<string, string>>
+const serviceFiles = filesFor as unknown as (templates: unknown, secrets: Record<string, string>, foreign?: string[]) => Record<string, Record<string, string>>
 
 const templates = JSON.parse(fs.readFileSync('system/env.json', 'utf8'))
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'system-init-'))
@@ -55,6 +55,22 @@ describe('the master database secrets', () => {
     expect(files.panel.env).not.toContain(secrets.POSTGRES_PASSWORD)
     for (const service of ['auth', 'rest', 'storage', 'realtime']) expect(JSON.stringify(files[service])).not.toContain(secrets.MULTIBASY_DB_PASSWORD)
     expect(() => fill('@@NOT_THERE@@', secrets)).toThrow('NOT_THERE')
+  })
+
+  it('forget what the host adds to every container, and name the database administrator', () => {
+    const host = { PATH: '/bin', PORT: '3000', POSTGRES_USER: 'someone', NEXTAUTH_SECRET: 'x', 'BASH_FUNC_x%%': '() { :; }' }
+    const names = foreignNames(host)
+    expect(names).toEqual(['NEXTAUTH_SECRET', 'POSTGRES_USER'])
+    const dir = temp()
+    const files = serviceFiles(templates, makeSecrets(), names)
+    const read = (service: string) => {
+      fs.writeFileSync(path.join(dir, 'env'), files[service].env)
+      return execFileSync('sh', ['-c', `. ${dir}/env; echo "$POSTGRES_USER|$NEXTAUTH_SECRET"`], { env: { ...process.env, ...host }, encoding: 'utf8' }).trim()
+    }
+    expect(read('db')).toBe('supabase_admin|')
+    expect(read('functions')).toBe('|')
+    // The panel is where these settings belong.
+    expect(files.panel.env).not.toContain('unset')
   })
 
   it('keeps sign-up off in the stack and exposes no panel schema', () => {
