@@ -63,11 +63,21 @@ async function create() {
     const record = await readRecord(db)
     // Never take over something this script did not make.
     const taken = await db.user.findMany({ where: { email: { in: [...PEOPLE.map((p) => p[0]), INVITED] } }, select: { id: true, email: true } })
-    const foreign = taken.filter((u) => u.email !== INVITED && !record.users.includes(u.id))
+    // Whoever registered through the invitation of an earlier run is this script's too.
+    const guest = record.users.length ? taken.find((u) => u.email === INVITED) : null
+    const foreign = taken.filter((u) => u !== guest && !record.users.includes(u.id))
     if (foreign.length) throw stop(`These addresses already belong to accounts this script did not make: ${foreign.map((u) => u.email).join(', ')}. Nothing was changed.`)
     const slugs = await db.organization.findMany({ where: { slug: { in: ORGANIZATIONS.map((o) => o.slug) } }, select: { id: true, slug: true } })
     const others = slugs.filter((o) => !record.organizations.includes(o.id))
     if (others.length) throw stop(`Organizations this script did not make already use: ${others.map((o) => o.slug).join(', ')}. Nothing was changed.`)
+
+    // The new invitation needs the address to be free again.
+    if (guest) {
+      const holds = (await db.organization.count({ where: { ownerId: guest.id } })) + (await db.project.count({ where: { ownerId: guest.id } }))
+      if (holds) throw stop(`${INVITED} has made organizations or projects of its own. Run --remove first. Nothing was changed.`)
+      await db.apiToken.deleteMany({ where: { createdById: guest.id } })
+      await db.user.delete({ where: { id: guest.id } })
+    }
 
     const ids = {}
     for (const [email, name, role, , extra] of PEOPLE) {
@@ -143,6 +153,8 @@ async function remove() {
   await prisma.$transaction(async (db) => {
     const record = await readRecord(db)
     if (!record.users.length) return say('  Nothing to remove: this script has made no accounts here.')
+    const guest = await db.user.findUnique({ where: { email: INVITED }, select: { id: true } })
+    if (guest) record.users.push(guest.id)
     // Organizations a test account made while testing go too, if nothing and nobody else is in them.
     const theirs = await db.organization.findMany({
       where: { OR: [{ id: { in: record.organizations } }, { ownerId: { in: record.users } }] },

@@ -21,7 +21,8 @@ On the server, keep `test-accounts.sh`, `test-accounts.cjs` and the `bcryptjs` p
   memberships and states back as listed below.
 - It stops, changing nothing, if one of its addresses or organization names is already in use by
   something it did not make.
-- `--remove` deletes only what the script made. It refuses while a test organization has a project.
+- `--remove` deletes only what the script made, including an account that was registered through its
+  invitation. It refuses while a test organization has a project.
 
 `super-admin` is a second owner of the whole panel. Run `--remove` when you have finished testing.
 
