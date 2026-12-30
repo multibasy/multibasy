@@ -775,7 +775,7 @@ async function rebaseRestoredTenantDirectory(
 export async function restoreStorageBackup(
   backupId: string,
   target: { id: string; slug: string }
-): Promise<{ restoredFrom: string; target: string }> {
+): Promise<{ restoredFrom: string; target: string; warning?: string }> {
   const backup = await prisma.projectBackup.findUnique({ where: { id: backupId } })
   if (!backup) throw new Error(`Backup ${backupId} not found`)
   if (backup.kind !== 'storage') {
@@ -793,8 +793,23 @@ export async function restoreStorageBackup(
   // it: a running storage container, already under somebody's control, could still swap a folder
   // there for a link in that moment (closing that needs more than this). Stopping the one
   // container that writes there removes the only thing that could race us, for the ordinary case
-  // of a restore with no such control already in play.
-  const stopped = await stopServices(path.dirname(volumes), ['storage', 'imgproxy']).catch(() => [])
+  // of a restore with no such control already in play. Checked first, and started back up after:
+  // one a person had already stopped — Storage switched off, say — must stay stopped.
+  const wasRunning = (
+    await Promise.all(
+      ['storage', 'imgproxy'].map(async (service) => ((await containerIsRunning(`${target.slug}-${service}`)) ? service : null))
+    )
+  ).filter((service): service is string => service !== null)
+
+  let toRestart: string[] = []
+  if (wasRunning.length > 0) {
+    toRestart = await stopServices(path.dirname(volumes), wasRunning).catch((error) => {
+      console.error(`[backup] ${target.slug}: could not stop Storage for the restore: ${error instanceof Error ? error.message : error}`)
+      return []
+    })
+  }
+
+  let warning: string | undefined
   try {
     // The archive preserves the SOURCE's tenant directory (`<bucket>/<source-slug>/...`), but the
     // target's storage service only looks under its own slug. Without this rebase the files are on
@@ -805,7 +820,13 @@ export async function restoreStorageBackup(
       prepare: (folder) => rebaseRestoredTenantDirectory(folder, target),
     })
   } finally {
-    if (stopped.length > 0) await startServices(path.dirname(volumes), stopped).catch(() => undefined)
+    if (toRestart.length > 0) {
+      await startServices(path.dirname(volumes), toRestart).catch((error) => {
+        const message = error instanceof Error ? error.message : String(error)
+        console.error(`[backup] ${target.slug}: Storage did not start again after the restore: ${message}`)
+        warning = `The restore finished, but Storage did not start again (${message.slice(-200)}). Start it from the project's services page.`
+      })
+    }
   }
 
   await prisma.projectBackup.update({
@@ -813,7 +834,7 @@ export async function restoreStorageBackup(
     data: { restoreCount: { increment: 1 }, lastRestoredAt: new Date() },
   })
 
-  return { restoredFrom: backup.fileName, target: target.slug }
+  return { restoredFrom: backup.fileName, target: target.slug, ...(warning ? { warning } : {}) }
 }
 
 /** Restore either kind of backup into a target project — the one entry point the routes call. */
@@ -821,7 +842,7 @@ export async function restoreBackup(
   backupId: string,
   target: { id: string; slug: string; status: string },
   options: { overwrite?: boolean } = {}
-): Promise<{ restoredFrom: string; target: string; tables?: number }> {
+): Promise<{ restoredFrom: string; target: string; tables?: number; warning?: string }> {
   const backup = await prisma.projectBackup.findUnique({ where: { id: backupId } })
   if (!backup) throw new Error(`Backup ${backupId} not found`)
   if (backup.kind === 'storage') return restoreStorageBackup(backupId, target)
