@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label'
 import { AiAssistantSettings } from '@/components/ai-assistant-settings'
 import { AuthProvidersSettings } from '@/components/auth-providers-settings'
 import { ApiKeysSettings } from '@/components/api-keys-settings'
+import { StorageS3Settings } from '@/components/storage-s3-settings'
 import { SchedulerSettings } from '@/components/scheduler-settings'
 import { MailTemplatesSettings } from '@/components/mail-templates-settings'
 import { AuthOptionsSettings } from '@/components/auth-options-settings'
@@ -988,6 +989,7 @@ export default function ConfigureProjectPage({ params }: ConfigureProjectPagePro
             {/* AI Assistant Section */}
             {projectId && <AiAssistantSettings projectId={projectId} />}
             {projectId && <ApiKeysSettings projectId={projectId} />}
+            {projectId && <StorageS3Settings projectId={projectId} />}
             {projectId && <AuthOptionsSettings projectId={projectId} />}
             {projectId && <MailTemplatesSettings projectId={projectId} />}
             {projectId && <SchedulerSettings projectId={projectId} />}

@@ -53,6 +53,7 @@ import { enableKeyLines, newApiKeys } from './api-keys'
 import { withCronDatabase } from './cron-database'
 import { freeAddressName } from './host-claims'
 import { ensureAuthProviderEnv } from './auth-providers'
+import { DEFAULT_S3_REGION, enableStorageSettings, hasStorageService, newS3Keys } from './storage-s3'
 import { NEW_PROJECT_AUTH_ENV, newProjectAuth } from './new-project-auth'
 import { projectDomainOf } from './project-domain'
 
@@ -306,6 +307,13 @@ export async function createProject(
     // Every sign-in provider variable, and the callback address of custom providers, from the start.
     dockerComposeContent = ensureAuthProviderEnv(dockerComposeContent)
     dockerComposeContent = newProjectAuth(dockerComposeContent)
+    if (hasStorageService(dockerComposeContent)) {
+      try {
+        dockerComposeContent = enableStorageSettings(dockerComposeContent)
+      } catch (error) {
+        console.warn(`Project ${slug} starts without S3 access:`, error)
+      }
+    }
     // The platform's mail account reaches members only, until the project has its own.
     const platformSmtp = platformSmtpEnv()
     const platformMailAtBirth: Record<string, string> = {}
@@ -356,6 +364,9 @@ export async function createProject(
       // relative. Both were missing once, and every upload failed with "must be a relative path"
       // (#163); see storageEnvVars for the exact source line in the storage image.
       ...storageEnvVars(slug),
+      // S3 access from birth, with a key pair of its own.
+      REGION: DEFAULT_S3_REGION,
+      ...newS3Keys(),
 
       ...NEW_PROJECT_AUTH_ENV,
 
