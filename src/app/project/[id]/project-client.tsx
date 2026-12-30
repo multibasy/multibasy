@@ -221,8 +221,12 @@ export function ProjectClient({
 
   async function nuke() {
     const confirmation = window.prompt(
-      `This permanently deletes "${project.name}" — its containers, its volumes, its backups ` +
-        `and every row in its database. There is no undo.\n\nType the project name to confirm:`
+      (has('sql')
+        ? `This permanently deletes "${project.name}": its containers, its volumes, its backups ` +
+          `and every row in its database. There is no undo.`
+        : `This permanently deletes "${project.name}": its container, its data and its list of backups. ` +
+          `Backup files already made stay on the server. There is no undo.`) +
+        `\n\nType the project name to confirm:`
     )
     if (confirmation === null) return
     if (confirmation.trim() !== project.name) {
