@@ -557,7 +557,7 @@ export function buildSharedListener(
   tenants: TenantGatewayInput[],
   ldsFragmentTemplate: string,
   options: { basePort?: number } = {}
-): { lds: string; ports: Record<string, number> } {
+): { lds: string; ports: Record<string, number>; leftOut: string[] } {
   if (tenants.length === 0) {
     throw new GatewayIsolationError('Cannot build a shared listener with no tenants', [])
   }
@@ -565,10 +565,10 @@ export function buildSharedListener(
   const basePort = options.basePort ?? 8000
   const ports: Record<string, number> = {}
   const listeners: string[] = []
+  const leftOut: string[] = []
 
   tenants.forEach((tenant, index) => {
     const port = tenant.port ?? basePort + index
-    ports[tenant.slug] = port
 
     // Keys first: the fragment's filters reference them, and an unresolved tenant placeholder in a
     // shared config is a cross-tenant auth failure.
@@ -585,7 +585,17 @@ export function buildSharedListener(
 
     fragment = namespaceClusterRefs(fragment, tenant.slug)
     fragment = guardForwardedAddress(fragment, tenant.secrets.secretKey)
-    if (tenant.thirdParty) fragment = guardThirdPartyTokens(fragment, tenant.slug, tenant.thirdParty)
+    if (tenant.thirdParty) {
+      // Its services may hold outside keys, so no check means no route; the others are not its problem.
+      try {
+        fragment = guardThirdPartyTokens(fragment, tenant.slug, tenant.thirdParty)
+        tenant.thirdParty.issuers.forEach((issuer, at) => issuerClusterBlock(tenant.slug, at, issuer.jwksUri))
+      } catch (error) {
+        console.error(`Gateway sync: ${tenant.slug} left out, its token check cannot be built: ${error instanceof Error ? error.message : error}`)
+        leftOut.push(tenant.slug)
+        return
+      }
+    }
 
     // Internal (service-to-service) traffic addresses the gateway by name on a per-tenant port,
     // so the tenant's own listener must accept that host too — e.g. `drill-…-gw:8102`. It is
@@ -618,13 +628,14 @@ export function buildSharedListener(
     }
 
     listeners.push(retargetListener(fragment.trimEnd(), { name: `supabase-${tenant.slug}`, port }))
+    ports[tenant.slug] = port
   })
 
   // One `resources:` header for all listeners, not one per fragment.
   const body = listeners
     .map((listener) => listener.replace(/^\s*resources:\s*\n/, ''))
     .join('\n')
-  const lds = `resources:\n${body}\n`
+  const lds = listeners.length ? `resources:\n${body}\n` : 'resources: []\n'
 
   const assigned = Object.values(ports)
   if (new Set(assigned).size !== assigned.length) {
@@ -641,7 +652,7 @@ export function buildSharedListener(
     )
   }
 
-  return { lds, ports }
+  return { lds, ports, leftOut }
 }
 
 /** Both halves of the shared gateway config, ready to be written next to each other. */
@@ -650,6 +661,8 @@ export interface SharedGatewayConfig {
   lds: string
   /** tenant slug -> the port its listener accepts on, for the router in front to target. */
   ports: Record<string, number>
+  /** Tenants given no route because their token check could not be built. */
+  leftOut: string[]
 }
 
 /**
@@ -735,8 +748,8 @@ export function buildSharedGateway(
     slugs.add(tenant.slug)
   }
 
-  const cds = buildSharedClusters(tenants)
   const listener = buildSharedListener(tenants, ldsFragmentTemplate, options)
+  const cds = buildSharedClusters(tenants.filter((tenant) => !listener.leftOut.includes(tenant.slug)))
 
   // Platform-level placeholders last: they are one value for the whole gateway, and leaving
   // one unsubstituted is not cosmetic — envoy refuses the config and every tenant goes dark.
@@ -757,7 +770,7 @@ export function buildSharedGateway(
     )
   }
 
-  return { cds, lds, ports }
+  return { cds, lds, ports, leftOut: listener.leftOut }
 }
 
 function escapeRegExp(value: string): string {

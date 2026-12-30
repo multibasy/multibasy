@@ -36,6 +36,13 @@ export default async function AdminPage() {
   if (!record || record.disabled) notFound()
   if (!isSystemAdmin(record.role)) notFound()
 
+  // Going back to a release without the gateway check would let outside tokens in unchecked.
+  const withIssuers = await prisma.project.findMany({
+    where: { status: { not: 'deleted' }, envVars: { some: { key: 'THIRD_PARTY_AUTH', value: { not: '[]' } } } },
+    orderBy: { createdAt: 'asc' },
+    select: { id: true, name: true, organization: { select: { name: true } } },
+  })
+
   const [users, organizations, projects] = await Promise.all([
     prisma.user.findMany({
       orderBy: { createdAt: 'asc' },
@@ -98,6 +105,19 @@ export default async function AdminPage() {
         <MasterDatabaseCard owner={record.role === 'owner'} />
 
         {/* Only the panel owner decides who may register. */}
+        {withIssuers.length > 0 && (
+          <section className="rounded-lg border p-4 text-sm">
+            <h2 className="font-medium">Projects with third-party auth</h2>
+            <p className="text-muted-foreground">Remove their providers before going back to an older release: it does not check outside tokens.</p>
+            <ul className="mt-2 space-y-1">
+              {withIssuers.map((project) => (
+                <li key={project.id}>
+                  <a className="underline" href={`/dashboard/projects/${project.id}/configure`}>{project.organization?.name} / {project.name}</a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {record.role === 'owner' && <RegistrationSettings />}
         {record.role === 'owner' && <RetentionSettings />}
 

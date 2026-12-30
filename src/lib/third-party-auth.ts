@@ -51,6 +51,10 @@ export function issuerFrom(sent: unknown): { type: Type; issuer: string; audienc
   const text = (name: string) => (typeof body[name] === 'string' ? (body[name] as string).trim() : '')
   const type = text('type') as Type
   const audiences = text('audience').split(/[\s,]+/).filter(Boolean)
+  // They go into the project's .env and the gateway's configuration.
+  if (audiences.length > 10 || audiences.some((audience) => audience.length > 256 || !SAFE.test(audience))) {
+    throw new ThirdPartyError('At most 10 audiences of 256 characters, without quotes, $, backslash or control characters')
+  }
   const need = (value: string, pattern: RegExp, what: string) => {
     if (!pattern.test(value)) throw new ThirdPartyError(`Give the ${what}`)
     return value
@@ -100,11 +104,34 @@ export function issuerFrom(sent: unknown): { type: Type; issuer: string; audienc
   }
 }
 
+/** Nothing an .env file or a compose file could read as more than text. */
+const SAFE = /^[^"'`$\\\x00-\x1f\x7f]*$/
+const MAX_BYTES = 256 * 1024
+const MAX_KEYS = 20
+
+/** The body, read only up to the limit: the panel is shared and the sender is not ours. */
+async function capped(response: Response): Promise<string> {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  const reader = response.body?.getReader()
+  for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
+    size += part.value.length
+    if (size > MAX_BYTES) {
+      await reader!.cancel().catch(() => undefined)
+      throw new ThirdPartyError('The issuer\'s answer is larger than 256 KB')
+    }
+    chunks.push(part.value)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
 async function json(url: string): Promise<Record<string, unknown>> {
   try {
     const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(8000) })
-    if (response.ok) return (await response.json()) as Record<string, unknown>
-  } catch {}
+    if (response.ok) return JSON.parse(await capped(response)) as Record<string, unknown>
+  } catch (error) {
+    if (error instanceof ThirdPartyError) throw error
+  }
   throw new ThirdPartyError('The issuer could not be read. Check the address and that its certificate is valid')
 }
 
@@ -114,11 +141,14 @@ export function publicKeys(set: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(keys)) return []
   return keys
     .filter((key): key is Record<string, unknown> => key?.kty === 'RSA' || key?.kty === 'EC')
-    .map(({ kty, kid, alg, use, n, e, crv, x, y }) => JSON.parse(JSON.stringify({ kty, kid, alg, use, n, e, crv, x, y })))
+    .map(({ kty, kid, alg, use, n, e, crv, x, y }) => JSON.parse(JSON.stringify({ kty, kid, alg, use, n, e, crv, x, y })) as Record<string, unknown>)
+    .filter((key) => Object.values(key).every((value) => typeof value === 'string' && value.length <= 2048 && SAFE.test(value)))
 }
 
-async function fetchKeys(jwksUri: string) {
-  const keys = publicKeys(await json(jwksUri))
+export async function fetchKeys(jwksUri: string) {
+  const set = await json(jwksUri)
+  if (Array.isArray(set.keys) && set.keys.length > MAX_KEYS) throw new ThirdPartyError(`The issuer publishes more than ${MAX_KEYS} keys`)
+  const keys = publicKeys(set)
   if (keys.length === 0) throw new ThirdPartyError('The issuer publishes no RSA or EC key')
   return keys
 }
@@ -151,7 +181,7 @@ export function wireThirdPartyKeys(compose: string): string {
 }
 
 /** Bring the gateway, then REST and Storage, in line with the list. */
-async function apply(projectId: string, issuers: StoredIssuer[]) {
+async function apply(projectId: string, issuers: StoredIssuer[], refresh = false) {
   const { slug, env } = await projectFor(projectId)
   const keys = issuers.length
     ? JSON.stringify({ keys: [...ownKeys(env), ...issuers.flatMap((issuer) => issuer.keys)] })
@@ -174,6 +204,12 @@ async function apply(projectId: string, issuers: StoredIssuer[]) {
     return
   }
   const before = storedIssuers(env)
+  // A refresh that finds the same keys and the check in place touches nothing: a sync rewrites
+  // the gateway for every project.
+  if (refresh) {
+    const same = JSON.stringify(issuers) === JSON.stringify(before) && (!env.THIRD_PARTY_JWKS || env.THIRD_PARTY_JWKS === keys)
+    if (same && (await gatewayListenerHas(slug, [THIRD_PARTY_GUARD, ...issuers.map((i) => i.issuer)], 0))) return services()
+  }
   try {
     await gateway()
     await services()
@@ -250,8 +286,23 @@ export function refreshIssuers(projectId: string): Promise<void> {
     const issuers = storedIssuers((await projectFor(projectId)).env)
     if (issuers.length === 0) return
     const fresh = await Promise.all(issuers.map(async (i) => ({ ...i, keys: await fetchKeys(i.jwksUri).catch(() => i.keys) })))
-    await apply(projectId, fresh)
+    await apply(projectId, fresh, true)
   })
+}
+
+/** Every project with an issuer, one after another; a round that is still running is not joined. */
+export async function refreshAll(): Promise<void> {
+  const shared = globalThis as unknown as { smbtIssuerRound?: boolean }
+  if (shared.smbtIssuerRound) return
+  shared.smbtIssuerRound = true
+  try {
+    const rows = await prisma.projectEnvVar.findMany({ where: { key: 'THIRD_PARTY_AUTH', value: { not: '[]' } }, select: { projectId: true } })
+    for (const { projectId } of rows) {
+      await refreshIssuers(projectId).catch((error) => console.error(`Issuer keys of ${projectId} were not refreshed:`, error instanceof Error ? error.message : error))
+    }
+  } finally {
+    shared.smbtIssuerRound = false
+  }
 }
 
 const REFRESH_MS = 5 * 60_000
@@ -261,12 +312,7 @@ export function startIssuerRefreshOnce(): void {
   const shared = globalThis as unknown as { smbtIssuerRefresh?: NodeJS.Timeout }
   if (shared.smbtIssuerRefresh) return
   shared.smbtIssuerRefresh = setInterval(() => {
-    void (async () => {
-      const rows = await prisma.projectEnvVar.findMany({ where: { key: 'THIRD_PARTY_AUTH', value: { not: '[]' } }, select: { projectId: true } })
-      for (const { projectId } of rows) {
-        await refreshIssuers(projectId).catch((error) => console.error(`Issuer keys of ${projectId} were not refreshed:`, error instanceof Error ? error.message : error))
-      }
-    })().catch((error) => console.error('Issuer key refresh:', error))
+    void refreshAll().catch((error) => console.error('Issuer key refresh:', error))
   }, REFRESH_MS)
   shared.smbtIssuerRefresh.unref()
 }

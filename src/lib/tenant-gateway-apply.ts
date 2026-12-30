@@ -243,9 +243,9 @@ export async function removeTenantNetwork(slug: string): Promise<void> {
 /** Rewrite the gateway's clusters and listeners from the database. */
 export async function writeGatewayConfig(
   tenants: TenantGatewayInput[]
-): Promise<Record<string, number>> {
+): Promise<{ ports: Record<string, number>; leftOut: string[] }> {
   const template = await fs.readFile(ldsTemplatePath(), 'utf8')
-  const { cds, lds, ports } = buildSharedGateway(tenants, template, {
+  const { cds, lds, ports, leftOut } = buildSharedGateway(tenants, template, {
     basePort: TENANT_LISTENER_PORT_BASE,
   })
 
@@ -275,7 +275,7 @@ export async function writeGatewayConfig(
   await writeConfigFile(cdsFile, cds)
   await waitForGatewayConfig({ clusters: clusterNames(cds), listeners: [] })
 
-  return ports
+  return { ports, leftOut }
 }
 
 /** The admin unix socket as the PANEL sees it (both mount the same host directory). */
@@ -641,12 +641,13 @@ export async function syncSharedGateway(): Promise<{
     return { tenants: 0, ports: {}, skipped }
   }
 
-  const ports = await writeGatewayConfig(joined)
+  const { ports, leftOut } = await writeGatewayConfig(joined)
+  skipped.push(...leftOut)
   await reloadGateway()
   const notListening = await waitForGatewayPorts(Object.values(ports))
   if (notListening.length > 0) {
     console.error(`Gateway sync: listeners not ready after 15s on ports ${notListening.join(', ')}`)
   }
 
-  return { tenants: joined.length, ports, skipped }
+  return { tenants: joined.length - leftOut.length, ports, skipped }
 }
