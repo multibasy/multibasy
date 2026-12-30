@@ -141,7 +141,9 @@ async function create(request: NextRequest, session: NonNullable<Awaited<ReturnT
     // The panel's New project asks for this; a caller that configures first deploys afterwards.
     const made = (result.project as { id: string; status?: string } | undefined)
     if (deploy && made) {
-      await startDeploy(made.id)
+      // The project exists by now: a start that cannot be begun is shown on its page, not as
+      // a failed creation.
+      await startDeploy(made.id).catch((error) => console.error('Could not start the new project:', error))
       return NextResponse.json({ ...result, project: { ...made, status: 'provisioning' } })
     }
 

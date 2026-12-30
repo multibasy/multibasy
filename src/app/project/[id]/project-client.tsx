@@ -236,10 +236,11 @@ export function ProjectClient({
   async function nuke() {
     const confirmation = window.prompt(
       (has('sql')
-        ? `This permanently deletes "${project.name}": its containers, its volumes, its backups ` +
-          `and every row in its database. There is no undo.`
-        : `This permanently deletes "${project.name}": its container, its data and its list of backups. ` +
-          `Backup files already made stay on the server. There is no undo.`) +
+        ? `This permanently deletes "${project.name}": its containers, its volumes ` +
+          `and every row in its database.`
+        : `This permanently deletes "${project.name}": its container and its data.`) +
+        ` The list of its backups goes too; backup files already made stay on the server, ` +
+        `in /data/backups/${project.slug}. There is no undo.` +
         `\n\nType the project name to confirm:`
     )
     if (confirmation === null) return
@@ -801,7 +802,7 @@ export function ProjectClient({
             <button
               onClick={() => void nuke()}
               disabled={busy === 'nuke'}
-              title="Delete the project, its volumes, its backups and its data. Cannot be undone."
+              title="Delete the project, its volumes and its data. Backup files stay on the server. Cannot be undone."
               className="flex items-center gap-2 rounded-md border border-destructive/40 px-3 py-1.5 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50"
             >
               {busy === 'nuke' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}

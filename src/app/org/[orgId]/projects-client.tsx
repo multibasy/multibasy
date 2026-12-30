@@ -82,6 +82,24 @@ export function OrgProjects({
     )
   }, [projects, query, statusFilter, sort])
 
+  /**
+   * The answer can be lost or be an error although the project was made (a proxy's timeout, a
+   * later step failing). Look for it before telling somebody it failed.
+   */
+  async function findMade(wanted: string): Promise<string | null> {
+    const known = new Set(projects.map((project) => project.id))
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await fetch('/api/projects').catch(() => null)
+      const list = res?.ok ? ((await res.json().catch(() => null))?.projects ?? []) : []
+      const made = (list as Array<{ id: string; name: string; organizationId: string | null }>).find(
+        (project) => project.name === wanted && project.organizationId === org.id && !known.has(project.id),
+      )
+      if (made) return made.id
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+    }
+    return null
+  }
+
   async function create() {
     if (!name.trim() || busy) return
     setBusy(true)
@@ -98,9 +116,11 @@ export function OrgProjects({
           ...(database ? { databasePassword: password || undefined, security, deploy: true } : {}),
         }),
       })
-      const data = await res.json()
-      if (!res.ok) {
-        setError(data.error || 'Failed to create project')
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data) {
+        const made = res.ok || res.status >= 500 ? await findMade(name.trim()) : null
+        if (made) router.push(`/project/${made}`)
+        else setError(data?.error || 'Failed to create project')
         return
       }
       setProjects((prev) => [
@@ -121,7 +141,9 @@ export function OrgProjects({
       if (database) router.push(`/project/${data.project.id}`)
       else router.refresh()
     } catch {
-      setError('Failed to create project')
+      const made = await findMade(name.trim())
+      if (made) router.push(`/project/${made}`)
+      else setError('Failed to create project')
     } finally {
       setBusy(false)
     }
