@@ -1,0 +1,120 @@
+/**
+ * Runs once before the master database stack starts: makes its secrets (only the first time) and
+ * writes, into one volume per service, what that service reads when it starts.
+ *
+ * Secrets reach the services through volumes because a compose `env_file` is read before any
+ * container runs, so a file made here could never be one.
+ */
+import { createHmac, randomBytes } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+
+const hex = (length) => randomBytes(Math.ceil(length / 2)).toString('hex').slice(0, length)
+const b64 = (value) => Buffer.from(value).toString('base64url')
+
+export function mintKey(secret, role, now = Math.floor(Date.now() / 1000)) {
+  const body = `${b64(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))}.${b64(JSON.stringify({ role, iss: 'supabase', iat: now, exp: now + 10 * 365 * 86400 }))}`
+  return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`
+}
+
+export function makeSecrets() {
+  const jwt = hex(64)
+  return {
+    POSTGRES_PASSWORD: hex(32),
+    MULTIBASY_DB_PASSWORD: hex(32),
+    JWT_SECRET: jwt,
+    ANON_KEY: mintKey(jwt, 'anon'),
+    SERVICE_ROLE_KEY: mintKey(jwt, 'service_role'),
+    SECRET_KEY_BASE: hex(64),
+    PG_META_CRYPTO_KEY: hex(48),
+    REALTIME_DB_ENC_KEY: hex(16),
+    S3_PROTOCOL_ACCESS_KEY_ID: hex(32),
+    S3_PROTOCOL_ACCESS_KEY_SECRET: hex(64),
+    DASHBOARD_PASSWORD: hex(24),
+  }
+}
+
+/** The stored secrets, plus any this version needs that an older one did not make. */
+export function keptSecrets(file) {
+  let stored = {}
+  try {
+    stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    // A file that exists and cannot be read must stop the start: new secrets would lock us out.
+    if (error.code !== 'ENOENT') throw error
+  }
+  const made = makeSecrets()
+  // Keys are signed with the stored JWT secret, never with a new one.
+  if (stored.JWT_SECRET) {
+    made.ANON_KEY = mintKey(stored.JWT_SECRET, 'anon')
+    made.SERVICE_ROLE_KEY = mintKey(stored.JWT_SECRET, 'service_role')
+  }
+  const all = { ...made, ...stored }
+  if (JSON.stringify(all) !== JSON.stringify(stored)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(`${file}.new`, JSON.stringify(all), { mode: 0o600 })
+    fs.renameSync(`${file}.new`, file)
+  }
+  return all
+}
+
+const quote = (value) => `'${String(value).replaceAll("'", `'\\''`)}'`
+
+export function fill(text, secrets) {
+  return text.replace(/@@([A-Z0-9_]+)@@/g, (_, name) => {
+    if (!(name in secrets)) throw new Error(`No secret named ${name}`)
+    return secrets[name]
+  })
+}
+
+/** What each service gets: its own variables, filled in, and only its own. */
+export function serviceFiles(templates, secrets) {
+  const envFile = (values) => Object.entries(values).map(([key, value]) => `${key}=${quote(fill(value, secrets))}\n`).join('')
+  const run = '#!/bin/sh\nset -a\n. /secrets/env\nset +a\nexec "$@"\n'
+  const files = {}
+  for (const [service, values] of Object.entries(templates)) files[service] = { env: envFile(values), 'run.sh': run }
+  files.db.env += `MULTIBASY_DB_PASSWORD=${quote(secrets.MULTIBASY_DB_PASSWORD)}\n`
+  files.rest = { 'db-uri': fill(templates.rest.PGRST_DB_URI, secrets), 'jwt-secret': secrets.JWT_SECRET }
+  files.panel = {
+    env: `DATABASE_URL=${quote(`postgresql://multibasy:${secrets.MULTIBASY_DB_PASSWORD}@db:5432/postgres?schema=multibasy`)}\n`,
+  }
+  return files
+}
+
+/** An installation from before the master database must be migrated, not started empty. */
+export function unmigratedDatabase(oldData, marker) {
+  return fs.existsSync(path.join(oldData, 'PG_VERSION')) && !fs.existsSync(marker)
+}
+
+function write(file, content) {
+  fs.rmSync(file, { force: true })
+  // Readable inside the one container that mounts the volume, whatever user it runs as.
+  fs.writeFileSync(file, content, { mode: file.endsWith('.sh') ? 0o555 : 0o444 })
+}
+
+function main() {
+  const store = process.env.SYSTEM_DIR || '/data/system'
+  const out = process.env.SECRETS_DIR || '/out'
+  if (unmigratedDatabase(process.env.OLD_DATA_DIR || '/old-db', path.join(store, 'migrated'))) {
+    console.error('This installation still keeps its data in the old panel database. Run scripts/migrate-to-master-db.sh first; nothing was changed.')
+    process.exit(1)
+  }
+  const secrets = keptSecrets(path.join(store, 'secrets.json'))
+  const templates = JSON.parse(fs.readFileSync(path.join(HERE, 'env.json'), 'utf8'))
+  for (const [service, files] of Object.entries(serviceFiles(templates, secrets))) {
+    const dir = path.join(out, service)
+    fs.mkdirSync(dir, { recursive: true })
+    for (const [name, content] of Object.entries(files)) write(path.join(dir, name), content)
+  }
+  // The database's init files and the two scripts that are not one command line.
+  fs.mkdirSync(path.join(out, 'db', 'sql'), { recursive: true })
+  for (const name of fs.readdirSync(path.join(HERE, 'sql'))) write(path.join(out, 'db', 'sql', name), fs.readFileSync(path.join(HERE, 'sql', name), 'utf8'))
+  for (const name of ['db.sh', 'db-health.sh']) write(path.join(out, 'db', name), fs.readFileSync(path.join(HERE, name), 'utf8'))
+  write(path.join(out, 'realtime', 'entrypoint.sh'), fs.readFileSync(path.join(HERE, 'realtime-entrypoint.sh'), 'utf8'))
+  console.log('master database: configuration written')
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) main()
