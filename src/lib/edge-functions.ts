@@ -5,6 +5,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 
 import { getProjectsBasePath } from './paths'
+import { lstatOrNull, pathBelow, UnsafePathError } from './safe-path'
 
 const execAsync = promisify(exec)
 
@@ -49,40 +50,15 @@ export function functionsDir(slug: string): string {
   return path.join(getProjectsBasePath(), slug, 'docker', 'volumes', 'functions')
 }
 
-/**
- * The one way to a path below a project's functions folder. Whatever is in that folder is not
- * trusted: a link there could lead a read, write or delete of the panel anywhere the panel can go.
- * So no part of the path may be a link, and missing folders are made one at a time.
- */
+/** A path below a project's functions folder: see `pathBelow`. */
 export async function functionPath(slug: string, relative: string, options: { folders?: boolean } = {}): Promise<string> {
-  const root = functionsDir(slug)
-  const parts = relative.split('/').filter(Boolean)
-  let at = root
-  for (let i = -1; i < parts.length; i++) {
-    if (i >= 0) {
-      if (parts[i] === '..' || parts[i] === '.') throw new EdgeFunctionError(`"${relative.slice(0, 80)}" is not a path inside the functions folder`)
-      at = path.join(at, parts[i])
-    }
-    let found = await lstatOrNull(at)
-    // `folders`: every part before the last is a folder that may be made.
-    if (!found && options.folders && i < parts.length - 1) {
-      await fs.mkdir(at, { recursive: i < 0 }).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EEXIST') throw error
-      })
-      found = await lstatOrNull(at)
-    }
-    if (found?.isSymbolicLink()) {
-      throw new EdgeFunctionError(`"${path.relative(root, at) || 'functions'}" is a link. Links are not followed in the functions folder; remove it first.`, 409)
-    }
-  }
-  return at
-}
-
-const lstatOrNull = (file: string) =>
-  fs.lstat(file).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+  try {
+    return await pathBelow(functionsDir(slug), relative, options)
+  } catch (error) {
+    if (error instanceof UnsafePathError) throw new EdgeFunctionError(error.message, error.status)
     throw error
-  })
+  }
+}
 
 /** Replace a file without ever writing through what is already there. */
 async function replaceFile(target: string, content: string | Buffer): Promise<void> {
