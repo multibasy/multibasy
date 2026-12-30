@@ -5,6 +5,24 @@ export const ENGINE_LABEL = 'multibasy.engine=pocketbase'
 export const HOST_KEY = 'PB_HOST'
 export const ROUTER_SECRET_SETTING = 'pocketbase.routerSecret'
 
+/** Names the platform keeps for itself on the project domain. */
+export const RESERVED_LABELS = ['api', 'db', 'www', 'panel', 'multibasy']
+
+/**
+ * The host label for a project: its name, else `name-2`, `name-3`… past every name that is reserved,
+ * used by another project or claimed by anything else behind the router. `-studio` is left to the
+ * address a Supabase project's Studio gets.
+ */
+export async function freeLabel(name: string, used: string[], claimed: (label: string) => Promise<boolean>): Promise<string> {
+  const cleaned = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '')
+  const wanted = (cleaned || 'project').replace(/-studio$/, '-app')
+  for (let n = 1; n <= 100; n += 1) {
+    const label = n === 1 ? wanted : `${wanted}-${n}`
+    if (!RESERVED_LABELS.includes(label) && !used.includes(label) && !(await claimed(label))) return label
+  }
+  throw new Error(`No free address for "${name}"; choose another name`)
+}
+
 export const containerName = (slug: string) => `${slug}-pb`
 export const volumeName = (slug: string) => `${slug}-pbdata`
 /** Named like a project's compose network, so host firewall rules written for those cover it. */

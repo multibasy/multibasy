@@ -9,6 +9,7 @@ import path from 'node:path'
 
 import { backupDirectory } from '@/lib/backup'
 import { prisma } from '@/lib/db'
+import { hostInUse } from '@/lib/host-claims'
 import { getBackupsBasePath, getMode, getTraefikDynamicPath } from '@/lib/paths'
 import { withProjectLock } from '@/lib/project-lock'
 import { run } from '@/lib/shell'
@@ -16,7 +17,7 @@ import { parentDomainOf } from '@/lib/parent-domain'
 import type { Engine, EngineProject } from '../types'
 import * as docker from './docker'
 import {
-  containerName, HOST_KEY, isLocalHost, platformFrom, publicUrl, ROUTER_SECRET_SETTING, routerConfig, routesFile,
+  containerName, freeLabel, HOST_KEY, isLocalHost, platformFrom, publicUrl, ROUTER_SECRET_SETTING, routerConfig, routesFile,
 } from './names'
 import { sha256Of } from './file-hash'
 
@@ -153,13 +154,15 @@ export const pocketbaseEngine: Engine = {
     // Two projects of one name must not share an address: the later one gets `name-2`.
     const { project, label } = await withProjectLock('new-project', async () => {
       const taken = (await prisma.project.findMany({ select: { slug: true } })).map((p) => p.slug.replace(/-\d+$/, ''))
-      const wanted = input.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'project'
-      let label = wanted
-      for (let n = 2; taken.includes(label); n += 1) label = `${wanted}-${n}`
+      const label = await freeLabel(input.name, taken, async (candidate) =>
+        hostInUse(`${candidate}.${baseDomain()}`, { id: '', slug: '' })
+      )
       const project = await prisma.project.create({
         data: {
           name: input.name, slug: `${label}-${Date.now()}`, description: input.description, ownerId: input.ownerId,
           organizationId: input.organizationId, engine: 'pocketbase', engineVersion: docker.DEFAULT_VERSION,
+          // The host is claimed with the row, so nothing else can take it while the project is made.
+          envVars: { create: { key: HOST_KEY, value: `${label}.${baseDomain()}` } },
         },
       })
       return { project, label }
@@ -171,7 +174,6 @@ export const pocketbaseEngine: Engine = {
       await docker.createStorage(project.slug)
       await docker.bootstrap(project.slug, image, { accounts: [{ email: owner.email, password }], appName: input.name, appURL: url })
       await docker.createContainer(project.slug, image)
-      await prisma.projectEnvVar.create({ data: { projectId: project.id, key: HOST_KEY, value: host } })
       await docker.startAndWait(project.slug)
       await syncRoutes()
       await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))

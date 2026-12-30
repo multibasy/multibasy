@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { platformFrom, publicUrl, routerConfig, routesFile } from '../src/lib/engines/pocketbase/names'
+import { freeLabel, platformFrom, publicUrl, routerConfig, routesFile } from '../src/lib/engines/pocketbase/names'
 
 describe('PocketBase names and files', () => {
   it('publishes the proxy on one host address, never on all of them', () => {
@@ -34,5 +34,15 @@ describe('PocketBase names and files', () => {
     expect(file).toContain('X-Multibasy-Router: "abc_-9"')
     expect(file).toContain('url: http://10.0.2.1:11150')
     expect(() => routerConfig({ slug: 'a', hosts: ['x`) || PathPrefix(`/'], platform, routerSecret: 's' })).toThrow('Not a hostname')
+  })
+
+  it('takes a free address: not a reserved name, another project or a claimed host', async () => {
+    const free = async () => false
+    expect(await freeLabel('My App!', [], free)).toBe('my-app')
+    for (const name of ['api', 'db', 'www', 'panel', 'Multibasy']) expect(await freeLabel(name, [], free)).toBe(`${name.toLowerCase()}-2`)
+    expect(await freeLabel('shop', ['shop'], async (label) => label === 'shop-2')).toBe('shop-3')
+    expect(await freeLabel('shop-studio', [], free)).toBe('shop-app')
+    expect(await freeLabel('!!!', [], free)).toBe('project')
+    await expect(freeLabel('x', [], async () => true)).rejects.toThrow('No free address')
   })
 })
