@@ -102,3 +102,29 @@ A deploy now runs `grant create on database <db> to postgres, dashboard_user`, a
 New projects get it at once. Applied on 2026-12-28 to the three existing test projects, one at a time, each
 checked by creating a schema as `postgres` in a rolled-back transaction. Undo, as `supabase_admin`:
 `revoke create on database <db> from postgres, dashboard_user;`
+
+## Ready for clients (goal set by the owner, 2026-12-30)
+
+`db.webboxes.ai` / `multibasy.webboxes.ai` goes live for clients, so that they make their own small
+apps with databases on our own server. Moving existing applications here from a hosted service stays a later, backup plan.
+
+| Item | State on 2026-12-30 | Who |
+|---|---|---|
+| Egress rules (projects cannot reach the host or the LAN) | Done, installed on the server | owner |
+| 0.2.0: panel database in its own Supabase | Open: first live try rolled back, fix in checks | coordinator, platform agent |
+| Account limits and full-server guard (specs/018) | Merged to main; release rehearsal and live open | PocketBase agent builds, platform agent rehearses |
+| Registration "anybody", with limits | Decided by the owner; switched on only after the limits are live | owner |
+| Copies outside the server | Open (postponed by the owner) | owner: storage and a copy of the vault key |
+| Privacy page linked from the sign-in page | Done | |
+| Terms of use | Open: no page, no link | owner writes, platform agent links |
+| Walk as a new person, in a VM, of the release with the limits | Open | platform agent |
+| Alert e-mail and an outside uptime check | Open | owner |
+
+**Capacity.** An idle Supabase project uses 420 MB (core services) to 0.9 GB; an awake, idle
+PocketBase project about 40 MB (limit 256 MB), an asleep one none. The full-server guard of
+specs/018 refuses a create or wake that would leave less than 6 GiB of memory or 100 GiB of disk.
+Before it, nothing stopped a full server.
+
+**First engine.** The new-project dialog preselects Supabase. For a small app PocketBase should be
+the easy choice: preselect it for self-registered accounts and add one sentence, "Take Supabase when
+your app needs SQL, Postgres or the Supabase client library."
