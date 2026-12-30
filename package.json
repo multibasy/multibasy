@@ -1,8 +1,6 @@
 {
   "name": "multibasy",
   "version": "0.2.0",
-  "version": "0.1.2",
->>>>>>> 93188e2 (fix: restores and the functions folder trust nothing that a person or a container wrote)
   "description": "A self-hosted panel that makes Supabase and PocketBase projects on your own server.",
   "license": "MIT",
   "private": true,

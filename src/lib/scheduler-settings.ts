@@ -4,6 +4,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 
 import { hasCronDatabase, withCronDatabase } from '@/lib/cron-database'
+import { PINNED_SEARCH_PATH } from '@/lib/pinned-search-path'
 import { prisma } from '@/lib/db'
 import { withProjectLock } from '@/lib/project-lock'
 import { getProjectsBasePath } from '@/lib/paths'
@@ -33,7 +34,7 @@ export async function readScheduler(projectId: string): Promise<{ enabled: boole
 
 const psql = async (slug: string, database: string, sql: string) =>
   (
-    await promisify(execFile)('docker', ['exec', `${slug}-db`, 'psql', '-U', 'supabase_admin', '-d', database, '-v', 'ON_ERROR_STOP=1', '-Atc', sql], {
+    await promisify(execFile)('docker', ['exec', ...PINNED_SEARCH_PATH, `${slug}-db`, 'psql', '-U', 'supabase_admin', '-d', database, '-v', 'ON_ERROR_STOP=1', '-Atc', sql], {
       timeout: 30_000,
     })
   ).stdout.trim()

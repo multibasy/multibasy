@@ -2,6 +2,7 @@ import { spawn } from 'child_process'
 import * as path from 'path'
 
 import { getProjectVolumesPath } from './paths'
+import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { databaseFromContainerEnv } from './backup'
 
 /**
@@ -66,7 +67,7 @@ export async function measureProjectUsage(slug: string, otherSlugs: string[]): P
     "(select count(*) from auth.users), " +
     "(select count(*) from auth.users where last_sign_in_at > now() - interval '30 days')"
   const [q, stats, du] = await Promise.all([
-    run('docker', ['exec', db, 'psql', '-U', 'supabase_admin', '-d', database, '-tA', '-F', '|', '-c', sql]),
+    run('docker', ['exec', ...PINNED_SEARCH_PATH, db, 'psql', '-U', 'supabase_admin', '-d', database, '-tA', '-F', '|', '-c', sql]),
     run('docker', ['stats', '--no-stream', '--format', '{{.Name}}|{{.MemUsage}}|{{.CPUPerc}}']),
     run('du', ['-sb', path.join(getProjectVolumesPath(slug), 'storage')]),
   ])

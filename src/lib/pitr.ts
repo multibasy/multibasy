@@ -10,6 +10,7 @@ import path from 'node:path'
 
 import { prisma } from './db'
 import { getBackupsBasePath } from './paths'
+import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { must, run } from './shell'
 import { dumpBaseCopy, runVault, settleVault, vaultSnapshots } from './vault'
 import { disablePitr, enablePitr, endEra, ensureReceiver, eraStart, pitrProjects, receiverName, restoring, setEraStart, walDirectory, walHistory } from './wal'
@@ -106,7 +107,7 @@ export async function discardKeptCopy(slug: string): Promise<void> {
 }
 
 const psql = (slug: string, statement: string) =>
-  run('docker', ['exec', `${slug}-db`, 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc', statement])
+  run('docker', ['exec', ...PINNED_SEARCH_PATH, `${slug}-db`, 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc', statement])
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
