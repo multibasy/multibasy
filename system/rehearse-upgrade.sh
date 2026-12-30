@@ -21,11 +21,14 @@ healthy() {
         i=$((i + 1)); [ $i -lt 120 ] || return 1; sleep 3
     done
 }
-signs_in() {
-    in_panel node -e '
+SIGN_IN='
 const B="http://localhost:3000";(async()=>{const j={};const c=async(p,b)=>{const r=await fetch(B+p,{method:b?"POST":"GET",redirect:"manual",signal:AbortSignal.timeout(20000),headers:{origin:B,cookie:Object.entries(j).map(x=>x.join("=")).join("; "),"content-type":"application/x-www-form-urlencoded"},body:b?new URLSearchParams(b):undefined});for(const l of r.headers.getSetCookie()){const[k,...v]=l.split(";")[0].split("=");j[k]=v.join("=")}return r};
-const t=(await(await c("/api/auth/csrf")).json()).csrfToken;await c("/api/auth/callback/credentials",{csrfToken:t,email:"owner@rehearsal.test",password:"invented-password-1"});const s=await(await c("/api/auth/session")).json();process.exit(s&&s.user?0:1)})().catch(()=>process.exit(1))'
-}
+const t=(await(await c("/api/auth/csrf")).json()).csrfToken;await c("/api/auth/callback/credentials",{csrfToken:t,email:"owner@rehearsal.test",password:"invented-password-1"});const s=await(await c("/api/auth/session")).json();if(!(s&&s.user))process.exit(1);
+if(process.env.VAULT){const r=await fetch(B+"/api/system/backups/run",{method:"POST",headers:{origin:B,"content-type":"application/json",cookie:Object.entries(j).map(x=>x.join("=")).join("; ")},body:JSON.stringify({vault:true})});const t=await r.text();console.log(t.slice(0,300));process.exit(r.ok&&t.includes("snapshot")?0:1)}process.exit(0)})().catch(()=>process.exit(1))'
+signs_in() { in_panel node -e "$SIGN_IN"; }
+vault_copy() { new exec -T -e VAULT=1 panel node -e "$SIGN_IN"; }
+restore() { sudo sh scripts/restore-master-db.sh --yes; }
+kept_copies() { sudo sh -c "ls -d $(docker volume inspect -f '{{.Mountpoint}}' supabase-multitenant_master_data).before-restore* 2>/dev/null | wc -l"; }
 serves_nothing() { ! signs_in; }
 COUNTS="select string_agg(t || '=' || n, ' ' order by t) from (select table_name as t, (xpath('/row/c/text()', query_to_xml(format('select count(*) c from %I.%I', table_schema, table_name), false, true, '')))[1]::text as n from information_schema.tables where table_type = 'BASE TABLE' and table_name <> '_prisma_migrations' and table_schema = 'SCHEMA') x"
 old_counts() { echo "$COUNTS" | sed 's/SCHEMA/public/' | old_sql; }
@@ -79,6 +82,16 @@ check "the master database holds none of it" [ "$(echo 'select count(*) from mul
 # What a half-made earlier attempt might have left must be gone after the next one.
 echo "insert into multibasy.panel_settings (id, key, value, \"updatedAt\") values ('junk', 'junk', 'left over', now())" | master_sql
 
+say "2b. something else is still writing to the old database: no move"
+new exec -T db sh -c '{ echo "set application_name = '\''writer'\'';"; while :; do echo "insert into audit_logs (id, action) values (gen_random_uuid(), '\''rehearsal.writer'\'');"; sleep 0.2; done; } | psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d supabase_multitenant' >/dev/null 2>&1 &
+sleep 3
+new up -d panel >/dev/null 2>&1
+check "the panel runs" healthy
+check "nothing is marked as moved while another client writes" not_marked
+check "it says why" in_panel grep -q "still connected" /data/system/migration-failed.txt
+echo "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name = 'writer'" | old_sql >/dev/null
+new rm -sf panel >/dev/null 2>&1
+
 say "3. two panels start at once: one copies, the other waits"
 new run -d --no-deps --name second-panel panel >/dev/null 2>&1
 new up -d panel >/dev/null 2>&1
@@ -104,6 +117,26 @@ restart_panel; check "also with a wrong password" serves_nothing
 new exec -T master-db sh -c '. /secrets/env; echo "alter role multibasy password :'\''p'\''" | psql -X -q -v p="$MULTIBASY_DB_PASSWORD" -U supabase_admin -d postgres'
 restart_panel; check "with the password back, the owner signs in" signs_in
 check "both marks are there again" marked
+
+say "4b. the secrets file is lost while the database is there"
+sudo mkdir -p /data/projects
+check "a vault copy is taken" vault_copy
+sudo cp /data/system/secrets.json /tmp/secrets.before
+sudo mv /data/system/secrets.json /tmp/secrets.lost
+new up -d >/dev/null 2>&1
+check "no new secrets are made" sudo test ! -f /data/system/secrets.json
+check "the start names the way out" sh -c 'docker compose logs system-init 2>&1 | grep -q restore-master-db'
+check "the restore runs" restore
+check "it puts back the secrets of that database" sudo cmp /data/system/secrets.json /tmp/secrets.before
+new up -d >/dev/null 2>&1
+check "the panel runs" healthy
+check "the owner signs in" signs_in
+
+say "4c. a second restore keeps the copy the first one set aside"
+first=$(kept_copies)
+check "the restore runs again" restore
+check "both copies are kept" [ "$(kept_copies)" -gt "$first" ]
+check "the panel runs" healthy
 
 say "5. going back with return-to-old: nothing written since is lost"
 echo "insert into multibasy.audit_logs (id, action) values ('after-the-move', 'rehearsal.after')" | master_sql
