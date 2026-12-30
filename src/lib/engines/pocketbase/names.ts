@@ -6,6 +6,11 @@ export const ENGINE_LABEL = 'multibasy.engine=pocketbase'
 export const HOST_KEY = 'PB_HOST'
 export const ROUTER_SECRET_SETTING = 'pocketbase.routerSecret'
 
+// The panel's own internal-wake-server.ts listens here (specs/018's wake-on-request); docker.ts's
+// ensureRouter points the proxy's default panelWakeUrl at this same number. Not a setting: the two
+// sides must never drift apart, so there is nothing to configure differently on only one of them.
+export const INTERNAL_WAKE_PORT = 3001
+
 /** Names the platform keeps for itself on the project domain. */
 export const RESERVED_LABELS = ['api', 'db', 'www', 'panel', 'multibasy']
 

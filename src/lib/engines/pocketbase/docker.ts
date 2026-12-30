@@ -12,7 +12,7 @@ import { getProjectsBasePath } from '@/lib/paths'
 import { withProjectLock } from '@/lib/project-lock'
 import { readCapacityFloors } from '@/lib/server-capacity'
 import { must, run } from '@/lib/shell'
-import { containerName, contentTag, ENGINE_LABEL, networkName, type Platform, volumeName } from './names'
+import { containerName, contentTag, ENGINE_LABEL, INTERNAL_WAKE_PORT, networkName, type Platform, volumeName } from './names'
 
 export const DEFAULT_VERSION: string = catalogue.default
 const CATALOGUE: Record<string, { sha256: string }> = catalogue.versions
@@ -155,7 +155,7 @@ export function ensureRouter(platform: Platform, projectSlugs: string[]): Promis
       // runs outside Docker. The panel's own internal-wake-server.ts listens on its own port, not
       // the Next.js one Traefik routes to - a real network boundary instead of telling the two
       // paths apart by headers Next's own server fills in on every request either way.
-      const panelWakeUrl = process.env.PANEL_WAKE_URL?.trim() || `http://${PANEL_NETWORK_ALIAS}:3001`
+      const panelWakeUrl = process.env.PANEL_WAKE_URL?.trim() || `http://${PANEL_NETWORK_ALIAS}:${INTERNAL_WAKE_PORT}`
       await cli(['create', '--name', proxy, '--restart', 'unless-stopped', '--network', front,
         '-p', `${platform.bind.address}:${platform.bind.port}:8090`, '--user', `${user.uid}:${user.gid}`,
         '--memory', '128m', ...HARDENED, '-v', `${routes}:/routes:ro`, '-v', `${status}:/status`,

@@ -4,29 +4,40 @@
  * request that lacks them (`req.headers[...] ??= ...` in Next's base-server), so a container-to-
  * container call and one that crossed the public gateway look identical by their headers alone.
  * A real network boundary instead: this listens on its own port that nothing publishes and that
- * Traefik never routes to (the panel's Coolify labels only send traffic to the Next.js port), so
- * only another container already on the proxy's own `front` network can ever reach it at all.
+ * Traefik never routes to (the panel's Coolify labels only send traffic to the Next.js port). It
+ * binds every interface, so it is reachable on every network the panel's own container is in
+ * (today: `default`, `master`, and `front` once joined) - not "only from front". Nothing except
+ * the proxy is expected to ever dial it; that it stays unreachable from a project's own container
+ * is a property of which networks a project joins (never `front`), proven on real Docker, not of
+ * this listener's own bind address.
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 
 import { prisma } from '@/lib/db'
-import { ROUTER_SECRET_SETTING } from '@/lib/engines/pocketbase/names'
+import { INTERNAL_WAKE_PORT, ROUTER_SECRET_SETTING } from '@/lib/engines/pocketbase/names'
 import { decideWake } from '@/lib/engines/pocketbase/wake'
 
 // Matches ROUTER_HEADER in engines/pocketbase/router/proxy.mjs. No new secret: the proxy already
 // carries this one, in the same routes file it reads for everything else.
 const ROUTER_HEADER = 'x-multibasy-router'
-export const DEFAULT_INTERNAL_WAKE_PORT = 3001
+const MAX_BODY_BYTES = 1024
 
 const digest = (text: string) => createHash('sha256').update(text).digest()
 
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let data = ''
-    req.on('data', (chunk) => { data += chunk })
-    req.on('end', () => resolve(data))
-    req.on('error', reject)
+    let settled = false
+    req.on('data', (chunk) => {
+      if (settled) return
+      data += chunk
+      // Left to drain, not destroyed: destroying the request also kills the socket, which would
+      // give the caller a hung-up connection instead of the 400 handle() still means to send.
+      if (data.length > MAX_BODY_BYTES) { settled = true; reject(new Error('body too large')) }
+    })
+    req.on('end', () => { if (!settled) { settled = true; resolve(data) } })
+    req.on('error', (error) => { if (!settled) { settled = true; reject(error) } })
   })
 }
 
@@ -44,7 +55,21 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return
   }
 
-  const body = JSON.parse((await readBody(req)) || '{}') as { name?: string }
+  let raw: string
+  try {
+    raw = await readBody(req)
+  } catch {
+    res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false }))
+    return
+  }
+
+  let body: { name?: string }
+  try {
+    body = JSON.parse(raw || '{}')
+  } catch {
+    res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false }))
+    return
+  }
   if (!body.name) {
     res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false }))
     return
@@ -69,10 +94,16 @@ export function createServer(): http.Server {
 
 let server: http.Server | null = null
 
-/** Safe to call more than once — instrumentation hooks can fire per runtime. */
+/**
+ * Safe to call more than once — instrumentation hooks can fire per runtime. `listen()` reports a
+ * taken port as an `'error'` event, not as a thrown exception, so a plain try/catch around this
+ * call (as instrumentation.ts has for every other optional startup hook) would not catch it, and
+ * the whole panel process would crash on an unhandled 'error' event instead. A wake that never
+ * starts is only this one feature degraded; the panel not starting at all is everything down.
+ */
 export function startOnce(): void {
   if (server) return
-  const port = Number(process.env.INTERNAL_WAKE_PORT ?? '') || DEFAULT_INTERNAL_WAKE_PORT
   server = createServer()
-  server.listen(port, '0.0.0.0', () => console.log(`[internal-wake] listening on ${port}, reachable only from the front network`))
+  server.on('error', (error) => console.error(`[internal-wake] did not start: ${error.message}`))
+  server.listen(INTERNAL_WAKE_PORT, '0.0.0.0', () => console.log(`[internal-wake] listening on ${INTERNAL_WAKE_PORT}`))
 }

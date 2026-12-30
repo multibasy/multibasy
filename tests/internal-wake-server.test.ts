@@ -15,6 +15,7 @@ vi.mock('@/lib/db', () => ({ prisma: db }))
 const wake = vi.hoisted(() => ({ decideWake: vi.fn() }))
 vi.mock('@/lib/engines/pocketbase/wake', () => wake)
 
+import { INTERNAL_WAKE_PORT } from '@/lib/engines/pocketbase/names'
 import { createServer } from '@/lib/internal-wake-server'
 
 describe('the internal wake listener', () => {
@@ -43,6 +44,16 @@ describe('the internal wake listener', () => {
       )
       req.on('error', reject)
       req.end(JSON.stringify(body))
+    })
+
+  const postRaw = (raw: string, headers: Record<string, string> = {}) =>
+    new Promise<number>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: '/', method: 'POST', headers }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode ?? 0))
+      })
+      req.on('error', reject)
+      req.end(raw)
     })
 
   it('refuses a missing or wrong secret with 401', async () => {
@@ -86,5 +97,38 @@ describe('the internal wake listener', () => {
     })
     expect(res).toBe(404)
     expect(wake.decideWake).not.toHaveBeenCalled()
+  })
+
+  it('broken JSON is a 400, not a 500', async () => {
+    const status = await postRaw('{not json', { 'x-multibasy-router': 'the-real-secret', 'content-type': 'application/json' })
+    expect(status).toBe(400)
+    expect(wake.decideWake).not.toHaveBeenCalled()
+  })
+
+  it('a body over 1 KB is refused with 400, never buffered in full or parsed', async () => {
+    const status = await postRaw(
+      JSON.stringify({ name: 'x'.repeat(2000) }),
+      { 'x-multibasy-router': 'the-real-secret', 'content-type': 'application/json' },
+    )
+    expect(status).toBe(400)
+    expect(wake.decideWake).not.toHaveBeenCalled()
+  })
+})
+
+describe('startOnce', () => {
+  it('logs and keeps the process alive when the port is already taken, rather than crash on an unhandled error event', async () => {
+    const blocker = http.createServer()
+    await new Promise<void>((resolve) => blocker.listen(INTERNAL_WAKE_PORT, '0.0.0.0', resolve))
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      vi.resetModules()
+      const mod = await import('@/lib/internal-wake-server')
+      expect(() => mod.startOnce()).not.toThrow()
+      await new Promise((resolve) => setTimeout(resolve, 50)) // the 'error' event fires asynchronously
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('did not start'))
+    } finally {
+      errorSpy.mockRestore()
+      await new Promise<void>((resolve) => blocker.close(() => resolve()))
+    }
   })
 })
