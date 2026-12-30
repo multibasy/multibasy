@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { OPAQUE_ENV, type OpaqueKind, enableKeyLines, newApiKeys, opaqueKey } from '@/lib/api-keys'
 import { prisma } from '@/lib/db'
 import { SettingsRolledBack, applySettings } from '@/lib/settings-apply'
+import { refreshIssuers } from '@/lib/third-party-auth'
 import { syncSharedGateway } from '@/lib/tenant-gateway-apply'
 import { storageTarget } from '@/lib/tenant-storage'
 
@@ -75,6 +76,8 @@ async function apply(projectId: string, entries: Record<string, string>, service
   }
   // The gateway is what turns a new key into a signed one, so it must learn them too.
   await syncSharedGateway()
+  // A project with outside issuers keeps a combined key set, which must hold the new key.
+  await refreshIssuers(projectId).catch((error) => console.error(`Issuer keys of ${slug}:`, error))
 }
 
 /** Gives a project the new keys. Sessions and legacy keys issued before keep working. */

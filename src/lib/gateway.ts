@@ -35,6 +35,8 @@
 /** Upstream service -> in-container port, read from the real generated `cds.yaml`. */
 import { createHash } from 'node:crypto'
 
+import { guardThirdPartyTokens, issuerClusterBlock, type GatewayThirdParty } from './gateway-third-party'
+
 export const TENANT_UPSTREAMS = [
   { service: 'auth', host: 'auth', port: 9999 },
   { service: 'rest', host: 'rest', port: 3000 },
@@ -107,6 +109,8 @@ export interface TenantGatewayInput {
    * the literal placeholder string.
    */
   secrets: TenantGatewaySecrets
+  /** Outside token issuers this project trusts; absent, the listener is not touched. */
+  thirdParty?: GatewayThirdParty
 }
 
 /** Per-tenant values the listener template interpolates into its auth filters. */
@@ -466,6 +470,7 @@ export function buildSharedClusters(tenants: TenantGatewayInput[]): string {
         buildTenantCluster(tenant.slug, upstream.host, upstream.service, upstream.port)
       )
     }
+    tenant.thirdParty?.issuers.forEach((issuer, index) => blocks.push(issuerClusterBlock(tenant.slug, index, issuer.jwksUri)))
   }
   return `resources:\n${blocks.join('\n\n')}\n`
 }
@@ -580,6 +585,7 @@ export function buildSharedListener(
 
     fragment = namespaceClusterRefs(fragment, tenant.slug)
     fragment = guardForwardedAddress(fragment, tenant.secrets.secretKey)
+    if (tenant.thirdParty) fragment = guardThirdPartyTokens(fragment, tenant.slug, tenant.thirdParty)
 
     // Internal (service-to-service) traffic addresses the gateway by name on a per-tenant port,
     // so the tenant's own listener must accept that host too — e.g. `drill-…-gw:8102`. It is

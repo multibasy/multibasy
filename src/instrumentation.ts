@@ -50,6 +50,13 @@ export async function register(): Promise<void> {
     }
 
     try {
+      const { startIssuerRefreshOnce } = await import('./lib/third-party-auth')
+      startIssuerRefreshOnce()
+    } catch (error) {
+      console.error(`[instrumentation] issuer key refresh did not start: ${error instanceof Error ? error.message : error}`)
+    }
+
+    try {
       const { reconcile } = await import('./lib/engines/pocketbase')
       void Promise.resolve(reconcile()).catch((error) => console.error(`[instrumentation] PocketBase projects were not reconciled: ${error instanceof Error ? error.message : error}`))
     } catch (error) {

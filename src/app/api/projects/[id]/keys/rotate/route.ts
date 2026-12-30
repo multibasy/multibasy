@@ -14,6 +14,7 @@ import { recreateServices, waitForServicesRunning } from '@/lib/service-groups'
 import { generateJwtSecret, mintProjectKeys } from '@/lib/supabase-jwt'
 import { tenantContainerName } from '@/lib/gateway'
 import { syncSharedGateway } from '@/lib/tenant-gateway-apply'
+import { refreshIssuers } from '@/lib/third-party-auth'
 
 export const dynamic = 'force-dynamic'
 
@@ -93,6 +94,8 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ id: string 
     60000
   )
   const gateway = await syncSharedGateway()
+  // A project with outside issuers keeps a combined key set, which still holds the old secret.
+  await refreshIssuers(project.id).catch((error) => console.error(`Issuer keys of ${project.slug}:`, error))
 
   await recordAudit({
     action: 'project.keys_rotate',

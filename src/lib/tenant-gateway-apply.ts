@@ -23,6 +23,7 @@ import { promisify } from 'util'
 
 import { prisma } from './db'
 import { buildSharedGateway, type TenantGatewayInput } from './gateway'
+import { gatewayThirdParty } from './third-party-gateway-input'
 import { getCoreBasePath } from './paths'
 import {
   TENANT_LISTENER_PORT_BASE,
@@ -127,7 +128,17 @@ export function tenantInputsFromProjects(
     }
 
     const host = apiHostFor(project.slug, projectDomainOf(project.env, baseDomain))
+    let thirdParty
+    try {
+      thirdParty = gatewayThirdParty(project.env)
+    } catch (error) {
+      // Its services may hold outside keys: unrouted is the only safe answer to a list that cannot be read.
+      console.error(`Gateway sync: ${project.slug} left out, its third-party list cannot be read: ${error instanceof Error ? error.message : error}`)
+      skipped.push(project.slug)
+      continue
+    }
     tenants.push({
+      ...(thirdParty ? { thirdParty } : {}),
       slug: project.slug,
       host,
       port: tenantSlot(slot).listenerPort,
@@ -396,6 +407,17 @@ export async function gatewayGuardsForwardedAddress(slug: string, timeoutMs = 10
   do {
     const listener = (await readGatewayAdmin())?.listeners.get(`supabase-${slug}`)
     if (listener && !listener.rejected && listener.config.includes('sb-forwarded-for')) return true
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  } while (Date.now() < deadline)
+  return false
+}
+
+/** Is every one of these in the listener Envoy is running for this project now? */
+export async function gatewayListenerHas(slug: string, wanted: string[], timeoutMs = 10_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  do {
+    const listener = (await readGatewayAdmin())?.listeners.get(`supabase-${slug}`)
+    if (listener && !listener.rejected && wanted.every((text) => listener.config.includes(text))) return true
     await new Promise((resolve) => setTimeout(resolve, 300))
   } while (Date.now() < deadline)
   return false
