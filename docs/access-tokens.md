@@ -10,13 +10,24 @@ project of it.
   their account or move a project, and the token stops reaching it.
 - No token makes tokens, deletes a project or an organization, or changes members.
 - **A read token sees every row of its projects, the auth tables included.**
-- Each call is in the organization's activity log: who, which token, which route. Not the SQL or
-  values sent. 120 calls a minute for each token; failed tokens count against their address.
+- The organization's activity log has who, which token and which route, never the SQL or values
+  sent: a row for each change and each refusal, and for successful reads one row for each token,
+  route and project in an hour, with the count.
+- 120 calls a minute for each token; failed tokens count against their address.
 - Organization administrators see the tokens that reach their organization, under its settings,
   and can revoke them.
 
 This first part answers `/v1/profile`, `/v1/organizations` and `/v1/projects`.
 
-Every project also has a **ref**, 20 lowercase letters that never change. Its API answers on
-`https://<ref>.<your domain>` as well as on its usual address, because the CLI builds that address
-itself. Without a wildcard certificate, the router asks for one more certificate per project.
+## Project refs
+
+Every project has a **ref**, 20 lowercase letters that never change and are never given out again.
+
+The official CLI also builds `https://<ref>.<your domain>` by itself. A project's API answers there
+when a wildcard certificate covers the name (`WILDCARD_CERT_DOMAIN`), or when you set
+`PROJECT_REF_HOSTS=1`, which asks the certificate issuer for one more certificate per project and so
+counts against its weekly limit.
+
+Without it, everything that goes to the panel still works. What the CLI misses: `link` cannot read
+the versions of the project's services, `storage` commands against the linked project fail, and the
+SSO commands print an address that does not answer.

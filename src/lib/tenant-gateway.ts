@@ -125,6 +125,17 @@ export function platformBaseDomain(panelUrl: string | undefined | null): string 
   return parent ? parent.replace(/^\./, '') : null
 }
 
+/**
+ * `<ref>.<domain>`, where it is published: a wildcard certificate covers it, or the operator sets
+ * `PROJECT_REF_HOSTS=1`. Never by itself one more certificate request for every project.
+ */
+export function refHostFor(ref: string | null | undefined, baseDomain: string, env: Record<string, string | undefined> = process.env): string | null {
+  if (!ref) return null
+  const host = `${ref}.${baseDomain}`
+  const switchedOn = ['1', 'true'].includes(env.PROJECT_REF_HOSTS?.trim().toLowerCase() ?? '')
+  return switchedOn || routerTls(host, env) === '{}' ? host : null
+}
+
 /** Router file name in the router's dynamic directory (.yml — what the panel's remover unlinks). */
 export function tenantRouterFileName(slug: string): string {
   return `${slug}.yml`
@@ -196,7 +207,7 @@ export function buildTenantRouterConfig(input: {
       tls: { certResolver: letsencrypt }`
     : ''
 
-  const refHost = input.ref ? `${input.ref}.${baseDomain}` : null
+  const refHost = refHostFor(input.ref, baseDomain)
   const apiRef = refHost
     ? `
     ${slug}-api-ref-http:

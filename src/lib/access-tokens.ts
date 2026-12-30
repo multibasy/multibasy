@@ -41,7 +41,9 @@ export const hashAccessToken = (token: string): string => createHash('sha256').u
 export class TokenError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    /** The token that was refused, when it is one of ours: its refusals are logged. */
+    readonly known?: TokenActor
   ) {
     super(message)
     this.name = 'TokenError'
@@ -101,27 +103,30 @@ export async function resolveAccessToken(request: Request, now = Date.now()): Pr
   if (!presented || !ACCESS_TOKEN_PATTERN.test(presented)) return fail()
   const record = await prisma.accessToken.findUnique({ where: { tokenHash: hashAccessToken(presented) } })
   if (!record) return fail()
-  if (record.revokedAt) return fail('This token has been revoked')
-  if (record.expiresAt.getTime() <= now) return fail('This token has expired')
-
   const user = await prisma.user.findUnique({ where: { id: record.userId } })
-  if (!user || user.disabled || user.approval !== 'approved') return fail('The account of this token cannot use it', 403)
-  if (!(await loadOrgAccess(user.id, record.organizationId))) return fail('The account of this token is no longer in its organization', 403)
-
-  const key = `token:${record.id}`
-  if (recent(key, now).length >= PER_MINUTE) throw new TokenError('Too many requests', 429)
-  count(key, now)
-  await prisma.accessToken.update({ where: { id: record.id }, data: { lastUsedAt: new Date(now) } }).catch(() => undefined)
-
-  return {
+  const known: TokenActor = {
     tokenId: record.id,
     tokenName: record.name,
     access: record.access === 'full' ? 'full' : 'read',
-    userId: user.id,
-    email: user.email,
+    userId: record.userId,
+    email: user?.email ?? '',
     organizationId: record.organizationId,
     projectId: record.projectId,
   }
+  const refuse = (message: string, status = 401): never => {
+    count(address, now)
+    throw new TokenError(message, status, known)
+  }
+  if (record.revokedAt) return refuse('This token has been revoked')
+  if (record.expiresAt.getTime() <= now) return refuse('This token has expired')
+  if (!user || user.disabled || user.approval !== 'approved') return refuse('The account of this token cannot use it', 403)
+  if (!(await loadOrgAccess(user.id, record.organizationId))) return refuse('The account of this token is no longer in its organization', 403)
+
+  const key = `token:${record.id}`
+  if (recent(key, now).length >= PER_MINUTE) throw new TokenError('Too many requests', 429, known)
+  count(key, now)
+  await prisma.accessToken.update({ where: { id: record.id }, data: { lastUsedAt: new Date(now) } }).catch(() => undefined)
+  return known
 }
 
 // --- What they may do --------------------------------------------------------
@@ -147,19 +152,45 @@ export async function tokenProject(actor: TokenActor, ref: string, permission: P
   return project
 }
 
-/** One row in the organization's activity log for each call: what was asked, never what was sent. */
-export async function recordTokenUse(actor: TokenActor, entry: { method: string; route: string; project?: string; status: number }): Promise<void> {
-  await prisma.auditLog
-    .create({
-      data: {
-        action: 'access_token.used',
-        organizationId: actor.organizationId,
-        actorId: actor.userId,
-        actorEmail: actor.email,
-        targetType: 'access_token',
-        targetId: actor.tokenId,
-        metadata: { name: actor.tokenName, access: actor.access, ...entry },
-      },
-    })
-    .catch(() => undefined)
+// --- The activity log --------------------------------------------------------
+
+const hourly = new Map<string, Promise<void>>()
+
+/**
+ * What was asked, never what was sent. A call that changes something and a refusal are a row each.
+ * Successful reads, and "too many requests", are one row for each token, route and project in an
+ * hour, with their count: an agent that polls would otherwise bury everything else.
+ */
+export async function recordTokenUse(
+  actor: TokenActor,
+  entry: { method: string; route: string; project?: string; status: number; changes: boolean }
+): Promise<void> {
+  const { changes, ...asked } = entry
+  const row = {
+    action: 'access_token.used',
+    organizationId: actor.organizationId,
+    actorId: actor.userId,
+    actorEmail: actor.email,
+    targetType: 'access_token',
+    targetId: actor.tokenId,
+  }
+  const metadata = { name: actor.tokenName, access: actor.access, ...asked }
+  const summed = entry.status === 429 || (entry.status < 400 && !changes)
+  if (!summed) {
+    await prisma.auditLog.create({ data: { ...row, metadata } }).catch(() => undefined)
+    return
+  }
+  const hour = new Date().toISOString().slice(0, 13)
+  const id = `tok-${createHash('sha256').update([actor.tokenId, entry.method, entry.route, entry.project ?? '', entry.status, hour].join('|')).digest('hex').slice(0, 32)}`
+  // One after another for the same row, so that no count is lost.
+  const next = (hourly.get(id) ?? Promise.resolve()).then(async () => {
+    const found = await prisma.auditLog.findUnique({ where: { id }, select: { metadata: true } })
+    const calls = Number((found?.metadata as { calls?: number } | null)?.calls ?? 0) + 1
+    if (found) await prisma.auditLog.update({ where: { id }, data: { metadata: { ...metadata, calls } } })
+    else await prisma.auditLog.create({ data: { id, ...row, metadata: { ...metadata, calls } } })
+  })
+  const settled = next.catch(() => undefined)
+  hourly.set(id, settled)
+  await settled
+  if (hourly.get(id) === settled) hourly.delete(id)
 }

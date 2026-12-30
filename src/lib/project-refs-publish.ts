@@ -8,7 +8,7 @@ import path from 'node:path'
 import { projectDomainOf } from './project-domain'
 import { ensureRefs } from './project-refs'
 import { prisma } from './db'
-import { slotFromEnv, tenantRouterFileName, tenantSlot } from './tenant-gateway'
+import { refHostFor, slotFromEnv, tenantRouterFileName, tenantSlot } from './tenant-gateway'
 import { syncSharedGateway } from './tenant-gateway-apply'
 import { platformBaseDomainOrThrow, writeTenantRouterFile } from './tenant-provisioning'
 import { getTraefikDynamicPath } from './paths'
@@ -29,7 +29,8 @@ export async function publishRefs(): Promise<number> {
       .catch(() => null)
     if (content === null) continue
     const baseDomain = projectDomainOf(env, platformBaseDomainOrThrow())
-    if (content.includes(`${ref}.${baseDomain}`)) continue
+    // Written already the way it should be, with the second host or without it.
+    if (content.includes(`${ref}.${baseDomain}`) === Boolean(refHostFor(ref, baseDomain))) continue
     await writeTenantRouterFile({
       slug: project.slug,
       slot: tenantSlot(slot),

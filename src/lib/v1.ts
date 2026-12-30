@@ -3,7 +3,9 @@ import { recordTokenUse, resolveAccessToken, TokenError, type TokenActor } from 
 
 export function v1<P extends Record<string, string> = Record<string, never>>(
   route: string,
-  handler: (actor: TokenActor, request: Request, params: P) => Promise<unknown>
+  handler: (actor: TokenActor, request: Request, params: P) => Promise<unknown>,
+  /** `changes: false` for a POST that only reads, like a read token's SQL. */
+  options: { changes?: boolean } = {}
 ) {
   return async (request: Request, context?: { params: Promise<P> }): Promise<Response> => {
     let actor: TokenActor | null = null
@@ -15,13 +17,17 @@ export function v1<P extends Record<string, string> = Record<string, never>>(
       response = body instanceof Response ? body : Response.json(body, { status: request.method === 'POST' ? 201 : 200 })
     } catch (error) {
       if (error instanceof TokenError) {
+        actor ??= error.known ?? null
         response = Response.json({ message: error.message }, { status: error.status })
       } else {
         console.error(`/v1 ${route} failed: ${error instanceof Error ? error.name : 'unknown error'}`)
         response = Response.json({ message: 'Something went wrong' }, { status: 500 })
       }
     }
-    if (actor) await recordTokenUse(actor, { method: request.method, route, ...(params.ref ? { project: params.ref.slice(0, 20) } : {}), status: response.status })
+    if (actor) {
+      const changes = options.changes ?? request.method !== 'GET'
+      await recordTokenUse(actor, { method: request.method, route, ...(params.ref ? { project: params.ref.slice(0, 20) } : {}), status: response.status, changes })
+    }
     return response
   }
 }

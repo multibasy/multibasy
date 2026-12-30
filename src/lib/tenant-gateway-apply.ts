@@ -29,6 +29,7 @@ import { getCoreBasePath } from './paths'
 import {
   TENANT_LISTENER_PORT_BASE,
   apiHostFor,
+  refHostFor,
   platformBaseDomain,
   publishedPortOf,
   slotFromEnv,
@@ -131,7 +132,9 @@ export function tenantInputsFromProjects(
       continue
     }
 
-    const host = apiHostFor(project.slug, projectDomainOf(project.env, baseDomain))
+    const domain = projectDomainOf(project.env, baseDomain)
+    const host = apiHostFor(project.slug, domain)
+    const refHost = refHostFor(project.ref, domain)
     let thirdParty
     try {
       thirdParty = gatewayThirdParty(project.env)
@@ -148,7 +151,7 @@ export function tenantInputsFromProjects(
       port: tenantSlot(slot).listenerPort,
       customDomains: [
         ...(project.domain ? [project.domain] : []),
-        ...(project.ref ? [`${project.ref}.${projectDomainOf(project.env, baseDomain)}`] : []),
+        ...(refHost ? [refHost] : []),
       ],
       secrets: {
         anonKey,

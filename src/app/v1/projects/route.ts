@@ -17,5 +17,5 @@ export const GET = v1('/v1/projects', async (actor) => {
     orderBy: { createdAt: 'asc' },
   })
   const refs = await ensureRefs()
-  return projects.map((project) => projectShape(project, refs.get(project.id)!, organization))
+  return Promise.all(projects.map((project) => projectShape(project, refs.get(project.id)!, organization)))
 })

@@ -23,7 +23,11 @@ vi.mock('@/lib/db', () => ({
     organizationMember: { findUnique: async () => db.membership },
     projectRef: { findUnique: async ({ where }: any) => db.refs.find((r) => r.ref === where.ref) ?? null },
     project: { findFirst: async ({ where }: any) => db.projects.find((p) => p.id === where.id && p.organizationId === where.organizationId) ?? null },
-    auditLog: { create: async ({ data }: any) => void db.audit.push(data) },
+    auditLog: {
+      create: async ({ data }: any) => void db.audit.push(data),
+      findUnique: async ({ where }: any) => db.audit.find((row) => row.id === where.id) ?? null,
+      update: async ({ where, data }: any) => void Object.assign(db.audit.find((row) => row.id === where.id), data),
+    },
   },
 }))
 
@@ -125,14 +129,48 @@ describe('a personal access token', () => {
   })
 })
 
+describe('the activity log', () => {
+  const read = v1('/v1/read', async () => ({}))
+  const change = v1('/v1/change', async () => ({}))
+  const post = () => new Request('https://panel.example.test/v1/change', { method: 'POST', headers: { authorization: `Bearer ${minted.token}` } })
+
+  it('counts successful reads in one row for each token, route and hour', async () => {
+    await Promise.all(Array.from({ length: 20 }, () => read(request())))
+    expect(db.audit).toHaveLength(1)
+    expect(db.audit[0].metadata).toMatchObject({ route: '/v1/read', calls: 20 })
+  })
+
+  it('has a row for each change and each refusal of a known token', async () => {
+    await change(post())
+    await change(post())
+    db.token.revokedAt = new Date()
+    expect((await read(request())).status).toBe(401)
+    expect((await read(request())).status).toBe(401)
+    expect(db.audit.map((row) => row.metadata.status)).toEqual([201, 201, 401, 401])
+  })
+
+  it('has no row for a token nobody made', async () => {
+    await read(request(`sbp_${'1'.repeat(40)}`))
+    expect(db.audit).toHaveLength(0)
+  })
+})
+
 describe('the second host of a project', () => {
   it('is routed to the same listener, and the project keeps its name', async () => {
     const { buildTenantRouterConfig } = await import('@/lib/tenant-gateway')
+    const { refHostFor } = await import('@/lib/tenant-gateway')
     const base = { slug: 'shop-1', baseDomain: 'example.test', publishedPort: 11130 }
     const ref = 'c'.repeat(20)
+    // Without a wildcard certificate or the switch, nothing new is published.
+    expect(refHostFor(ref, 'example.test', {})).toBeNull()
+    expect(buildTenantRouterConfig({ ...base, ref })).not.toContain('api-ref')
+    expect(refHostFor(ref, 'example.test', { WILDCARD_CERT_DOMAIN: 'example.test' })).toBe(`${ref}.example.test`)
+    expect(refHostFor(ref, 'other.test', { WILDCARD_CERT_DOMAIN: 'example.test' })).toBeNull()
+    vi.stubEnv('PROJECT_REF_HOSTS', '1')
     const withRef = buildTenantRouterConfig({ ...base, ref })
     expect(withRef).toContain(`Host(\`${ref}.example.test\`)`)
     expect(withRef).toContain('Host(`shop.example.test`)')
     expect(buildTenantRouterConfig(base)).not.toContain('api-ref')
+    vi.unstubAllEnvs()
   })
 })

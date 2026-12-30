@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { READ_ONLY_ROLE, readOnlyQuery } from '@/lib/readonly-sql'
+import { BRIDGE_LABEL, READ_ONLY_ROLE, ReadOnlyLimit, readOnlyQuery, removeLeftoverBridges } from '@/lib/readonly-sql'
 
 const IMAGE = process.env.PG_IMAGE ?? 'supabase/postgres:17.6.1.136'
 const NAME = `mb-readonly-test-${process.pid}`
@@ -31,6 +31,9 @@ describe.runIf(process.env.PG_TEST === '1')('the read-only SQL connection', { ti
       create function public.wipe() returns void language sql security definer as 'delete from public.notes';
       create function public.make_admin() returns void language plpgsql security definer as $$ begin execute 'create role smuggled superuser'; end $$;
       create extension if not exists dblink;
+      create sequence public.counter;
+      create function public.bump() returns bigint language sql security definer as $$ select nextval('public.counter') $$;
+      select vault.create_secret('plain-text-probe', 'probe');
     `)
   }, 180_000)
   afterAll(() => {
@@ -42,7 +45,7 @@ describe.runIf(process.env.PG_TEST === '1')('the read-only SQL connection', { ti
   it('never restarts the database, however a call ends', async () => {
     const started = admin('select pg_postmaster_start_time()')
     await expect(read('select nonsense')).rejects.toThrow()
-    await Promise.all([read('select 1'), read('select 2'), read('select 3')])
+    await Promise.all([read('select 1'), read('select 2')])
     await new Promise((resolve) => setTimeout(resolve, 2000))
     expect(admin('select pg_postmaster_start_time()')).toBe(started)
     expect(docker(['logs', NAME])).not.toContain('terminating any other active server processes')
@@ -75,10 +78,81 @@ describe.runIf(process.env.PG_TEST === '1')('the read-only SQL connection', { ti
     ['dblink back in as itself', `select dblink_exec('host=127.0.0.1 user=${READ_ONLY_ROLE} dbname=postgres', 'delete from public.notes')`],
     ['a file of the server', "select pg_read_file('/etc/passwd')"],
     ['a psql command', '\\! id'],
+    ['a DO block that turns read-only off, then writes', 'do $$ begin set transaction_read_only = off; perform public.wipe(); end $$'],
+    ['a DO block that turns read-only off, then advances a sequence', 'do $$ begin set transaction_read_only = off; perform public.bump(); end $$'],
+    ['the vault in clear', 'select decrypted_secret from vault.decrypted_secrets'],
   ])('refuses %s', async (_what, sql) => {
-    await expect(read(sql)).rejects.toThrow()
+    const error = await read(sql).then(() => null, (e: Error) => e)
+    expect(error).toBeInstanceOf(Error)
+    expect(error).not.toBeInstanceOf(ReadOnlyLimit) // refused by the database, not by a limit of ours
     expect(admin('select count(*) from public.notes')).toBe('1')
     expect(admin("select count(*) from pg_roles where rolname = 'smuggled'")).toBe('0')
+  })
+
+  it('leaves the sequence where it was', () => {
+    expect(admin('select is_called from public.counter')).toBe('f')
+  })
+
+  it('shows the vault only as ciphertext', async () => {
+    const rows = await read('select secret from vault.secrets')
+    expect(JSON.stringify(rows)).not.toContain('plain-text-probe')
+  })
+
+  const bridges = () => docker(['ps', '-aq', '--filter', `label=${BRIDGE_LABEL}`, '--filter', `network=container:${NAME}`]).trim()
+  const busy = () => admin(`select count(*) from pg_stat_activity where usename = '${READ_ONLY_ROLE}' and state = 'active'`)
+  const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  it.each([
+    ['too many rows', 'select generate_series(1, 100000)', { rows: 100 }],
+    ['too many bytes', "select repeat('x', 1000) from generate_series(1, 1000)", { bytes: 10_000 }],
+    ['one enormous row', "select repeat('x', 3000000)", { bytes: 10_000 }],
+  ])('stops reading at %s, and leaves no bridge', async (_what, sql, limits) => {
+    await expect(readOnlyQuery(NAME, 'postgres', sql, { limits })).rejects.toMatchObject({ status: 413 })
+    await later(1500)
+    expect(bridges()).toBe('')
+  })
+
+  it('cancels in the database when the caller goes away', async () => {
+    const caller = new AbortController()
+    const result = expect(readOnlyQuery(NAME, 'postgres', 'select pg_sleep(25)', { signal: caller.signal })).rejects.toMatchObject({ status: 499 })
+    await later(2000)
+    expect(busy()).toBe('1')
+    caller.abort()
+    await result
+    await later(2000)
+    expect(busy()).toBe('0')
+    expect(bridges()).toBe('')
+  })
+
+  it('takes only so many at once, per database and in all', async () => {
+    const caller = new AbortController()
+    const slow = [1, 2].map(() => readOnlyQuery(NAME, 'postgres', 'select pg_sleep(20)', { signal: caller.signal }).catch(() => undefined))
+    await expect(read('select 1')).rejects.toMatchObject({ status: 429 })
+    await expect(readOnlyQuery('another-database', 'postgres', 'select 1', { limits: { inAll: 2 } })).rejects.toMatchObject({ status: 429 })
+    caller.abort()
+    await Promise.all(slow)
+    expect(await read('select 1 as one')).toEqual([{ one: 1 }])
+  })
+
+  it('does not wait for ever on a connection that no longer answers', async () => {
+    const started = Date.now()
+    const result = expect(readOnlyQuery(NAME, 'postgres', 'select pg_sleep(30)', { limits: { timeoutMs: 60_000, cleanupMs: 2_000 }, signal: AbortSignal.timeout(2_500) })).rejects.toMatchObject({ status: 499 })
+    await later(1500)
+    docker(['pause', NAME])
+    try {
+      await result
+      expect(Date.now() - started).toBeLessThan(15_000)
+    } finally {
+      docker(['unpause', NAME])
+    }
+    await later(2000)
+    expect(bridges()).toBe('')
+  })
+
+  it('removes a bridge left behind', async () => {
+    docker(['run', '-d', '--name', `${NAME}-left`, '--label', BRIDGE_LABEL, '--network', `container:${NAME}`, '--entrypoint', 'sleep', IMAGE, '300'])
+    expect(await removeLeftoverBridges()).toBeGreaterThan(0)
+    expect(bridges()).toBe('')
   })
 
   // These run, and change nothing that outlives the statement.
