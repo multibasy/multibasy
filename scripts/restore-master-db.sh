@@ -4,8 +4,8 @@
 #   sudo scripts/restore-master-db.sh                              the newest copy
 #   sudo scripts/restore-master-db.sh --at "2026-12-30 14:05:00+00"   that moment (needs the log)
 #   sudo scripts/restore-master-db.sh --before-upgrade             the copy made before the database
-#                                                                image last changed (then check out
-#                                                                the release that used the old one)
+#                                                                image changed; first go back to the
+#                                                                release you had
 #   options: --files  also put Storage files back   --yes  do not ask
 #
 # The present database is kept beside the restored one, under the time of the restore, and is put back
@@ -64,10 +64,15 @@ restic() {
 }
 node() { docker run --rm -i -v "$DATA:$DATA" --entrypoint node "$tools" "$@"; }
 
-before=$(ls -d "$DATA"/system/upgrade/before-* 2>/dev/null | grep -v '[.]partial$' | sort | tail -1 || true)
+# The newest copy made under the image the database container runs now. A newer one can exist: going
+# back to an older release copies what the newer image had, before the old one touches it.
+before=
+for copy_dir in "$DATA"/system/upgrade/before-*; do
+    [ "$(cat "$copy_dir/image" 2>/dev/null)" != "$image" ] || before=$copy_dir
+done
 if [ "$UPGRADE" = yes ]; then
     [ -z "$AT" ] && [ "$FILES" = no ] || fail "--before-upgrade takes no other copy options"
-    [ -f "$before/data/PG_VERSION" ] || fail "there is no copy from before an upgrade"
+    [ -f "$before/data/PG_VERSION" ] || fail "there is no copy made under $image. Check out the release you had before the upgrade, run your usual update command, then run this again"
     [ -f "$DATA/system/secrets.json" ] || fail "$DATA/system/secrets.json is missing; restore from the vault instead, which brings it"
     copied="before the change from $(cat "$before/image")"
     snapshot=local

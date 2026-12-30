@@ -72,8 +72,10 @@ back the secrets of the database it restores; then run your usual update or star
 
 The stack's images change only with a release. When a release changes the database image, the new
 database container first copies the database, before it starts Postgres, to
-`/data/system/upgrade/before-<time>`. To go back: check out the release you had, and run
-`sudo scripts/restore-master-db.sh --before-upgrade`.
+`/data/system/upgrade/before-<time>`. To go back: check out the release you had, run your usual
+update command, then `sudo scripts/restore-master-db.sh --before-upgrade`. It takes the newest copy
+made under the image that is running now. **What was written under the newer image is lost** in the
+restored database; it stays in the copy the script keeps beside it.
 
 Without enough free space for that copy, `install.sh` stops before anything is changed. With Coolify
 or plain compose there is no moment to stop at (the old containers are replaced first): the database

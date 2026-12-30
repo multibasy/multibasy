@@ -160,6 +160,34 @@ restart_panel; check "the panel stays on the master database" signs_in
 check "and stays marked" marked
 check "it says why" in_panel grep -q "nowhere to go back" /data/system/migration-failed.txt
 
+say "7. a newer database image: copied first, and the way back"
+in_panel rm -f /data/system/return-to-old
+restart_panel
+was=$(cat "$NEW/system/db-image")
+newer=supabase/postgres:17.6.1.178
+use_image() { sed -i "s|$1|$2|" "$NEW/docker-compose.yml" "$NEW/system/db-image"; new up -d --build >/dev/null 2>&1; }
+runs_image() { [ "$(docker inspect -f '{{.Config.Image}}' "$(new ps -q master-db)")" = "$1" ]; }
+copy_of() { sudo sh -c "grep -qx '$1' /data/system/upgrade/before-*/image"; }
+has_row() { [ "$(echo "select count(*) from multibasy.audit_logs where id = '$1'" | master_sql)" = 1 ]; }
+no_row() { [ "$(echo "select count(*) from multibasy.audit_logs where id = '$1'" | master_sql)" = 0 ]; }
+echo "insert into multibasy.audit_logs (id, action) values ('under-the-old-image', 'rehearsal.image')" | master_sql
+use_image "$was" "$newer"
+check "the panel runs on the newer image" healthy
+check "the database runs it" runs_image "$newer"
+check "a copy from before is there" copy_of "$was"
+check "nothing is lost" has_row under-the-old-image
+check "the owner signs in" signs_in
+echo "insert into multibasy.audit_logs (id, action) values ('under-the-new-image', 'rehearsal.image')" | master_sql
+check "with the newer image running, there is nothing to go back to" sh -c '! sudo sh scripts/restore-master-db.sh --before-upgrade --yes'
+use_image "$newer" "$was"
+check "the old image runs again" runs_image "$was"
+check "the way back runs" sudo sh scripts/restore-master-db.sh --before-upgrade --yes
+check "the panel runs" healthy
+check "the old image is still the one running" runs_image "$was"
+check "what was there before the upgrade is there" has_row under-the-old-image
+check "what came after is not" no_row under-the-new-image
+check "the owner signs in" signs_in
+
 say "the panel's start messages"
 new logs panel 2>&1 | grep -E "master database|WARNING" | tail -8
 [ $failed = 0 ] && echo "REHEARSAL PASSED" || { echo "REHEARSAL: $failed failed"; new ps -a; new logs --tail 30 panel; exit 1; }
