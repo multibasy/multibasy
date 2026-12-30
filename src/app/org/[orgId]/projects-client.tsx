@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { Field, Select } from '@/components/form-controls'
 import { OrgSidebar } from '@/components/org-sidebar'
+import { AddressNotice, useProjectAddress } from '@/components/project-address'
 
 export type ProjectRow = { id: string; name: string; region: string; status: string; createdAt: string }
 
@@ -57,6 +58,8 @@ export function OrgProjects({
   const database = engines.find((engine) => engine.id === engineId)?.database ?? true
   // Shown once after creating, and gone when the dialog is closed.
   const [created, setCreated] = useState<{ id: string; name: string; credentials: Array<{ label: string; value: string }> } | null>(null)
+
+  const address = useProjectAddress(created?.id ?? null)
 
   const statuses = useMemo(
     () => Array.from(new Set(projects.map((project) => project.status))).sort(),
@@ -296,9 +299,10 @@ export function OrgProjects({
       <Dialog open={created !== null} onOpenChange={(next) => !next && setCreated(null)}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>{created?.name} is ready</DialogTitle>
+            <DialogTitle>{address?.ready ? `${created?.name} is ready` : `${created?.name} is created`}</DialogTitle>
             <DialogDescription>Keep these now. The password is not shown again.</DialogDescription>
           </DialogHeader>
+          <AddressNotice address={address} />
           <dl className="space-y-3 py-2">
             {created?.credentials.map((item) => (
               <div key={item.label}>

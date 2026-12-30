@@ -2,6 +2,7 @@
 
 import { ProjectConnect } from '@/components/project-connect'
 import { ProjectDomain } from '@/components/project-domain'
+import { AddressNotice, useProjectAddress } from '@/components/project-address'
 import { ProjectSleep } from '@/components/project-sleep'
 import type { Capability, Detail } from '@/lib/engines/types'
 import { RequestActivityChart } from '@/components/request-activity'
@@ -43,6 +44,7 @@ type BackupRow = {
 const STATUS_TONE: Record<string, string> = {
   active: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   provisioning: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  preparing: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   paused: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   sleeping: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
   stopped: 'bg-zinc-500/15 text-zinc-300 border-zinc-500/30',
@@ -121,6 +123,9 @@ export function ProjectClient({
   const [revealed, setRevealed] = useState<Record<string, boolean>>({})
   const [confirmRotate, setConfirmRotate] = useState(false)
   const [section, setSection] = useState<Section>('overview')
+  const address = useProjectAddress(project.id)
+  // A project is not shown as ready while a browser would refuse its address.
+  const status = project.status === 'active' && address && !address.ready ? 'preparing' : project.status
 
   // The section lives in the URL, so a reload or a shared link lands in the same place.
   useEffect(() => {
@@ -379,10 +384,10 @@ export function ProjectClient({
             <h1 className="text-2xl font-semibold text-foreground">{project.name}</h1>
             <span
               className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                STATUS_TONE[project.status] ?? STATUS_TONE.stopped
+                STATUS_TONE[status] ?? STATUS_TONE.stopped
               }`}
             >
-              {project.status}
+              {status}
             </span>
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -393,7 +398,7 @@ export function ProjectClient({
           <p className="mt-0.5 font-mono text-xs text-muted-foreground">{project.slug}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {adminUrl && can('db:inspect') && (
+          {adminUrl && can('db:inspect') && address?.ready !== false && (
             <a
               href={adminUrl}
               target="_blank"
@@ -417,6 +422,7 @@ export function ProjectClient({
         </div>
       </div>
 
+      <AddressNotice address={address} />
       {error && (
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -433,7 +439,7 @@ export function ProjectClient({
       {section === 'overview' && (
         <div className="mb-6 grid gap-3 sm:grid-cols-3">
           {[
-            ['Status', project.status],
+            ['Status', status],
             [
               'Last backup',
               !can('backup:read')
