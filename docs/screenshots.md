@@ -18,6 +18,10 @@ What making and running projects looks like, with sample data.
 
 ![The Backups page of the project with one backup listed and buttons to download, restore and delete it](images/pocketbase-backups.png)
 
+## Supabase project page
+
+![The page of the Supabase project "demo app": status active, its API address, hidden keys and a link to Studio](images/supabase-project.png)
+
 ## Supabase Studio
 
 ![Supabase Studio's table editor of a Supabase project, showing a products table with four sample rows](images/supabase-studio.png)

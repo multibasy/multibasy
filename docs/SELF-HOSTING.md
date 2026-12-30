@@ -25,6 +25,7 @@ Give them before the command on the first run, for example `sudo PANEL_DOMAIN=pa
 | `SERVER_ADDRESS` | if the script picks the wrong address |
 | `INTERNAL_ADDRESS` | an unused private address for project gateways, if `10.0.2.1` is taken |
 | `BACKUP_VAULT_REPOSITORY` | a restic repository for the encrypted vault, with `BACKUP_VAULT_KEY` and `AWS_*` or `B2_*` as it needs |
+| `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` (and the `AUTH_GITHUB_` pair) | optional sign-in buttons, see [authentication](authentication.md). May be added to `/data/install.env` later |
 | `SUPABASE=no` | only PocketBase projects, no 500 MB download |
 
 `sslip.io` is a public DNS service that answers with the address written in the name. Use your own domain for anything that matters.
