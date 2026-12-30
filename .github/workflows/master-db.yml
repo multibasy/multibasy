@@ -54,7 +54,7 @@ jobs:
           fetch-depth: 0
 
       - name: Check out the release before
-        run: git worktree add ../before v0.1.1
+        run: git worktree add ../before v0.1.2
 
       - name: Rehearse the upgrade
         run: OLD_DIR=$PWD/../before sh system/rehearse-upgrade.sh
