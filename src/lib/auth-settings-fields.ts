@@ -93,6 +93,14 @@ export const AUTH_FIELDS: AuthField[] = [
   rate('OTP', 'Sign-ups and one-time codes per 5 minutes and address', 'default 30'),
   rate('ANONYMOUS_USERS', 'Anonymous sign-ins per hour and address', 'default 30'),
 
+  f('OAuth server', 'GOTRUE_OAUTH_SERVER_ENABLED', 'Let other apps sign people in with this project (OAuth 2.1)', 'bool', {
+    hint: 'Your app shows the consent page. For ID tokens (openid) the project needs its new signing keys',
+  }),
+  f('OAuth server', 'GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH', 'Path of your consent page, on the Site URL', 'text', { hint: '/oauth/consent' }),
+  f('OAuth server', 'GOTRUE_OAUTH_SERVER_ALLOW_DYNAMIC_REGISTRATION', 'Apps may register themselves (dynamic registration)', 'bool', {
+    hint: 'Anyone who can reach the project can then add an app, as MCP clients do',
+  }),
+
   f('Phone', 'ENABLE_PHONE_SIGNUP', 'Phone sign-in', 'bool'),
   f('Phone', 'ENABLE_PHONE_AUTOCONFIRM', 'Skip phone confirmation', 'bool'),
   f('Phone', 'GOTRUE_SMS_PROVIDER', 'SMS provider', 'choice', {
@@ -141,6 +149,8 @@ export function fieldError(key: string, value: string): string | null {
   if (field.type === 'choice') return field.options!.some(([option]) => option === value) ? null : bad('not one of the choices')
   if (/^GOTRUE_HOOK_.*_URI$/.test(key)) return /^(pg-functions:\/\/postgres\/\w+\/\w+|https:\/\/\S+)$/.test(value) ? null : bad('pg-functions://postgres/<schema>/<function> or https://…')
   if (/^GOTRUE_HOOK_.*_SECRETS$/.test(key)) return /^v1,whsec_[A-Za-z0-9+/=]{32,}$/.test(value) ? null : bad('v1,whsec_ followed by a base64 key')
+  // Appended to the Site URL, so it must stay a path on it.
+  if (key === 'GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH') return /^\/(?!\/)[A-Za-z0-9._~\/-]*$/.test(value) ? null : bad('a path such as /oauth/consent')
   if (key === 'GOTRUE_SMS_TEST_OTP') return /^\d{6,15}:\d{6,10}(,\d{6,15}:\d{6,10})*$/.test(value) ? null : bad('number:code, digits only')
   return null
 }
@@ -154,6 +164,9 @@ export function needsAddressHeader(changes: Record<string, string | null>): bool
 export function combinedError(env: Record<string, string>): string | null {
   if (env.GOTRUE_SECURITY_CAPTCHA_ENABLED === 'true' && !(env.GOTRUE_SECURITY_CAPTCHA_SECRET && env.GOTRUE_SECURITY_CAPTCHA_PROVIDER)) {
     return 'A CAPTCHA needs its provider and secret key'
+  }
+  if (env.GOTRUE_OAUTH_SERVER_ENABLED === 'true' && !env.GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH) {
+    return 'The OAuth server needs the path of your consent page'
   }
   for (const [id, label] of HOOKS) {
     if (env[`GOTRUE_HOOK_${id}_URI`]?.startsWith('https://') && !env[`GOTRUE_HOOK_${id}_SECRETS`]) return `${label}: an https hook needs a signing secret`
