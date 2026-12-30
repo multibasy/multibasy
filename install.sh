@@ -102,6 +102,15 @@ fi
 INTERNAL_ADDRESS=${INTERNAL_ADDRESS:-10.0.2.1}
 INTERNAL_SUBNET=${INTERNAL_ADDRESS%.*}.0/24
 
+# Releases before 0.2.0 kept the panel's data in a database of their own. It must be migrated, so
+# this stops here, before anything on the server is changed. An installation of the first version of
+# this script (containers called multibasy-*) is the same case.
+old_data=${POSTGRES_DIR:-$DATA_DIR/postgres}
+if [ ! -f "$DATA_DIR/system/migrated" ] &&
+    { [ -f "$old_data/PG_VERSION" ] || docker inspect multibasy-postgres >/dev/null 2>&1; }; then
+    fail "this installation keeps its data in the database of an earlier release, and this release cannot move it yet; nothing was changed, stay on the release you have"
+fi
+
 say "Building the panel from $SOURCE_DIR (a few minutes the first time)..."
 docker build -q -t "$IMAGE" "$SOURCE_DIR" >/dev/null
 
@@ -132,6 +141,17 @@ email_flag=
 # The optional settings present in the settings file, named for the panel.
 passthrough_environment=$(sed -nE "s/^($PASSTHROUGH)=.*/      \\1: \\\${\\1}/p" "$ENV_FILE")
 
+# The master database stack is the one in the repository's compose file, kept beside the generated
+# one so that compose commands go on working if the clone is removed. Its panel is left out: this
+# script defines its own, and compose would ask for that block's variables even unused.
+awk '/^  panel:/ { skip = 1 } /^[a-z]/ { skip = 0 } !skip' "$SOURCE_DIR/docker-compose.yml" >"$DATA_DIR/master-compose.yml"
+MASTER_SERVICES='db auth rest imgproxy storage meta realtime functions studio system-gateway'
+MASTER_VOLUMES='master_data master_config master_files secrets-db secrets-gateway secrets-auth secrets-rest secrets-realtime secrets-storage secrets-imgproxy secrets-functions secrets-meta secrets-studio secrets-panel'
+master_services=$(for name in $MASTER_SERVICES; do
+    printf '\n  %s:\n    extends: { file: master-compose.yml, service: %s }\n' "$name" "$name"
+done)
+master_volumes=$(for name in $MASTER_VOLUMES; do printf '  %s:\n' "$name"; done)
+
 # The secrets stay in the settings file; the compose file only names them.
 cat >"$DATA_DIR/docker-compose.yml" <<EOF
 name: supabase-multitenant
@@ -139,6 +159,10 @@ name: supabase-multitenant
 networks:
   default:
     name: $NETWORK
+  master:
+
+volumes:
+$master_volumes
 
 services:
   traefik:
@@ -158,7 +182,17 @@ services:
       - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=http
 $email_flag
 
+  system-init:
+    extends: { file: master-compose.yml, service: system-init }
+    image: $IMAGE
+    pull_policy: never
+    volumes:
+      - $old_data:/old-db:ro
+$master_services
+
+  # Not started: only an installation from before the master database has anything in it.
   postgres:
+    profiles: [old-database]
     container_name: supabase-multitenant-postgres
     image: postgres:16-alpine
     restart: unless-stopped
@@ -178,11 +212,11 @@ $email_flag
     image: webboxes/supabase-multitenant:local
     pull_policy: never
     restart: unless-stopped
+    networks: [default, master]
     depends_on:
-      postgres: { condition: service_healthy }
+      db: { condition: service_healthy }
     environment:
       SUPABASE_MULTITENANT_MODE: production
-      DATABASE_URL: postgresql://supabase_multitenant:\${POSTGRES_PASSWORD}@postgres:5432/supabase_multitenant
       NEXTAUTH_SECRET: \${SESSION_SECRET}
       SHARED_GATEWAY_BASIC_AUTH: \${GATEWAY_BASIC_AUTH}
       DATA_PATH: $DATA_DIR
@@ -198,6 +232,7 @@ $passthrough_environment
     volumes:
       - $DATA_DIR:$DATA_DIR
       - /var/run/docker.sock:/var/run/docker.sock
+      - secrets-panel:/secrets:ro
 EOF
 
 say "Starting the database, the proxy and the panel..."
@@ -315,7 +350,7 @@ say ""
 say "MultiBasy is running."
 say "  Panel:    $PANEL_URL"
 say "  Projects: <name>.$PROJECT_DOMAIN (ports 80 and 443 must be reachable)"
-say "  Settings and secrets: $ENV_FILE (back this file up)"
+say "  Settings and secrets: $ENV_FILE and $DATA_DIR/system/secrets.json (back both up)"
 say ""
 say "Open the panel now and register: the first account becomes the administrator."
 say "On a server without a public address the certificate cannot be issued, and the browser will warn."
