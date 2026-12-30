@@ -118,6 +118,12 @@ new exec -T master-db sh -c '. /secrets/env; echo "alter role multibasy password
 restart_panel; check "with the password back, the owner signs in" signs_in
 check "both marks are there again" marked
 
+new stop master-db >/dev/null 2>&1; new restart panel >/dev/null 2>&1; sleep 30
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+new start master-db >/dev/null 2>&1
+check "a panel that starts before the database waits for it" healthy
+check "and its schema update runs" sh -c "docker compose -f '$NEW/docker-compose.yml' logs --since $since panel | grep -q 'Starting application' && ! docker compose -f '$NEW/docker-compose.yml' logs --since $since panel | grep -q 'schema sync was refused'"
+
 say "4b. the secrets file is lost while the database is there"
 sudo mkdir -p /data/projects
 check "a vault copy is taken" vault_copy

@@ -228,7 +228,12 @@ async function main() {
   const waitForOthers = Number(process.env.OTHERS_WAIT_SECONDS || 60)
   const returnAsked = has('return-to-old')
   if (marked()) writeMarks()
-  if (marked() && !returnAsked) return
+  if (marked() && !returnAsked) {
+    // Nothing to move. The schema update that follows needs the database, which may be starting
+    // along with this panel: wait for it, and go on either way.
+    await reachable(admin(), Number(process.env.MASTER_WAIT_SECONDS || 180))
+    return
+  }
   if (!marked() && returnAsked) return console.log('master database: not used, as /data/system/return-to-old asks')
 
   if (!(await reachable(admin(), Number(process.env.MASTER_WAIT_SECONDS || 180)))) throw new Error('the master database does not answer')
