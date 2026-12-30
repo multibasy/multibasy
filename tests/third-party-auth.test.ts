@@ -6,6 +6,7 @@ import { buildSharedGateway, type TenantGatewayInput } from '@/lib/gateway'
 import { THIRD_PARTY_GUARD } from '@/lib/gateway-third-party'
 import { issuerFrom, publicKeys, wireThirdPartyKeys } from '@/lib/third-party-auth'
 import { gatewayThirdParty } from '@/lib/third-party-gateway-input'
+import { drainedStats } from '@/lib/tenant-gateway-apply'
 
 const TEMPLATE = `resources:
   - '@type': type.googleapis.com/envoy.config.listener.v3.Listener
@@ -58,6 +59,16 @@ describe('the gateway for a project with a third party', () => {
 
   it('refuses a stored list it cannot read rather than leaving the check out', () => {
     for (const bad of ['{', '{}', '[{"issuer":"x"}]']) expect(() => gatewayThirdParty({ THIRD_PARTY_AUTH: bad })).toThrow()
+  })
+})
+
+describe('the wait for old connections', () => {
+  it('opens only when Envoy says both counts are zero', () => {
+    const stats = (a: number, b: number) => `listener_manager.total_filter_chains_draining: ${a}\nlistener_manager.total_listeners_draining: ${b}\n`
+    expect(drainedStats(stats(0, 0))).toBe(true)
+    expect(drainedStats(stats(1, 0))).toBe(false)
+    expect(drainedStats(stats(0, 2))).toBe(false)
+    expect(drainedStats('')).toBe(false)
   })
 })
 

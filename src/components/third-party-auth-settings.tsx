@@ -34,6 +34,7 @@ export function ThirdPartyAuthSettings({ projectId }: { projectId: string }) {
   const [type, setType] = useState('firebase')
   const [values, setValues] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
+  const [active, setActive] = useState(true)
   const [error, setError] = useState('')
   const path = `/api/projects/${projectId}/auth/third-party`
 
@@ -44,11 +45,18 @@ export function ThirdPartyAuthSettings({ projectId }: { projectId: string }) {
     if (response.status === 403) return
     if (!response.ok) return setError(data.error ?? `Could not load (${response.status})`)
     setIssuers(data.issuers)
+    setActive(data.active || data.issuers.length === 0)
   }, [path])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    if (active) return
+    const timer = setInterval(() => void load(), 15_000)
+    return () => clearInterval(timer)
+  }, [active, load])
 
   async function send(url: string, init: RequestInit) {
     setBusy(true)
@@ -87,6 +95,11 @@ export function ThirdPartyAuthSettings({ projectId }: { projectId: string }) {
       </CardHeader>
       <CardContent className="space-y-4">
         {error && <p className="text-sm text-red-500">{error}</p>}
+        {!active && (
+          <p className="text-sm text-amber-500">
+            Starting: connections opened before the change must close first, which takes up to 10 minutes. Outside tokens are refused until then.
+          </p>
+        )}
         {issuers?.map((issuer) => (
           <div key={issuer.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
             <div>

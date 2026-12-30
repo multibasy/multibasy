@@ -423,6 +423,21 @@ export async function gatewayListenerHas(slug: string, wanted: string[], timeout
   return false
 }
 
+/** Does Envoy's own count say that no connection is left on a replaced configuration? */
+export function drainedStats(stats: string): boolean {
+  const counts = [...stats.matchAll(/^listener_manager\.total_(?:filter_chains|listeners)_draining: (\d+)$/gm)].map((m) => Number(m[1]))
+  return counts.length === 2 && counts.every((count) => count === 0)
+}
+
+/** False also when the gateway cannot be asked: a caller waiting to open something keeps waiting. */
+export async function gatewayDrained(): Promise<boolean> {
+  try {
+    return drainedStats(await gatewayAdminRequest('/stats?filter=listener_manager.total_.*_draining'))
+  } catch {
+    return false
+  }
+}
+
 /**
  * Wait until Envoy reports the named clusters and listeners. If the admin API is unreachable (a
  * host that has not published it), fall back to a short pause: the write still happened and the

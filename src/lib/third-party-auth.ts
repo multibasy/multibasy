@@ -4,6 +4,10 @@
  * The gateway decides which tokens pass (see gateway-third-party); REST and Storage only get the
  * keys to verify them. So the gateway is changed first and confirmed before the services get a key,
  * and when the last issuer goes, the keys go first.
+ *
+ * Confirmed is not enough for the first issuer. Envoy keeps connections that were open before on
+ * the old, unchecked configuration until it has drained them (ten minutes by default), and Traefik
+ * reuses such connections. So the services wait for Envoy to report that none is left.
  */
 import { randomUUID } from 'node:crypto'
 
@@ -11,7 +15,7 @@ import { prisma } from '@/lib/db'
 import { THIRD_PARTY_GUARD } from '@/lib/gateway-third-party'
 import { withProjectLock } from '@/lib/project-lock'
 import { applySettings } from '@/lib/settings-apply'
-import { gatewayListenerHas, syncSharedGateway } from '@/lib/tenant-gateway-apply'
+import { gatewayDrained, gatewayListenerHas, syncSharedGateway } from '@/lib/tenant-gateway-apply'
 import { ownKeys, storedIssuers, type StoredIssuer } from '@/lib/third-party-gateway-input'
 
 export class ThirdPartyError extends Error {
@@ -160,6 +164,8 @@ async function apply(projectId: string, issuers: StoredIssuer[]) {
   }
   const services = async () => {
     if (keys === (env.THIRD_PARTY_JWKS ?? '')) return
+    // Only the first keys: every later configuration being drained has the check already.
+    if (keys && !env.THIRD_PARTY_JWKS && !(await gatewayDrained())) return
     await applySettings(projectId, slug, { THIRD_PARTY_JWKS: keys }, ['rest', 'storage'], issuers.length ? wireThirdPartyKeys : (c) => c)
   }
   if (issuers.length === 0) {
@@ -187,13 +193,26 @@ export interface IssuerShown {
 
 const shown = ({ id, type, issuer, audiences }: StoredIssuer): IssuerShown => ({ id, type, issuer, audiences })
 
-export async function listIssuers(projectId: string): Promise<IssuerShown[]> {
-  return storedIssuers((await projectFor(projectId)).env).map(shown)
+/** Tries again until the services hold the keys; the timer below does the same after a restart. */
+function finishWhenDrained(projectId: string, tries = 80) {
+  setTimeout(() => {
+    void (async () => {
+      await refreshIssuers(projectId)
+      const { env } = await projectFor(projectId)
+      if (tries > 1 && !env.THIRD_PARTY_JWKS && storedIssuers(env).length) finishWhenDrained(projectId, tries - 1)
+    })().catch((error) => console.error(`Issuer keys of ${projectId}:`, error instanceof Error ? error.message : error))
+  }, 15_000).unref()
 }
 
-export function addIssuer(projectId: string, sent: unknown): Promise<IssuerShown> {
+/** `active: false` while REST and Storage still wait for the keys. */
+export async function listIssuers(projectId: string): Promise<{ issuers: IssuerShown[]; active: boolean }> {
+  const { env } = await projectFor(projectId)
+  return { issuers: storedIssuers(env).map(shown), active: Boolean(env.THIRD_PARTY_JWKS) }
+}
+
+export async function addIssuer(projectId: string, sent: unknown): Promise<IssuerShown> {
   const wanted = issuerFrom(sent)
-  return withProjectLock(projectId, async () => {
+  const added = await withProjectLock(projectId, async () => {
     const { env } = await projectFor(projectId)
     const issuers = storedIssuers(env)
     if (issuers.length >= 5) throw new ThirdPartyError('A project takes at most five issuers')
@@ -209,6 +228,9 @@ export function addIssuer(projectId: string, sent: unknown): Promise<IssuerShown
     await apply(projectId, [...issuers, added])
     return shown(added)
   })
+  // Outside the lock: a timer started inside it would count as holding it.
+  if (!(await projectFor(projectId)).env.THIRD_PARTY_JWKS) finishWhenDrained(projectId)
+  return added
 }
 
 export function removeIssuer(projectId: string, id: string): Promise<void> {

@@ -20,7 +20,7 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
   const auth = await requireProjectPermission(request, id, 'env:read')
   if (auth.response) return auth.response
   try {
-    return NextResponse.json({ issuers: await listIssuers(id) })
+    return NextResponse.json(await listIssuers(id))
   } catch (error) {
     return fail(error)
   }
