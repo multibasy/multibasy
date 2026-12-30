@@ -94,7 +94,7 @@ export const AUTH_FIELDS: AuthField[] = [
   rate('ANONYMOUS_USERS', 'Anonymous sign-ins per hour and address', 'default 30'),
 
   f('OAuth server', 'GOTRUE_OAUTH_SERVER_ENABLED', 'Let other apps sign people in with this project (OAuth 2.1)', 'bool', {
-    hint: 'Your app shows the consent page. For ID tokens (openid) the project needs its new signing keys',
+    hint: 'Your app shows the consent page. ID tokens (openid) need the new signing keys. Turning this on makes tokens name <project>/auth/v1 as issuer',
   }),
   f('OAuth server', 'GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH', 'Path of your consent page, on the Site URL', 'text', { hint: '/oauth/consent' }),
   f('OAuth server', 'GOTRUE_OAUTH_SERVER_ALLOW_DYNAMIC_REGISTRATION', 'Apps may register themselves (dynamic registration)', 'bool', {

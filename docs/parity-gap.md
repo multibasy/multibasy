@@ -29,7 +29,7 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 | MFA: phone | Works | enrol, challenge and verify to a two-factor session in the test VM; the code was captured by the send-SMS hook. Real SMS delivery not proven |
 | Passkeys (experimental on Cloud) | Missing | `passkey_disabled`; upstream has a self-hosted setup |
 | SAML SSO | Missing | `saml_enabled: false`; upstream has a self-hosted setup |
-| Supabase as an OAuth 2.1 server | Missing | `feature_disabled`; upstream has a self-hosted setup |
+| Supabase as an OAuth 2.1 server | Works | off until switched on in Sign-in settings; apps managed on the Configure page; the consent page is the app's own, as on Cloud. Test VM 2026-12-30, throwaway client with PKCE: discovery, consent, denial, tokens, ID token checked against the JWKS, userinfo, refresh, dynamic registration on and off; used, expired and foreign codes, wrong verifier, secret or signature, expired token and foreign redirect address refused. `openid` needs the new signing keys |
 | Web3 sign-in | Missing | `web3_provider_disabled` |
 | Third-party auth (Clerk, Firebase, Auth0, Cognito, WorkOS) | Missing | no settings; empty key set |
 | Auth hooks | Partly | all six run as database functions in the test VM (the MFA one ends the session when it rejects). HTTPS hooks not run |
@@ -127,7 +127,7 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 4. Auth settings: anonymous, phone and SMS, templates, hooks, rate limits, sessions, passwords, CAPTCHA.
 5. Panel pages: point-in-time restore, compute size per project, usage against caps, log search gaps.
 6. Database settings; webhooks, queues and GraphQL proven or fixed.
-7. Passkeys, OAuth server, SAML, third-party auth, signing key rotation without sign-out, several secret keys.
+7. Passkeys, SAML, third-party auth, signing key rotation without sign-out, several secret keys.
 8. CLI and MCP: the part of the Management API they need.
 9. Branching.
 
