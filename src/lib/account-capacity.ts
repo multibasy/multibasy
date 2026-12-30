@@ -12,8 +12,10 @@ import { withProjectLock } from './project-lock'
  * PocketBase's wake-on-request, and transfer). "Active" is not the `active` status alone: for a
  * limited account, everything not `paused`, `stopped` or `failed` — `active`, `provisioning`, and
  * any later in-between status — takes one of the active slots, so a redeploy or a stuck
- * provisioning row cannot be used to get a third one running for free. Invited accounts and the
- * owner (`projectLimit` null) are untouched, as before.
+ * provisioning row cannot be used to get a third one running for free. A row is never created with
+ * one of these statuses: `createProject`/`engine.create` make it `stopped` until its own first
+ * start claims a slot. Invited accounts and the owner (`projectLimit` null) are untouched, as
+ * before.
  */
 
 export const DEFAULT_ACCOUNT_ACTIVE_LIMIT = 2
@@ -26,7 +28,7 @@ const TOTAL_LIMIT_KEY = 'accountTotalLimit'
 // does not count as active. Anything else — active, provisioning, or a status not yet named — is
 // treated as active, on purpose: the safe direction for this count to be wrong in is "too many",
 // never "too few".
-const DORMANT_STATUSES = ['paused', 'stopped', 'failed']
+export const DORMANT_STATUSES = ['paused', 'stopped', 'failed']
 
 export interface AccountLimits {
   activeLimit: number
@@ -55,7 +57,8 @@ export async function writeAccountLimits(next: AccountLimits): Promise<void> {
   }
 }
 
-export type SlotResult<T> = { ok: true; result: T } | { ok: false; error: string }
+export type SlotRefusal = { ok: false; error: string; status: 403 }
+export type SlotResult<T> = { ok: true; result: T } | SlotRefusal
 
 async function withAccountLock<T>(ownerId: string, work: () => Promise<T>): Promise<T> {
   return withProjectLock(`account-capacity:${ownerId}`, work)
@@ -74,6 +77,7 @@ export async function withinTotalLimit<T>(ownerId: string, work: () => Promise<T
     if (total >= totalLimit) {
       return {
         ok: false,
+        status: 403,
         error: `Your account can have ${totalLimit} databases in all, active and sleeping together. Remove one first, or ask the panel owner for more.`,
       }
     }
@@ -81,35 +85,45 @@ export async function withinTotalLimit<T>(ownerId: string, work: () => Promise<T
   })
 }
 
-/**
- * The active (2) check, for where containers actually start. `excludeProjectId`: the database
- * itself, when this is an existing one going active again (Resume, Restart, a restore, a
- * PocketBase wake) rather than a new one, so it is not counted against itself.
- *
- * Checks and runs `work` under one lock per account, so two requests racing for the same
- * account's last slot cannot both pass. Nothing is reserved ahead of `work` actually landing: if
- * it throws, or the panel restarts mid-call, the count next time is read straight from the real
- * rows, so there is nothing to give back.
- */
-export async function withActiveSlot<T>(
-  ownerId: string,
-  work: () => Promise<T>,
-  options: { excludeProjectId?: string } = {},
-): Promise<SlotResult<T>> {
+/** Read-only: would the active limit refuse `ownerId` a slot right now? No lock, no write. */
+export async function previewActiveSlot(ownerId: string, excludeProjectId?: string): Promise<{ ok: true } | SlotRefusal> {
   const account = await prisma.user.findUnique({ where: { id: ownerId }, select: { projectLimit: true } })
-  if (account?.projectLimit === null || account?.projectLimit === undefined) return { ok: true, result: await work() }
+  if (account?.projectLimit === null || account?.projectLimit === undefined) return { ok: true }
+  const { activeLimit } = await readAccountLimits()
+  const scope = { ownerId, ...(excludeProjectId ? { id: { not: excludeProjectId } } : {}) }
+  const active = await prisma.project.count({ where: { ...scope, status: { notIn: DORMANT_STATUSES } } })
+  if (active >= activeLimit) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Your account can have ${activeLimit} active database${activeLimit === 1 ? '' : 's'} at a time. Put one to sleep first, or ask the panel owner for more.`,
+    }
+  }
+  return { ok: true }
+}
+
+/**
+ * The active (2) check, for where containers actually start. Claims the slot by writing
+ * `provisioning` onto `projectId` — the project about to start, always excluded from its own
+ * count — and holds the account's lock only for that check-and-write, not for the start itself,
+ * which can take minutes: a second request for the same account (a different database, or the
+ * total-limit check on a new one) must not wait behind it, and a locked project operation that
+ * later calls into this must not be able to form a lock cycle with one that goes the other way.
+ *
+ * Returns the claim only; the caller runs the real start afterwards and is responsible for
+ * putting the status back (`failed`) if it does not land — see `guardedStart`, which does this.
+ */
+export async function claimActiveSlot(ownerId: string, projectId: string): Promise<{ ok: true } | SlotRefusal> {
+  const account = await prisma.user.findUnique({ where: { id: ownerId }, select: { projectLimit: true } })
+  if (account?.projectLimit === null || account?.projectLimit === undefined) {
+    await prisma.project.update({ where: { id: projectId }, data: { status: 'provisioning' } })
+    return { ok: true }
+  }
 
   return withAccountLock(ownerId, async () => {
-    const { activeLimit } = await readAccountLimits()
-    const scope = { ownerId, ...(options.excludeProjectId ? { id: { not: options.excludeProjectId } } : {}) }
-    const active = await prisma.project.count({ where: { ...scope, status: { notIn: DORMANT_STATUSES } } })
-
-    if (active >= activeLimit) {
-      return {
-        ok: false,
-        error: `Your account can have ${activeLimit} active database${activeLimit === 1 ? '' : 's'} at a time. Put one to sleep first, or ask the panel owner for more.`,
-      }
-    }
-    return { ok: true, result: await work() }
+    const preview = await previewActiveSlot(ownerId, projectId)
+    if (!preview.ok) return preview
+    await prisma.project.update({ where: { id: projectId }, data: { status: 'provisioning' } })
+    return { ok: true }
   })
 }

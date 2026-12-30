@@ -241,11 +241,15 @@ export async function createProject(
             ownerId: userId,
             organizationId: options.organizationId ?? null,
             region: options.region ?? null,
+            // Not active, or even provisioning, until its own first start claims a slot for it
+            // (guardedStart) — a row made ahead of deploying must not look like it is already
+            // running, to itself or to the account's active-slot count.
+            status: 'stopped',
           },
         })
       }),
     )
-    if (!madeRow.ok) return { success: false, error: madeRow.error }
+    if (!madeRow.ok) return { success: false, error: madeRow.error, status: madeRow.status }
     const project = madeRow.result
     const slug = project.slug
 
@@ -1022,16 +1026,18 @@ export function updateFunctionSecrets(...args: Parameters<typeof updateFunctionS
 
 // The full-server guard and the account's active-slot limit both apply for as long as the real
 // start takes, not just until this call returns — deployProject is also run from a background job
-// (deploy-jobs.ts) that the caller does not wait for.
+// (deploy-jobs.ts) that the caller does not wait for. The project itself is always excluded from
+// its own active count: a brand-new row is made `stopped` (see createProject), so this is what
+// actually claims its first slot, and a redeploy of an already-active database must not be
+// refused for counting itself.
 async function guardedProjectStart<T extends { success: boolean; error?: string }>(
   projectId: string,
   work: () => Promise<T>,
-  options: { excludeSelf?: boolean } = {},
 ): Promise<T> {
   const project = await prisma.project.findUnique({ where: { id: projectId }, select: { ownerId: true } })
   if (!project) return { success: false, error: 'Project not found' } as T
-  const guard = await guardedStart(project.ownerId, 'supabase', work, { excludeProjectId: options.excludeSelf ? projectId : undefined })
-  return guard.ok ? guard.result : ({ success: false, error: guard.error } as T)
+  const guard = await guardedStart(project.ownerId, 'supabase', projectId, work)
+  return guard.ok ? guard.result : ({ success: false, error: guard.error, status: guard.status } as unknown as T)
 }
 
 export function deployProject(...args: Parameters<typeof deployProjectLocked>): ReturnType<typeof deployProjectLocked> {
@@ -1043,7 +1049,7 @@ export function pauseProject(...args: Parameters<typeof pauseProjectLocked>): Re
 }
 
 export function resumeProject(...args: Parameters<typeof resumeProjectLocked>): ReturnType<typeof resumeProjectLocked> {
-  return guardedProjectStart(args[0], () => withProjectLock(args[0], () => resumeProjectLocked(...args)), { excludeSelf: true }) as ReturnType<typeof resumeProjectLocked>
+  return guardedProjectStart(args[0], () => withProjectLock(args[0], () => resumeProjectLocked(...args))) as ReturnType<typeof resumeProjectLocked>
 }
 
 export function deleteProject(...args: Parameters<typeof deleteProjectLocked>): ReturnType<typeof deleteProjectLocked> {

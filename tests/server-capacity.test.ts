@@ -17,6 +17,7 @@ import {
   reserveCapacity,
   withCapacityReservation,
   readCapacityFloors,
+  previewCapacity,
   DEFAULT_MEMORY_FLOOR_GB,
   DEFAULT_DISK_FLOOR_GB,
   ESTIMATED_START_MEMORY_GB,
@@ -54,11 +55,19 @@ describe('the full-server guard', () => {
     if (r.ok) r.release()
   })
 
-  it('refuses when memory would drop below the floor', async () => {
+  it('refuses when memory would drop below the floor, with a 503', async () => {
     setFreeMemoryGb(DEFAULT_MEMORY_FLOOR_GB + ESTIMATED_START_MEMORY_GB.supabase - 0.1)
     const result = await reserveCapacity('supabase')
-    expect(result.ok).toBe(false)
+    expect(result).toEqual(expect.objectContaining({ ok: false, status: 503 }))
     if (!result.ok) expect(result.error).toMatch(/memory/)
+  })
+
+  it('previewCapacity agrees with reserveCapacity, but registers and writes nothing', async () => {
+    setFreeMemoryGb(DEFAULT_MEMORY_FLOOR_GB + ESTIMATED_START_MEMORY_GB.supabase - 0.1)
+    expect(await previewCapacity('supabase')).toEqual(expect.objectContaining({ ok: false, status: 503 }))
+    // Nothing was registered by the preview: a real reservation right after sees full headroom back.
+    setFreeMemoryGb(50)
+    expect((await reserveCapacity('supabase')).ok).toBe(true)
   })
 
   it('refuses when disk would drop below the floor', async () => {

@@ -16,7 +16,9 @@ const jobs = new Map<string, Job>()
 export async function startDeploy(projectId: string): Promise<void> {
   if (jobs.get(projectId)?.running) return
   jobs.set(projectId, { running: true, error: null })
-  await prisma.project.update({ where: { id: projectId }, data: { status: 'provisioning' } })
+  // deployProject itself marks the row provisioning once the guard actually admits it (specs/018)
+  // — not here, so a refused start (full server, or the account's active limit) never shows as
+  // provisioning even briefly.
   void deployProject(projectId)
     .then((result) => (result.success ? null : (result.error ?? 'The deploy failed.')))
     .catch((error) => (error instanceof Error ? error.message : String(error)))

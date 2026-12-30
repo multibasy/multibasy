@@ -11,6 +11,8 @@ import {
 } from '@/lib/access'
 import { getSession, unauthorized } from '@/lib/api-auth'
 import { liveStates } from '@/lib/engines/live'
+import { previewActiveSlot } from '@/lib/account-capacity'
+import { previewCapacity } from '@/lib/server-capacity'
 
 /**
  * Projects.
@@ -95,6 +97,17 @@ async function create(request: NextRequest, session: NonNullable<Awaited<ReturnT
 
     const engine = requestedEngine(engineId)
     if (engine === undefined) return NextResponse.json({ error: 'That kind of project cannot be created here' }, { status: 400 })
+
+    // Advisory only (see previewActiveSlot/previewCapacity): so a full server, or an account
+    // already at its limit, does not leave a dead, undeployed row behind. The real, authoritative
+    // check is inside createProject/engine.create and deployProject/engine's start.
+    if (engine || deploy) {
+      const activePreview = await previewActiveSlot(session.user.id)
+      if (!activePreview.ok) return NextResponse.json({ error: activePreview.error }, { status: activePreview.status })
+      const capacityPreview = await previewCapacity(engine?.id ?? 'supabase')
+      if (!capacityPreview.ok) return NextResponse.json({ error: capacityPreview.error }, { status: capacityPreview.status })
+    }
+
     if (engine) {
       const made = await createWith(engine, { name: String(name).trim(), ownerId: session.user.id, organizationId: organizationId ?? null, description })
       await recordAudit({
@@ -118,7 +131,8 @@ async function create(request: NextRequest, session: NonNullable<Awaited<ReturnT
 
     if (!result.success) {
       const badInput = databasePassword ? databasePasswordError(databasePassword) : null
-      return NextResponse.json({ error: result.error }, { status: badInput ? 400 : 500 })
+      const status = (result as { status?: 403 | 503 }).status ?? (badInput ? 400 : 500)
+      return NextResponse.json({ error: result.error }, { status })
     }
 
     await recordAudit({

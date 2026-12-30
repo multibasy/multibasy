@@ -86,7 +86,27 @@ export async function freeDiskGb(path: string = getProjectsBasePath()): Promise<
   return (stats.bavail * stats.bsize) / 2 ** 30
 }
 
-export type CapacityReservation = { ok: true; release: () => void } | { ok: false; error: string }
+export type CapacityReservation = { ok: true; release: () => void } | { ok: false; error: string; status: 503 }
+export type CapacityPreview = { ok: true } | { ok: false; error: string; status: 503 }
+
+/**
+ * Read-only: would the guard refuse this engine a start right now? No registration, so it is
+ * advisory only (a real `reserveCapacity` right after can still race against another start) — for
+ * checking before a row is even created, so a full server does not leave a dead project behind;
+ * the real, authoritative check at the actual start is `reserveCapacity`/`withCapacityReservation`.
+ */
+export async function previewCapacity(engineId: EngineId): Promise<CapacityPreview> {
+  const { memoryFloorGb, diskFloorGb } = await readCapacityFloors()
+  const estimate = ESTIMATED_START_MEMORY_GB[engineId] ?? Math.max(...Object.values(ESTIMATED_START_MEMORY_GB))
+  const [freeMem, freeDisk] = await Promise.all([freeMemoryGb(), freeDiskGb()])
+  if (freeMem - pendingMemoryGb() - estimate < memoryFloorGb) {
+    return { ok: false, status: 503, error: 'Not enough memory is free on this server right now. Try again shortly, or ask the panel owner to free some up.' }
+  }
+  if (freeDisk < diskFloorGb) {
+    return { ok: false, status: 503, error: 'Not enough disk space is free on this server right now. Try again shortly, or ask the panel owner to free some up.' }
+  }
+  return { ok: true }
+}
 
 /**
  * Registers the estimate for this start *before* any `await`, so a second call racing right
@@ -107,11 +127,11 @@ export async function reserveCapacity(engineId: EngineId): Promise<CapacityReser
 
     if (freeMem - pendingMemoryGb() < memoryFloorGb) {
       release()
-      return { ok: false, error: 'Not enough memory is free on this server right now. Try again shortly, or ask the panel owner to free some up.' }
+      return { ok: false, status: 503, error: 'Not enough memory is free on this server right now. Try again shortly, or ask the panel owner to free some up.' }
     }
     if (freeDisk < diskFloorGb) {
       release()
-      return { ok: false, error: 'Not enough disk space is free on this server right now. Try again shortly, or ask the panel owner to free some up.' }
+      return { ok: false, status: 503, error: 'Not enough disk space is free on this server right now. Try again shortly, or ask the panel owner to free some up.' }
     }
     return { ok: true, release }
   } catch (error) {

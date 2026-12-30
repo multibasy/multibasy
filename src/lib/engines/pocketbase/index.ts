@@ -164,6 +164,8 @@ export const pocketbaseEngine: Engine = {
           data: {
             name: input.name, slug: `${label}-${Date.now()}`, description: input.description, ownerId: input.ownerId,
             organizationId: input.organizationId, engine: 'pocketbase', engineVersion: docker.DEFAULT_VERSION,
+            // Not active, or even provisioning, until its own first start claims a slot for it.
+            status: 'stopped',
             // The host is claimed with the row, so nothing else can take it while the project is made.
             envVars: { create: { key: HOST_KEY, value: `${label}.${baseDomain()}` } },
           },
@@ -178,7 +180,7 @@ export const pocketbaseEngine: Engine = {
     const url = publicUrl(host, platform())
     let startError: string | null = null
     try {
-      const started = await guardedStart(input.ownerId, 'pocketbase', async () => {
+      const started = await guardedStart(input.ownerId, 'pocketbase', project.id, async () => {
         await docker.createStorage(project.slug)
         await docker.bootstrap(project.slug, image, { accounts: [{ email: owner.email, password }], appName: input.name, appURL: url })
         await docker.createContainer(project.slug, image)
@@ -210,17 +212,12 @@ export const pocketbaseEngine: Engine = {
   },
 
   async start(project) {
-    const started = await guardedStart(
-      project.ownerId,
-      'pocketbase',
-      async () => {
-        await prisma.project.update({ where: { id: project.id }, data: { status: 'active' } })
-        await syncRoutes()
-        await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
-        await docker.startAndWait(project.slug)
-      },
-      { excludeProjectId: project.id },
-    )
+    const started = await guardedStart(project.ownerId, 'pocketbase', project.id, async () => {
+      await prisma.project.update({ where: { id: project.id }, data: { status: 'active' } })
+      await syncRoutes()
+      await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
+      await docker.startAndWait(project.slug)
+    })
     if (!started.ok) throw new Error(started.error)
   },
 
