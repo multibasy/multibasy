@@ -1,111 +1,64 @@
-# Self-hosting with Coolify
+# Self-hosting
 
-MultiBasy is designed to be easy to self-host. The friendliest path is a
-**one-click deploy on [Coolify](https://coolify.io)** — no YAML editing, no manual
-Traefik or SSL configuration. This guide covers the one-click path, a manual
-Coolify import, and the panel image itself.
+Install MultiBasy on your own Linux server with one script.
 
----
+## What you need
 
-## What you're deploying
+A Linux server with ports 80 and 443 free and reachable. We tested Ubuntu 24.04 with 4 CPUs and 4 GB RAM. Plan 20 GB of free disk or more.
 
-| Piece | Image / source | Role |
-|-------|----------------|------|
-| **Panel** | `webboxes/supabase-multitenant` | The web control plane (Next.js) + admin auth |
-| **Database** | `postgres:16-alpine` | Control-plane metadata (never the project's own DB) |
-| **Proxy** | Coolify's built-in Traefik | Routes traffic and issues/renews TLS |
-
-Each project you create gets its **own isolated Supabase stack** — separate
-Postgres, GoTrue, Kong (API gateway), Storage, Realtime and Studio. That is the
-whole point: **1 infrastructure, many isolated databases.**
-
----
-
-## One-click from Coolify (recommended)
-
-### 1. Install Coolify
-
-On a fresh Ubuntu 22.04+ / Debian 11+ server with a public IP:
+## Install
 
 ```bash
-curl -fsSL https://cdn.coollabs.io/coolify/install.sh | bash
+git clone https://github.com/multibasy/multibasy.git
+sudo multibasy/install.sh
 ```
 
-Then open the Coolify dashboard at the URL it prints.
+## Settings
 
-### 2. Deploy MultiBasy
+Give them before the command on the first run, for example `sudo PANEL_DOMAIN=panel.example.com PROJECT_DOMAIN=example.com multibasy/install.sh`. They are kept in `/data/install.env`.
 
-1. Click **Add Service**.
-2. Search for **MultiBasy** → click **Deploy**.
-3. Coolify provisions:
-   - a **Postgres** instance (`db`) for control-plane metadata,
-   - the **panel** container, pulling `webboxes/supabase-multitenant`,
-4. Coolify injects the runtime values automatically:
+| Setting | Meaning |
+|---|---|
+| `PROJECT_DOMAIN` | projects get `<name>.<domain>`. Point `*.<domain>` at the server. Default `<server address>.sslip.io` |
+| `PANEL_DOMAIN` | the panel's name. Default `panel.<project domain>` |
+| `ACME_EMAIL` | for certificate notices |
+| `SERVER_ADDRESS` | if the script picks the wrong address |
+| `INTERNAL_ADDRESS` | an unused private address for project gateways, if `10.0.2.1` is taken |
+| `SUPABASE=no` | only PocketBase projects, no 500 MB download |
 
-   | Coolify variable | Used for |
-   |------------------|----------|
-   | `SERVICE_USER_POSTGRES` | Postgres user used by the panel |
-   | `SERVICE_PASSWORD_POSTGRES` | Postgres password (shared by `db` and the panel) |
-   | `SERVICE_PASSWORD_NEXTAUTHSECRET` | Panel session secret |
-   | `SERVICE_FQDN_PANEL` | The public domain Coolify assigns to the panel |
+`sslip.io` is a public DNS service that answers with the address written in the name. Use your own domain for anything that matters.
 
-5. Coolify routes the panel through its Traefik proxy and serves it over **HTTPS**.
+The panel is served over HTTPS only. On a server without a public address no certificate can be issued and your browser will warn.
 
-### 3. Create your admin account
+## What gets installed
 
-1. Open the panel domain Coolify assigned.
-2. Register the first (admin) account.
-3. Click **Initialize** to pull the Supabase core files.
-4. Click **Create Project** to spin up your first isolated Supabase stack.
+Containers for the panel, its database, Traefik and the shared gateway. Everything they keep is under `/data`. The panel has the Docker socket, so treat its administrator account like root on the server.
 
-That's it — you now have a Supabase Cloud-style control plane on your own server.
+## Back up
 
----
+Back up `/data`, including `/data/install.env`, to another machine. MultiBasy does not copy anything off the server by itself. See [backups](backups.md).
 
-## Manual Coolify deploy (custom)
+## Upgrade
 
-If the service template isn't available in your marketplace yet, deploy the same
-stack directly:
-
-1. In Coolify, create a **project**.
-2. **Add a resource** → **Docker Compose**.
-3. Paste the compose file from [`deploy/coolify/supabase-multitenant.yml`](../deploy/coolify/supabase-multitenant.yml).
-4. Set the domain and let Coolify inject the Postgres credentials and session secret.
-
-> Note: Coolify substitutes magic variables like `${SERVICE_FQDN_PANEL}` in labels
-> for the **service-template** path. When you import a compose file manually, set
-> the panel domain yourself in the `Host(...)` routing rule. See
-> [`deploy/coolify/README.md`](../deploy/coolify/README.md) for details.
-
----
-
-## Deploying the panel anywhere
-
-The panel is also published on Docker Hub:
-
-```
-webboxes/supabase-multitenant:latest
-webboxes/supabase-multitenant:1.0.0
+```bash
+cd multibasy && git pull && sudo ./install.sh
 ```
 
-Run it with a Postgres of your choice and set:
+Upgrading has been tried only as a second run of the same version.
 
-| Env | Purpose |
-|-----|---------|
-| `DATABASE_URL` | Postgres connection string (control-plane metadata) |
-| `NEXTAUTH_SECRET` | Session encryption secret |
-| `NEXTAUTH_URL` | The public panel URL |
-| `SUPABASE_MULTITENANT_MODE` | `production` |
-| `DATA_PATH` | Where project stacks are stored |
+## Remove
 
-See the [Configuration reference](https://supabase-multitenant.github.io/docs/configuration) and the
-[Installation guide](https://supabase-multitenant.github.io/docs/installation) on the
-site for the full env-var list.
+First delete every project in the panel, which removes its containers and data. Then:
 
----
+```bash
+sudo docker rm -f multibasy-pb-proxy multibasy-pb-controller smbt-shared-gateway
+sudo docker compose -f /data/docker-compose.yml --env-file /data/install.env down
+sudo docker network rm multibasy-internal multibasy-pb-front multibasy-pb-ctl
+sudo rm -rf /data
+```
 
-## Next steps
+The last command deletes the panel's database and every backup on the server.
 
-- [Quick start](https://supabase-multitenant.github.io/docs/quick-start) — the one-line install on a fresh server.
-- [Deploy with Coolify](../README.md#deploy-with-coolify-self-hosted) — the README walkthrough.
-- [Testing guide](TESTING.md) — run the panel locally for development.
+## Coolify
+
+See [the Coolify notes](../deploy/coolify/README.md).
