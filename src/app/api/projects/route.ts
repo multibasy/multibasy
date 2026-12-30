@@ -11,8 +11,6 @@ import {
 } from '@/lib/access'
 import { getSession, unauthorized } from '@/lib/api-auth'
 import { liveStates } from '@/lib/engines/live'
-import { withActiveSlot } from '@/lib/account-capacity'
-import { checkServerCapacity, withCapacityReservation } from '@/lib/server-capacity'
 
 /**
  * Projects.
@@ -72,12 +70,11 @@ export async function POST(request: NextRequest) {
   const session = await getSession(request)
   if (!session) return unauthorized()
 
-  const capacity = await checkServerCapacity()
-  if (!capacity.ok) return NextResponse.json({ error: capacity.error }, { status: 503 })
-
-  const slot = await withCapacityReservation(() => withActiveSlot(session.user.id, () => create(request, session)))
-  if (!slot.ok) return NextResponse.json({ error: slot.error }, { status: 403 })
-  return slot.result
+  // The account's total-slot limit is checked inside createProject/engine.create (where the row
+  // is made), and the active-slot limit plus the full-server guard inside deployProject/engine's
+  // start (where containers actually start) — the same single entry point every other way in
+  // uses, so this route does not re-check either.
+  return create(request, session)
 }
 
 async function create(request: NextRequest, session: NonNullable<Awaited<ReturnType<typeof getSession>>>) {

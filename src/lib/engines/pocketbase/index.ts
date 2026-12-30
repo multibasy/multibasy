@@ -12,6 +12,8 @@ import { prisma } from '@/lib/db'
 import { hostInUse } from '@/lib/host-claims'
 import { getBackupsBasePath, getMode, getTraefikDynamicPath } from '@/lib/paths'
 import { withProjectLock } from '@/lib/project-lock'
+import { withinTotalLimit } from '@/lib/account-capacity'
+import { guardedStart } from '@/lib/start-guard'
 import { run } from '@/lib/shell'
 import { parentDomainOf } from '@/lib/parent-domain'
 import type { Engine, EngineProject } from '../types'
@@ -152,39 +154,50 @@ export const pocketbaseEngine: Engine = {
     const owner = await prisma.user.findUniqueOrThrow({ where: { id: input.ownerId }, select: { email: true } })
     const image = await docker.ensureImage(docker.DEFAULT_VERSION)
     // Two projects of one name must not share an address: the later one gets `name-2`.
-    const { project, label } = await withProjectLock('new-project', async () => {
-      const taken = (await prisma.project.findMany({ select: { slug: true } })).map((p) => p.slug.replace(/-\d+$/, ''))
-      const label = await freeLabel(input.name, taken, async (candidate) =>
-        hostInUse(`${candidate}.${baseDomain()}`, { id: '', slug: '' })
-      )
-      const project = await prisma.project.create({
-        data: {
-          name: input.name, slug: `${label}-${Date.now()}`, description: input.description, ownerId: input.ownerId,
-          organizationId: input.organizationId, engine: 'pocketbase', engineVersion: docker.DEFAULT_VERSION,
-          // The host is claimed with the row, so nothing else can take it while the project is made.
-          envVars: { create: { key: HOST_KEY, value: `${label}.${baseDomain()}` } },
-        },
-      })
-      return { project, label }
-    })
+    const madeRow = await withinTotalLimit(input.ownerId, () =>
+      withProjectLock('new-project', async () => {
+        const taken = (await prisma.project.findMany({ select: { slug: true } })).map((p) => p.slug.replace(/-\d+$/, ''))
+        const label = await freeLabel(input.name, taken, async (candidate) =>
+          hostInUse(`${candidate}.${baseDomain()}`, { id: '', slug: '' })
+        )
+        const project = await prisma.project.create({
+          data: {
+            name: input.name, slug: `${label}-${Date.now()}`, description: input.description, ownerId: input.ownerId,
+            organizationId: input.organizationId, engine: 'pocketbase', engineVersion: docker.DEFAULT_VERSION,
+            // The host is claimed with the row, so nothing else can take it while the project is made.
+            envVars: { create: { key: HOST_KEY, value: `${label}.${baseDomain()}` } },
+          },
+        })
+        return { project, label }
+      }),
+    )
+    if (!madeRow.ok) throw new Error(madeRow.error)
+    const { project, label } = madeRow.result
     const host = `${label}.${baseDomain()}`
     const password = randomBytes(18).toString('base64url')
     const url = publicUrl(host, platform())
+    let startError: string | null = null
     try {
-      await docker.createStorage(project.slug)
-      await docker.bootstrap(project.slug, image, { accounts: [{ email: owner.email, password }], appName: input.name, appURL: url })
-      await docker.createContainer(project.slug, image)
-      await docker.startAndWait(project.slug)
-      await syncRoutes()
-      await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
-      await syncRouterFile(project, host)
+      const started = await guardedStart(input.ownerId, 'pocketbase', async () => {
+        await docker.createStorage(project.slug)
+        await docker.bootstrap(project.slug, image, { accounts: [{ email: owner.email, password }], appName: input.name, appURL: url })
+        await docker.createContainer(project.slug, image)
+        await docker.startAndWait(project.slug)
+        await syncRoutes()
+        await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
+        await syncRouterFile(project, host)
+      })
+      if (!started.ok) startError = started.error
     } catch (error) {
+      startError = error instanceof Error ? error.message : String(error)
+    }
+    if (startError !== null) {
       // Nothing half-made is left behind.
       await docker.destroy(project.slug, platform()).catch((e) => console.error(`[pocketbase] cleanup of ${project.slug}:`, e))
       await rm(routerFile(project.slug), { force: true })
       await prisma.project.delete({ where: { id: project.id } }).catch(() => undefined)
       await syncRoutes()
-      throw error
+      throw new Error(startError)
     }
     return {
       project: { id: project.id, slug: project.slug, name: project.name },
@@ -197,10 +210,18 @@ export const pocketbaseEngine: Engine = {
   },
 
   async start(project) {
-    await prisma.project.update({ where: { id: project.id }, data: { status: 'active' } })
-    await syncRoutes()
-    await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
-    await docker.startAndWait(project.slug)
+    const started = await guardedStart(
+      project.ownerId,
+      'pocketbase',
+      async () => {
+        await prisma.project.update({ where: { id: project.id }, data: { status: 'active' } })
+        await syncRoutes()
+        await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
+        await docker.startAndWait(project.slug)
+      },
+      { excludeProjectId: project.id },
+    )
+    if (!started.ok) throw new Error(started.error)
   },
 
   async stop(project) {

@@ -1,6 +1,7 @@
 /**
  * specs/018: the full-server guard. Refuses before memory or disk would drop below the owner's
- * floor, and counts a start already in progress as if it had already landed.
+ * floor, registers a start's estimate before any await (so two at once cannot both slip through),
+ * and counts a start already in progress as if it had already landed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,7 +13,15 @@ vi.mock('node:fs/promises', () => fsp)
 
 vi.mock('@/lib/paths', () => ({ getProjectsBasePath: () => '/data/projects' }))
 
-import { checkServerCapacity, withCapacityReservation, readCapacityFloors, DEFAULT_MEMORY_FLOOR_GB, DEFAULT_DISK_FLOOR_GB } from '@/lib/server-capacity'
+import {
+  reserveCapacity,
+  withCapacityReservation,
+  readCapacityFloors,
+  DEFAULT_MEMORY_FLOOR_GB,
+  DEFAULT_DISK_FLOOR_GB,
+  ESTIMATED_START_MEMORY_GB,
+  __clearPendingStartsForTests,
+} from '@/lib/server-capacity'
 
 const GB = 2 ** 30
 
@@ -30,46 +39,74 @@ describe('the full-server guard', () => {
     setFreeMemoryGb(50)
     setFreeDiskGb(500)
   })
-  afterEach(() => vi.clearAllMocks())
+  afterEach(() => {
+    vi.clearAllMocks()
+    __clearPendingStartsForTests()
+  })
 
   it('falls back to the default floors when no setting is stored', async () => {
     expect(await readCapacityFloors()).toEqual({ memoryFloorGb: DEFAULT_MEMORY_FLOOR_GB, diskFloorGb: DEFAULT_DISK_FLOOR_GB })
   })
 
   it('allows a start with plenty of headroom', async () => {
-    expect(await checkServerCapacity()).toEqual({ ok: true })
+    const r = await reserveCapacity('supabase')
+    expect(r.ok).toBe(true)
+    if (r.ok) r.release()
   })
 
   it('refuses when memory would drop below the floor', async () => {
-    setFreeMemoryGb(DEFAULT_MEMORY_FLOOR_GB + 0.1)
-    const result = await checkServerCapacity()
+    setFreeMemoryGb(DEFAULT_MEMORY_FLOOR_GB + ESTIMATED_START_MEMORY_GB.supabase - 0.1)
+    const result = await reserveCapacity('supabase')
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error).toMatch(/memory/)
   })
 
   it('refuses when disk would drop below the floor', async () => {
     setFreeDiskGb(DEFAULT_DISK_FLOOR_GB - 1)
-    const result = await checkServerCapacity()
+    const result = await reserveCapacity('supabase')
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error).toMatch(/disk/)
   })
 
-  it('counts a start already in progress, refusing a second one that would push memory under the floor', async () => {
-    setFreeMemoryGb(DEFAULT_MEMORY_FLOOR_GB + 1) // one more start's worth of room, not two
-    let release: () => void = () => {}
-    const pending = withCapacityReservation(() => new Promise((resolve) => { release = () => resolve('done') }), 1)
-    const second = await checkServerCapacity(1)
-    expect(second.ok).toBe(false)
-    release()
-    await pending
+  it('a refusal counts against nothing: it is taken back, not left pending', async () => {
+    setFreeDiskGb(DEFAULT_DISK_FLOOR_GB - 1)
+    expect((await reserveCapacity('supabase')).ok).toBe(false)
+    setFreeDiskGb(500)
+    expect((await reserveCapacity('supabase')).ok).toBe(true)
   })
 
-  it('gives the counted memory back once a start finishes, succeeding or failing', async () => {
-    setFreeMemoryGb(DEFAULT_MEMORY_FLOOR_GB + 1)
-    await withCapacityReservation(async () => 'done', 1).catch(() => undefined)
-    expect((await checkServerCapacity(1)).ok).toBe(true)
+  it('registers its estimate before any await, so two starts racing at once on a nearly full server are not both admitted', async () => {
+    // Room for exactly one more start's worth above the floor, not two.
+    setFreeMemoryGb(DEFAULT_MEMORY_FLOOR_GB + ESTIMATED_START_MEMORY_GB.supabase + 0.1)
+    const [first, second] = await Promise.all([reserveCapacity('supabase'), reserveCapacity('supabase')])
+    const outcomes = [first, second]
+    expect(outcomes.filter((r) => r.ok)).toHaveLength(1)
+    expect(outcomes.filter((r) => !r.ok)).toHaveLength(1)
+  })
 
-    await withCapacityReservation(async () => { throw new Error('start failed') }, 1).catch(() => undefined)
-    expect((await checkServerCapacity(1)).ok).toBe(true)
+  it('counts a start already in progress, refusing a second one that would push memory under the floor', async () => {
+    setFreeMemoryGb(DEFAULT_MEMORY_FLOOR_GB + ESTIMATED_START_MEMORY_GB.supabase + 0.1)
+    const first = await reserveCapacity('supabase')
+    expect(first.ok).toBe(true)
+    const second = await reserveCapacity('supabase')
+    expect(second.ok).toBe(false)
+    if (first.ok) first.release()
+  })
+
+  it('gives the counted memory back at once on a failed start', async () => {
+    setFreeMemoryGb(DEFAULT_MEMORY_FLOOR_GB + ESTIMATED_START_MEMORY_GB.supabase + 0.1)
+    await expect(withCapacityReservation('supabase', async () => { throw new Error('start failed') })).rejects.toThrow('start failed')
+    expect((await reserveCapacity('supabase')).ok).toBe(true)
+  })
+
+  it('holds the reservation through a short grace period after a successful start', async () => {
+    vi.useFakeTimers()
+    setFreeMemoryGb(DEFAULT_MEMORY_FLOOR_GB + ESTIMATED_START_MEMORY_GB.supabase + 0.1)
+    await withCapacityReservation('supabase', async () => 'landed')
+    // Still held: a second start right after does not yet see the memory as free again.
+    expect((await reserveCapacity('supabase')).ok).toBe(false)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect((await reserveCapacity('supabase')).ok).toBe(true)
+    vi.useRealTimers()
   })
 })

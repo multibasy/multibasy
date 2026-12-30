@@ -1,4 +1,6 @@
 import { withProjectLock } from '@/lib/project-lock'
+import { guardedStart } from '@/lib/start-guard'
+import { withinTotalLimit } from '@/lib/account-capacity'
 import { promises as fs } from 'fs'
 import * as path from 'path'
 import { exec } from 'child_process'
@@ -226,21 +228,25 @@ export async function createProject(
     // Generate unique slug
     const timestamp = Date.now()
     // Two projects of one name must not share an address: the later one gets `name-2`.
-    const project = await withProjectLock('new-project', async () => {
-      const existing = await prisma.project.findMany({ select: { slug: true } })
-      const label = await freeAddressName(name.toLowerCase().replace(/[^a-z0-9]/g, '-'), existing.map((p) => p.slug))
-      const slug = `${label}-${timestamp}`
-      return prisma.project.create({
-        data: {
-          name,
-          slug,
-          description,
-          ownerId: userId,
-          organizationId: options.organizationId ?? null,
-          region: options.region ?? null,
-        },
-      })
-    })
+    const madeRow = await withinTotalLimit(userId, () =>
+      withProjectLock('new-project', async () => {
+        const existing = await prisma.project.findMany({ select: { slug: true } })
+        const label = await freeAddressName(name.toLowerCase().replace(/[^a-z0-9]/g, '-'), existing.map((p) => p.slug))
+        const slug = `${label}-${timestamp}`
+        return prisma.project.create({
+          data: {
+            name,
+            slug,
+            description,
+            ownerId: userId,
+            organizationId: options.organizationId ?? null,
+            region: options.region ?? null,
+          },
+        })
+      }),
+    )
+    if (!madeRow.ok) return { success: false, error: madeRow.error }
+    const project = madeRow.result
     const slug = project.slug
 
     // Create project directory
@@ -1014,8 +1020,22 @@ export function updateFunctionSecrets(...args: Parameters<typeof updateFunctionS
   return withProjectLock(args[0], () => updateFunctionSecretsLocked(...args)) as ReturnType<typeof updateFunctionSecretsLocked>
 }
 
+// The full-server guard and the account's active-slot limit both apply for as long as the real
+// start takes, not just until this call returns — deployProject is also run from a background job
+// (deploy-jobs.ts) that the caller does not wait for.
+async function guardedProjectStart<T extends { success: boolean; error?: string }>(
+  projectId: string,
+  work: () => Promise<T>,
+  options: { excludeSelf?: boolean } = {},
+): Promise<T> {
+  const project = await prisma.project.findUnique({ where: { id: projectId }, select: { ownerId: true } })
+  if (!project) return { success: false, error: 'Project not found' } as T
+  const guard = await guardedStart(project.ownerId, 'supabase', work, { excludeProjectId: options.excludeSelf ? projectId : undefined })
+  return guard.ok ? guard.result : ({ success: false, error: guard.error } as T)
+}
+
 export function deployProject(...args: Parameters<typeof deployProjectLocked>): ReturnType<typeof deployProjectLocked> {
-  return withProjectLock(args[0], () => deployProjectLocked(...args)) as ReturnType<typeof deployProjectLocked>
+  return guardedProjectStart(args[0], () => withProjectLock(args[0], () => deployProjectLocked(...args))) as ReturnType<typeof deployProjectLocked>
 }
 
 export function pauseProject(...args: Parameters<typeof pauseProjectLocked>): ReturnType<typeof pauseProjectLocked> {
@@ -1023,7 +1043,7 @@ export function pauseProject(...args: Parameters<typeof pauseProjectLocked>): Re
 }
 
 export function resumeProject(...args: Parameters<typeof resumeProjectLocked>): ReturnType<typeof resumeProjectLocked> {
-  return withProjectLock(args[0], () => resumeProjectLocked(...args)) as ReturnType<typeof resumeProjectLocked>
+  return guardedProjectStart(args[0], () => withProjectLock(args[0], () => resumeProjectLocked(...args)), { excludeSelf: true }) as ReturnType<typeof resumeProjectLocked>
 }
 
 export function deleteProject(...args: Parameters<typeof deleteProjectLocked>): ReturnType<typeof deleteProjectLocked> {
