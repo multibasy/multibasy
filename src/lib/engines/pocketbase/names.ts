@@ -2,8 +2,6 @@
 import { routerTls } from '../../router-tls'
 import { createHash } from 'node:crypto'
 
-import { routerTls } from '@/lib/router-tls'
-
 export const ENGINE_LABEL = 'multibasy.engine=pocketbase'
 export const HOST_KEY = 'PB_HOST'
 export const ROUTER_SECRET_SETTING = 'pocketbase.routerSecret'
