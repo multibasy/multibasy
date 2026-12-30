@@ -82,7 +82,7 @@ export const resetRateLimits = (): void => windows.clear()
 export const isPersonalToken = (request: Request): boolean => /^Bearer\s+sbp_/i.test(request.headers.get('authorization')?.trim() ?? '')
 
 /** The caller's address as the router in front saw it: the last entry is the one it added itself. */
-export function callerAddress(request: Request): string {
+export function callerAddress(request: Pick<Request, 'headers'>): string {
   return request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown'
 }
 
