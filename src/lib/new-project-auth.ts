@@ -1,4 +1,4 @@
-import { CALLER_ADDRESS_HEADER, RATE_LIMIT_HEADER, wireAuthSettings } from './auth-settings-fields'
+import { CALLER_ADDRESS_HEADER, RATE_LIMIT_HEADER, wireAuthSettings, withAuthIssuer } from './auth-settings-fields'
 
 /**
  * What a new project's auth service gets beyond the upstream compose file. Existing projects keep
@@ -21,5 +21,5 @@ export function newProjectAuth(compose: string): string {
   const raised = compose.replace(/(image:[ \t]*supabase\/gotrue:v)(\d+\.\d+\.\d+)/, (line, start: string, version: string) =>
     older(version, AUTH_VERSION) ? start + AUTH_VERSION : line
   )
-  return wireAuthSettings(raised, NEW_PROJECT_AUTH_ENV)
+  return withAuthIssuer(wireAuthSettings(raised, NEW_PROJECT_AUTH_ENV))
 }

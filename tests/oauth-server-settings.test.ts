@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/tenant-storage', () => ({ storageTarget: vi.fn(async () => ({ apiUrl: 'http://api.test', key: 'k' })) }))
 
-import { combinedError, fieldError, wireAuthSettings } from '@/lib/auth-settings-fields'
+import { combinedError, fieldError, wireAuthSettings, withAuthIssuer } from '@/lib/auth-settings-fields'
 import { createOAuthApp, deleteOAuthApp } from '@/lib/oauth-apps'
 
 const PATH = 'GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH'
@@ -22,6 +22,13 @@ describe('OAuth server settings', () => {
     const wired = wireAuthSettings('services:\n  auth:\n    environment:\n      A: b\n', changes)
     expect(wired).toContain('GOTRUE_OAUTH_SERVER_ENABLED: ${GOTRUE_OAUTH_SERVER_ENABLED}')
     expect(wired).toContain(`${PATH}: \${${PATH}}`)
+  })
+
+  it('names the auth address as issuer, once, and leaves another value alone', () => {
+    const changed = withAuthIssuer('      GOTRUE_JWT_ISSUER: ${API_EXTERNAL_URL}\n')
+    expect(changed).toBe('      GOTRUE_JWT_ISSUER: ${API_EXTERNAL_URL}/auth/v1\n')
+    expect(withAuthIssuer(changed)).toBe(changed)
+    expect(withAuthIssuer('      GOTRUE_JWT_ISSUER: https://x.test\n')).toBe('      GOTRUE_JWT_ISSUER: https://x.test\n')
   })
 
   it('refuses a bad app before anything is asked of the auth service', async () => {

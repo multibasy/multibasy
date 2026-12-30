@@ -174,6 +174,14 @@ export function combinedError(env: Record<string, string>): string | null {
   return null
 }
 
+/**
+ * Tokens name `<project>/auth/v1` as their issuer, as on Cloud. The service builds its OAuth and
+ * OpenID discovery addresses from the issuer, so without the path they point where nothing answers.
+ */
+export function withAuthIssuer(compose: string): string {
+  return compose.replace(/^([ \t]*GOTRUE_JWT_ISSUER:[ \t]*\$\{API_EXTERNAL_URL\})[ \t]*$/m, '$1/auth/v1')
+}
+
 const upstream = (key: string) => !key.startsWith('GOTRUE_')
 
 /**
