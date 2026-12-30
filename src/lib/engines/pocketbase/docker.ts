@@ -43,6 +43,25 @@ export async function prepareStateDirs(): Promise<{ routes: string; status: stri
   return { routes, status }
 }
 
+export interface ProxyStatusEntry { running: boolean; lastActiveAt: string }
+
+/**
+ * The proxy's own idle tracking (`report()` in proxy.mjs), on a filesystem already shared with
+ * the panel — no network call needed to read it. Used only to rank which RESTING sibling has gone
+ * longest without a request, when freeing a slot for a third wake (specs/018). Missing or
+ * unreadable is not an error here: the caller falls back to an arbitrary pick among the same
+ * candidates rather than refuse the wake over a file it can live without.
+ */
+export async function readProxyStatus(): Promise<Record<string, ProxyStatusEntry>> {
+  try {
+    const { status } = await prepareStateDirs()
+    const raw = await readFile(path.join(status, 'status.json'), 'utf8')
+    return JSON.parse(raw) as Record<string, ProxyStatusEntry>
+  } catch {
+    return {}
+  }
+}
+
 const exists = async (kind: 'image' | 'network' | 'volume' | 'container', name: string) =>
   (await run('docker', [kind, 'inspect', name])).code === 0
 
