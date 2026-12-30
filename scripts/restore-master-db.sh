@@ -66,6 +66,14 @@ node() { docker run --rm -i -v "$DATA:$DATA" --entrypoint node "$tools" "$@"; }
 
 # The newest copy made under the image the database container runs now. A newer one can exist: going
 # back to an older release copies what the newer image had, before the old one touches it.
+# Going back to an older release with a third-party provider in place would leave that project open.
+if [ "$UPGRADE" = yes ]; then
+    providers=$(docker exec "$db" psql -U supabase_admin -d postgres -qAtc \
+        "select distinct p.name from multibasy.projects p join multibasy.project_env_vars v on v.\"projectId\" = p.id where p.status <> 'deleted' and v.key = 'THIRD_PARTY_AUTH' and v.value <> '[]' order by 1") ||
+        fail "cannot read which projects have a third-party provider; nothing was changed"
+    [ -z "$providers" ] || fail "these projects have a third-party provider: $(echo "$providers" | tr '\n' ' '). Remove every third-party provider first (System administration lists the projects that have one). An older release does not check these tokens at the gateway, while REST and Storage still hold the issuer's keys. Nothing was changed"
+fi
+
 before=
 for copy_dir in "$DATA"/system/upgrade/before-*; do
     [ "$(cat "$copy_dir/image" 2>/dev/null)" != "$image" ] || before=$copy_dir

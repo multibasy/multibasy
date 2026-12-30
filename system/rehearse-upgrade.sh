@@ -144,6 +144,15 @@ check "the restore runs again" restore
 check "both copies are kept" [ "$(kept_copies)" -gt "$first" ]
 check "the panel runs" healthy
 
+say "5a. no going back while a project has a third-party provider"
+echo "insert into multibasy.project_env_vars (id, \"projectId\", key, value, \"updatedAt\") select 'rehearsal-issuer', id, 'THIRD_PARTY_AUTH', '[{}]', now() from multibasy.projects where status <> 'deleted' order by slug limit 1" | master_sql
+in_panel touch /data/system/return-to-old
+restart_panel
+check "the panel stays on the master database" marked
+check "it names the reason" in_panel grep -q "third-party provider" /data/system/migration-failed.txt
+in_panel rm -f /data/system/return-to-old
+echo "delete from multibasy.project_env_vars where id = 'rehearsal-issuer'" | master_sql
+
 say "5. going back with return-to-old: nothing written since is lost"
 echo "insert into multibasy.audit_logs (id, action) values ('after-the-move', 'rehearsal.after')" | master_sql
 in_panel touch /data/system/return-to-old
@@ -151,6 +160,7 @@ restart_panel; check "the panel runs on the old database" signs_in
 check "row counts match" same_counts
 check "what was written after the move is there" [ "$(echo "select count(*) from audit_logs where id = 'after-the-move'" | old_sql)" = 1 ]
 check "nothing is marked as moved" not_marked
+check "no log receiver is left behind" sh -c '! docker ps -a --format "{{.Names}}" | grep -qx multibasy-system-walreceiver'
 old up -d --build --remove-orphans db panel >/dev/null 2>&1
 check "the old release runs again" healthy
 check "and the owner signs in" signs_in
