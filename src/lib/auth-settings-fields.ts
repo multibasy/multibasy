@@ -105,6 +105,11 @@ export const AUTH_FIELDS: AuthField[] = [
     hint: 'A signing key is made for the project. Add the identity providers under SSO providers',
   }),
 
+  f('Passkeys', 'GOTRUE_PASSKEY_ENABLED', 'Sign-in with passkeys (experimental on Cloud too)', 'bool'),
+  f('Passkeys', 'GOTRUE_WEBAUTHN_RP_DISPLAY_NAME', 'Name people see when saving a passkey', 'text', { hint: 'My app' }),
+  f('Passkeys', 'GOTRUE_WEBAUTHN_RP_ID', 'Domain the passkeys belong to', 'text', { hint: 'example.com — changing it makes saved passkeys useless' }),
+  f('Passkeys', 'GOTRUE_WEBAUTHN_RP_ORIGINS', 'Addresses of your app, separated by commas', 'text', { hint: 'https://example.com,https://app.example.com' }),
+
   f('Phone', 'ENABLE_PHONE_SIGNUP', 'Phone sign-in', 'bool'),
   f('Phone', 'ENABLE_PHONE_AUTOCONFIRM', 'Skip phone confirmation', 'bool'),
   f('Phone', 'GOTRUE_SMS_PROVIDER', 'SMS provider', 'choice', {
@@ -155,6 +160,10 @@ export function fieldError(key: string, value: string): string | null {
   if (/^GOTRUE_HOOK_.*_SECRETS$/.test(key)) return /^v1,whsec_[A-Za-z0-9+/=]{32,}$/.test(value) ? null : bad('v1,whsec_ followed by a base64 key')
   // Appended to the Site URL, so it must stay a path on it.
   if (key === 'GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH') return /^\/(?!\/)[A-Za-z0-9._~\/-]*$/.test(value) ? null : bad('a path such as /oauth/consent')
+  if (key === 'GOTRUE_WEBAUTHN_RP_ID') return /^(localhost|([a-z0-9-]+\.)+[a-z]{2,})$/i.test(value) ? null : bad('a domain, without https:// or a path')
+  if (key === 'GOTRUE_WEBAUTHN_RP_ORIGINS') {
+    return value.split(',').every((origin) => /^(https:\/\/[a-z0-9.-]+|http:\/\/localhost)(:\d+)?$/i.test(origin.trim())) ? null : bad('addresses such as https://example.com, without a path')
+  }
   if (key === 'GOTRUE_SMS_TEST_OTP') return /^\d{6,15}:\d{6,10}(,\d{6,15}:\d{6,10})*$/.test(value) ? null : bad('number:code, digits only')
   return null
 }
@@ -171,6 +180,9 @@ export function combinedError(env: Record<string, string>): string | null {
   }
   if (env.GOTRUE_OAUTH_SERVER_ENABLED === 'true' && !env.GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH) {
     return 'The OAuth server needs the path of your consent page'
+  }
+  if (env.GOTRUE_PASSKEY_ENABLED === 'true' && !(env.GOTRUE_WEBAUTHN_RP_DISPLAY_NAME && env.GOTRUE_WEBAUTHN_RP_ID && env.GOTRUE_WEBAUTHN_RP_ORIGINS)) {
+    return 'Passkeys need the name, the domain and the addresses of your app'
   }
   for (const [id, label] of HOOKS) {
     if (env[`GOTRUE_HOOK_${id}_URI`]?.startsWith('https://') && !env[`GOTRUE_HOOK_${id}_SECRETS`]) return `${label}: an https hook needs a signing secret`

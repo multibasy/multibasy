@@ -27,7 +27,7 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 | Phone sign-in, SMS providers | Partly | five providers settable; sign-in and number change proven with test numbers. No SMS was ever sent through a real provider |
 | MFA: TOTP | Works | factor enrolled |
 | MFA: phone | Works | enrol, challenge and verify to a two-factor session in the test VM; the code was captured by the send-SMS hook. Real SMS delivery not proven |
-| Passkeys (experimental on Cloud) | Missing | `passkey_disabled`; upstream has a self-hosted setup |
+| Passkeys (experimental on Cloud) | Works | off until switched on in Sign-in settings (app name, domain, app addresses). Test VM 2026-12-30, virtual authenticator in a headless browser: register and sign in; replayed, old-challenge, expired, wrong-signature and unlisted-address answers refused. No run on a physical authenticator. Saved passkeys are not listed in the panel |
 | SAML SSO | Works | off until switched on in Sign-in settings (a signing key is made for the project); identity providers added and removed on the Configure page. Test VM 2026-12-30, throwaway identity provider: sign-in by domain, user marked as SSO; replayed, unsigned, altered, wrong-key, wrong-audience, expired and unasked-for responses, a foreign redirect address and an unknown domain refused. No run against a commercial identity provider |
 | Supabase as an OAuth 2.1 server | Works | off until switched on in Sign-in settings; apps managed on the Configure page; the consent page is the app's own, as on Cloud. Test VM 2026-12-30, throwaway client with PKCE: discovery, consent, denial, tokens, ID token checked against the JWKS, userinfo, refresh, dynamic registration on and off; used, expired and foreign codes, wrong verifier, secret or signature, expired token and foreign redirect address refused. `openid` needs the new signing keys |
 | Web3 sign-in | Missing | `web3_provider_disabled` |
@@ -127,7 +127,7 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 4. Auth settings: anonymous, phone and SMS, templates, hooks, rate limits, sessions, passwords, CAPTCHA.
 5. Panel pages: point-in-time restore, compute size per project, usage against caps, log search gaps.
 6. Database settings; webhooks, queues and GraphQL proven or fixed.
-7. Passkeys, third-party auth, signing key rotation without sign-out, several secret keys.
+7. third-party auth, signing key rotation without sign-out, several secret keys.
 8. CLI and MCP: the part of the Management API they need.
 9. Branching.
 
