@@ -1,4 +1,5 @@
 /** Names, hosts and generated files of PocketBase projects. No database, no Docker. */
+import { routerTls } from '../../router-tls'
 import { createHash } from 'node:crypto'
 
 export const ENGINE_LABEL = 'multibasy.engine=pocketbase'
@@ -89,7 +90,7 @@ export function routerConfig(input: { slug: string; hosts: string[]; platform: P
       service: ${slug}-pb
       rule: Host(\`${host}\`)
       middlewares: [${slug}-pb-router]
-      tls: { certResolver: letsencrypt }`
+      tls: ${routerTls(host)}`
     )
     .join('\n')
   return `http:
