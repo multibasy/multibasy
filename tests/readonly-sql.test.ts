@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { BRIDGE_LABEL, READ_ONLY_ROLE, ReadOnlyLimit, generateTypes, readOnlyQuery, removeLeftoverBridges } from '@/lib/readonly-sql'
+import { BRIDGE_LABEL, READ_ONLY_ROLE, ReadOnlyLimit, generateTypes, readOnlyQuery, writeQuery, removeLeftoverBridges } from '@/lib/readonly-sql'
 
 const IMAGE = process.env.PG_IMAGE ?? 'supabase/postgres:17.6.1.136'
 const NAME = `mb-readonly-test-${process.pid}`
@@ -154,6 +154,22 @@ describe.runIf(process.env.PG_TEST === '1')('the read-only SQL connection', { ti
     expect(await removeLeftoverBridges()).toBeGreaterThan(0)
     expect(bridges()).toBe('')
   })
+
+  it('writes for a full token as postgres, several statements, the last one answering', async () => {
+    const write = (sql: string, values?: unknown[]) => writeQuery(NAME, 'postgres', sql, { values })
+    expect(await write('select current_user')).toEqual([{ current_user: 'postgres' }])
+    expect(await write('create table public.made(n int8, at timestamptz); insert into public.made values (7, now()); select n from public.made')).toEqual([{ n: 7 }])
+    expect((await write('select at, n from public.made where n = $1', [7]))[0]).toMatchObject({ n: 7, at: expect.any(String) })
+    expect(await write('select 1 as a; drop table public.made')).toEqual([])
+  })
+
+  it.each(['create role smuggled superuser', "copy (select 1) to program 'id'", "select * from dblink('host=127.0.0.1 user=supabase_admin dbname=postgres', 'select 1') as t(n int)", 'set role supabase_admin'])(
+    'keeps a full token from the superuser: %s',
+    async (sql) => {
+      await expect(writeQuery(NAME, 'postgres', sql)).rejects.toThrow()
+      expect(admin("select count(*) from pg_roles where rolname = 'smuggled'")).toBe('0')
+    }
+  )
 
   // These run, and change nothing that outlives the statement.
   it.each(['reset role', 'set transaction read write', 'set default_transaction_read_only = off', 'commit', 'rollback'])(

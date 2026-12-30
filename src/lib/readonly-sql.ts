@@ -1,5 +1,6 @@
 /**
- * SQL for a read token.
+ * SQL for a token: as the read-only role for a read token, as `postgres` (never a superuser in this
+ * image) for a full one. What follows about the read-only role is what keeps a read token a reader.
  *
  * The connection signs in as the database's own `supabase_read_only_user`; there is no stronger
  * session behind it to return to with `RESET ROLE`. It is a real wire-protocol connection, not
@@ -23,12 +24,14 @@ import { randomBytes } from 'node:crypto'
 import { Duplex } from 'node:stream'
 import { promisify } from 'node:util'
 
-import { Client, Query } from 'pg'
+import { Client, Query, types as pgTypes } from 'pg'
 
 export const READ_ONLY_ROLE = 'supabase_read_only_user'
+export const WRITE_ROLE = 'postgres'
 export const BRIDGE_LABEL = 'multibasy.readonly-sql'
 export const LIMITS = {
   timeoutMs: 30_000,
+  writeTimeoutMs: 120_000,
   cleanupMs: 5_000,
   rows: 10_000,
   bytes: 5 * 1024 * 1024,
@@ -36,6 +39,17 @@ export const LIMITS = {
   inAll: 8,
 }
 const run = promisify(execFile)
+
+/** Values as postgres-meta hands them out: what the MCP server and the CLI expect to read. */
+const INT8 = 20
+const AS_TEXT = new Set([1082, 1114, 1184]) // date, timestamp, timestamptz: no precision lost
+const TYPES = {
+  getTypeParser(oid: number, format?: 'text' | 'binary') {
+    if (oid === INT8) return (text: string) => (Number.isSafeInteger(Number(text)) ? Number(text) : text)
+    if (AS_TEXT.has(oid)) return (text: string) => text
+    return pgTypes.getTypeParser(oid, format as 'text')
+  },
+}
 
 /** A refusal that is not the database's: too large, too busy, too slow, or nobody waiting. */
 export class ReadOnlyLimit extends Error {
@@ -136,19 +150,49 @@ const within = (ms: number, promise: Promise<unknown>): Promise<boolean> =>
 const running = new Map<string, number>()
 let total = 0
 
+export interface SqlOptions {
+  port?: number
+  signal?: AbortSignal
+  limits?: Partial<typeof LIMITS>
+  /** Values for `$1`, `$2`, ... */
+  values?: unknown[]
+}
+
 /**
- * The rows of one statement. A database error comes back as `pg` raises it, a limit as
- * `ReadOnlyLimit`.
+ * The rows of one statement, as the read-only role. A database error comes back as `pg` raises it,
+ * a limit as `ReadOnlyLimit`.
  */
-export async function readOnlyQuery(
-  container: string,
-  database: string,
-  sql: string,
-  options: { port?: number; signal?: AbortSignal; limits?: Partial<typeof LIMITS> } = {}
-): Promise<Record<string, unknown>[]> {
+export const readOnlyQuery = (container: string, database: string, sql: string, options: SqlOptions = {}) =>
+  querySlot(container, database, sql, false, options)
+
+/** The rows of the last statement, as `postgres`: any number of statements, each as it commits. */
+export const writeQuery = (container: string, database: string, sql: string, options: SqlOptions = {}) =>
+  querySlot(container, database, sql, true, options)
+
+function querySlot(container: string, database: string, sql: string, write: boolean, options: SqlOptions) {
   const limits = { ...LIMITS, ...options.limits }
-  const port = options.port ?? 5432
-  return inSlot(container, limits, () => queryOnce(container, database, sql, port, limits, options.signal))
+  return inSlot(container, limits, () =>
+    withSession(container, database, write, limits, options, async (session) => {
+      if (write) return session.query(sql, options.values)
+      await session.client.query('BEGIN TRANSACTION READ ONLY')
+      // Once a query has run, the transaction can no longer be made read-write.
+      await session.client.query('SELECT 1')
+      // The extended protocol takes one statement: nothing can follow a `commit` smuggled in.
+      return session.query(sql, options.values, true)
+    })
+  )
+}
+
+/** Several statements on one `postgres` connection, under the same limits. */
+export function writeSession<T>(container: string, database: string, options: SqlOptions, work: (session: Session) => Promise<T>): Promise<T> {
+  const limits = { ...LIMITS, ...options.limits }
+  return inSlot(container, limits, () => withSession(container, database, true, limits, options, work))
+}
+
+export interface Session {
+  client: Client
+  /** Rows counted as they arrive, against the limit. */
+  query(sql: string, values?: unknown[], oneStatement?: boolean): Promise<Record<string, unknown>[]>
 }
 
 /** So many at once on one database and in all; past that, refused rather than queued. */
@@ -168,15 +212,16 @@ async function inSlot<T>(container: string, limits: typeof LIMITS, work: () => P
   }
 }
 
-async function queryOnce(
+async function withSession<T>(
   container: string,
   database: string,
-  sql: string,
-  port: number,
+  write: boolean,
   limits: typeof LIMITS,
-  signal?: AbortSignal
-): Promise<Record<string, unknown>[]> {
+  { port = 5432, signal }: SqlOptions,
+  work: (session: Session) => Promise<T>
+): Promise<T> {
   if (signal?.aborted) throw new ReadOnlyLimit('The caller went away', 499)
+  const timeoutMs = write ? limits.writeTimeoutMs : limits.timeoutMs
   // The database's own image: it is there, and it has bash.
   const image = (await run('docker', ['inspect', '--format', '{{.Image}}', container], { timeout: 10_000 })).stdout.trim()
   const name = `mb-rosql-${randomBytes(8).toString('hex')}`
@@ -186,53 +231,59 @@ async function queryOnce(
   const tooLarge = () => stop(new ReadOnlyLimit(`The result is larger than ${limits.rows} rows or ${limits.bytes} bytes; add a limit`, 413))
   let socket: ContainerSocket | null = null
   const client = new Client({
-    user: READ_ONLY_ROLE,
+    user: write ? WRITE_ROLE : READ_ONLY_ROLE,
     database,
     host: '127.0.0.1',
     port,
-    statement_timeout: limits.timeoutMs,
+    statement_timeout: timeoutMs,
+    types: TYPES as never,
     // The server looks for a closed connection while it works, and stops: our way of cancelling.
     options: '-c client_connection_check_interval=500',
     // The handshake and the startup rows are small; the slack is for them and the protocol.
     stream: () => (socket = new ContainerSocket(name, container, image, port, limits.bytes + 64 * 1024, tooLarge)),
   })
   client.on('error', () => undefined)
+  let seen = 0
+  const session: Session = {
+    client,
+    query: (sql, values, oneStatement) =>
+      new Promise((resolve, reject) => {
+        const query = new Query({ text: sql, values, ...(oneStatement ? { queryMode: 'extended' } : {}) } as never)
+        // Rows belong to the statement that produced them; the answer is the last statement's.
+        const rows = new Map<unknown, Record<string, unknown>[]>()
+        query.on('row', (row: Record<string, unknown>, result?: unknown) => {
+          if (++seen > limits.rows) return tooLarge()
+          const list = rows.get(result) ?? []
+          list.push(row)
+          rows.set(result, list)
+        })
+        query.on('end', (result: unknown) => resolve(rows.get(Array.isArray(result) ? result.at(-1) : result) ?? []))
+        query.on('error', reject)
+        client.query(query)
+      }),
+  }
   const abort = () => stop(new ReadOnlyLimit('The caller went away', 499))
   signal?.addEventListener('abort', abort, { once: true })
-  const timer = setTimeout(() => stop(new ReadOnlyLimit('The query took too long', 408)), limits.timeoutMs + 20_000)
+  const timer = setTimeout(() => stop(new ReadOnlyLimit('The query took too long', 408)), timeoutMs + 20_000)
   // A database error leaves a working connection; only our own limits mean it may not be.
   let clean = true
   try {
-    const work = (async () => {
+    const done = (async () => {
       await client.connect()
-      await client.query('BEGIN TRANSACTION READ ONLY')
-      // Once a query has run, the transaction can no longer be made read-write.
-      await client.query('SELECT 1')
-      const rows: Record<string, unknown>[] = []
-      await new Promise<void>((resolve, reject) => {
-        // The extended protocol takes one statement: nothing can follow a `commit` smuggled in.
-        const query = new Query({ text: sql, queryMode: 'extended' } as never)
-        query.on('row', (row: Record<string, unknown>) => {
-          if (rows.push(row) > limits.rows) tooLarge()
-        })
-        query.on('end', () => resolve())
-        query.on('error', reject)
-        client.query(query)
-      })
-      return rows
+      return work(session)
     })()
-    work.catch(() => undefined)
-    return await Promise.race([work, stopped])
+    done.catch(() => undefined)
+    return await Promise.race([done, stopped])
   } catch (error) {
     clean = !(error instanceof ReadOnlyLimit)
     throw error
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', abort)
-    // Never wait on a connection that may be dead for longer than the cleanup is given.
+    // Never wait on a connection that may be dead for longer than the cleanup is given. A read's
+    // transaction is rolled back by closing it.
     const bridge = socket as ContainerSocket | null
-    const left =
-      clean && (await within(limits.cleanupMs, client.query('ROLLBACK').then(() => client.end()))) && (await within(limits.cleanupMs, bridge?.exited ?? Promise.resolve()))
+    const left = clean && (await within(limits.cleanupMs, client.end())) && (await within(limits.cleanupMs, bridge?.exited ?? Promise.resolve()))
     if (!left) {
       bridge?.destroy()
       await run('docker', ['rm', '-f', name], { timeout: limits.cleanupMs }).catch(() => undefined)
