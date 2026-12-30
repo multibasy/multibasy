@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db'
-import { AUTH_FIELDS, HOOKS, CALLER_ADDRESS_HEADER, RATE_LIMIT_HEADER, combinedError, fieldError, needsAddressHeader, wireAuthSettings } from '@/lib/auth-settings-fields'
+import { AUTH_FIELDS, HOOKS, CALLER_ADDRESS_HEADER, RATE_LIMIT_HEADER, combinedError, fieldError, needsAddressHeader, wireAuthSettings, withAuthIssuer } from '@/lib/auth-settings-fields'
 import { PLATFORM_MAILS_PER_HOUR, PLATFORM_MAIL_KEY, usesRelay } from '@/lib/platform-smtp'
 import { withProjectLock } from '@/lib/project-lock'
 import { SettingsRolledBack, applySettings } from '@/lib/settings-apply'
@@ -82,7 +82,11 @@ async function saveLocked(projectId: string, sent: unknown) {
   }
 
   try {
-    await applySettings(projectId, slug, changes, ['auth'], (compose) => wireAuthSettings(compose, changes))
+    const oauthServer = (changes.GOTRUE_OAUTH_SERVER_ENABLED ?? env.GOTRUE_OAUTH_SERVER_ENABLED) === 'true'
+    await applySettings(projectId, slug, changes, ['auth'], (compose) => {
+      const wired = wireAuthSettings(compose, changes)
+      return oauthServer ? withAuthIssuer(wired) : wired
+    })
   } catch (error) {
     if (error instanceof SettingsRolledBack) throw new AuthOptionsError(error.message, 422)
     throw error
