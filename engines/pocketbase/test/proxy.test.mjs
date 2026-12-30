@@ -81,8 +81,8 @@ async function setup(t, { route = {}, running = false, stopMs = 0, tickMs = 20, 
     if (panelServer) panelServer.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const request = (path = '/', { method = 'GET', host = 'p.test', body } = {}) => new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: proxy.address().port, path, method, headers: { host }, agent: false }, (res) => {
+  const request = (path = '/', { method = 'GET', host = 'p.test', body, headers = {} } = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: proxy.address().port, path, method, headers: { host, ...headers }, agent: false }, (res) => {
       let text = ''
       res.on('data', (c) => (text += c))
       res.on('end', () => resolve([res.statusCode, text]))
@@ -324,4 +324,44 @@ test('an already-RESTING project is never rate-limited or sent to the panel, eve
   await sleep(100)
   assert.equal((await request())[0], 200)
   assert.equal(panelCalls.length, 0)
+})
+
+test('the wake rate limit counts by the trusted forwarded address, not the socket peer shared by everyone behind a gateway', async (t) => {
+  const { request, panelCalls } = await setup(t, {
+    route: { asleep: true }, panel: { ok: false }, wakeAttemptsPerAddress: 1, wakeAttemptWindowMs: 60_000,
+  })
+  // No router secret on these requests, so the socket peer (every request here, in this test)
+  // governs: the second visitor, on a different real address in production, would still share it
+  // behind a plain gateway - this one request already exhausts the limit for that shared peer.
+  await request('/1')
+  const [status, body] = await request('/2')
+  assert.equal(status, 503)
+  assert.match(body, /slow down/)
+  assert.equal(panelCalls.length, 1)
+})
+
+test('rate limit entries expire and do not accumulate forever', async (t) => {
+  const { request, panelCalls } = await setup(t, {
+    route: { asleep: true }, panel: { ok: false }, wakeAttemptsPerAddress: 1, wakeAttemptWindowMs: 30,
+  })
+  await request('/1')
+  await sleep(80) // past the window, and at least one prune tick (tickMs: 20 in setup)
+  const [status] = await request('/2')
+  assert.equal(status, 503) // still refused - this is the panel's own answer, not the rate limit
+  assert.equal(panelCalls.length, 2) // but it did reach the panel again, proving the limit reset
+})
+
+test('a trusted caller (valid router secret) is rate-limited by its own forwarded address, two of them counted separately', async (t) => {
+  const { request, panelCalls } = await setup(t, {
+    route: { asleep: true }, panel: { ok: false }, wakeAttemptsPerAddress: 1, wakeAttemptWindowMs: 60_000,
+  })
+  const trusted = (forwardedFor) => ({ 'x-multibasy-router': 'test-secret', 'x-forwarded-for': forwardedFor })
+  await request('/1', { headers: trusted('1.2.3.4') })
+  // Same visitor address again, still refused by the rate limit (no second panel call for it)
+  const [blocked] = await request('/2', { headers: trusted('1.2.3.4') })
+  assert.equal(blocked, 503)
+  assert.equal(panelCalls.length, 1)
+  // A different forwarded address, still trusted: its own, fresh allowance.
+  await request('/3', { headers: trusted('5.6.7.8') })
+  assert.equal(panelCalls.length, 2)
 })

@@ -11,13 +11,31 @@ export const ROUTER_HEADER = 'x-multibasy-router'
 
 const digest = (text) => createHash('sha256').update(text).digest()
 
+const routerHeaderMatches = (headers, secret) => {
+  const given = headers[ROUTER_HEADER]
+  return Boolean(secret) && typeof given === 'string' && timingSafeEqual(digest(given), digest(secret))
+}
+
+// The same visitor address `forwardHeaders` trusts enough to forward on: only when this request
+// itself carries a valid router secret (set by something already configured to tell us the real
+// address, such as the gateway in front of this proxy) is its own X-Forwarded-For believed; every
+// other request is identified by the raw socket peer, which behind a plain reverse proxy is the
+// gateway itself for everyone - the safe default when nothing establishes more.
+function trustedClientAddress(headers, remoteAddress, secret) {
+  if (routerHeaderMatches(headers, secret)) {
+    const forwarded = headers['x-forwarded-for']
+    if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim()
+    if (typeof headers['x-real-ip'] === 'string' && headers['x-real-ip'].trim()) return headers['x-real-ip'].trim()
+  }
+  return (remoteAddress || '').replace(/^::ffff:/, '')
+}
+
 // Who the project is told the visitor is. Published on a host address, every connection (the router's too) arrives
 // from the same gateway, so the router is recognised by a secret its router files add, not by its address.
 export function forwardHeaders(incoming, remoteAddress, secret) {
   const headers = { ...incoming }
-  const given = headers[ROUTER_HEADER]
   delete headers[ROUTER_HEADER] // project code must never see it
-  if (secret && typeof given === 'string' && timingSafeEqual(digest(given), digest(secret))) return headers
+  if (routerHeaderMatches(incoming, secret)) return headers
   for (const name of Object.keys(headers)) {
     if (name === 'forwarded' || name === 'x-real-ip' || name.startsWith('x-forwarded-')) delete headers[name]
   }
@@ -40,7 +58,9 @@ export function createProxy({
   // RESTING one still wakes through the controller alone, panel up or down. null disables it: any
   // such project then simply cannot be woken, which is the safe failure, never a silent bypass.
   panelWakeUrl = null,
-  panelWakeTimeoutMs = 10_000,
+  // The panel's own answer can take as long as a real start does - the same ceiling as any other
+  // wake, not an arbitrarily shorter one that would 503 a visitor mid-start.
+  panelWakeTimeoutMs = startTimeoutMs,
   // Per address, not per project: a visitor hammering any one asleep project's host, or trying
   // several, must not be able to spam the panel.
   wakeAttemptsPerAddress = 10,
@@ -82,6 +102,12 @@ export function createProxy({
     if (entry.count >= wakeAttemptsPerAddress) return false
     entry.count++
     return true
+  }
+
+  // Otherwise every address that ever tried to wake something stays in memory forever.
+  function pruneWakeAttempts() {
+    const now = Date.now()
+    for (const [address, entry] of wakeAttempts) if (now >= entry.resetAt) wakeAttempts.delete(address)
   }
 
   // The only call this process ever makes to the panel: may this ASLEEP project wake? The panel
@@ -309,7 +335,7 @@ export function createProxy({
     if (route.paused) return void res.writeHead(503).end('project is paused')
     const s = get(name)
     if (route.asleep && !s.up && !s.starting) {
-      const address = (req.socket.remoteAddress || '').replace(/^::ffff:/, '')
+      const address = trustedClientAddress(req.headers, req.socket.remoteAddress, routerSecret)
       if (!allowWakeAttempt(address)) {
         res.writeHead(503, { 'retry-after': '30' })
         return void res.end('too many attempts to wake a database; slow down')
@@ -322,6 +348,10 @@ export function createProxy({
       await ensure(name)
     } catch (e) {
       log('wake failed', name, e.message)
+      if (e.message === 'asleep') {
+        if (!res.headersSent) res.writeHead(503, { 'retry-after': '60' })
+        return void res.end('This app is asleep. Try again in a minute.')
+      }
       if (!res.headersSent) res.writeHead(503, { 'retry-after': '5' })
       return void res.end('project could not start')
     }
@@ -339,7 +369,7 @@ export function createProxy({
     load()
     await adopt()
     wakeAlwaysOn()
-    timers.push(setInterval(() => { if (load()) adopt().then(wakeAlwaysOn); reap(); report() }, tickMs))
+    timers.push(setInterval(() => { if (load()) adopt().then(wakeAlwaysOn); reap(); report(); pruneWakeAttempts() }, tickMs))
     timers.push(setInterval(adopt, 30 * tickMs))
   })
   server.on('close', () => timers.forEach(clearInterval))
