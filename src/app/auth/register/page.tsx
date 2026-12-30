@@ -203,7 +203,7 @@ export default function RegisterPage() {
           {google && !registrationOpen && (
             <>
               <GoogleButton
-                onClick={() => void signIn('google', { redirectTo: invite ? `/invite/${encodeURIComponent(invite)}` : '/organizations' })}
+                onClick={() => void signIn('google', { redirectTo: invite ? `/invite/${encodeURIComponent(invite)}` : '/auth/landing' })}
               />
               {passwordForm && !mailed && (
                 <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">

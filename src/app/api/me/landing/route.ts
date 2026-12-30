@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server'
 
 import { getSessionUser } from '@/lib/auth'
-import { prisma } from '@/lib/db'
-import { landingFor, requestedPath } from '@/lib/landing'
-import { isSystemAdmin } from '@/lib/system-admin'
+import { requestedPath } from '@/lib/landing'
+import { defaultLandingOf } from '@/lib/landing-user'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,17 +20,9 @@ export async function GET(request: Request) {
   const user = await getSessionUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const record = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: { role: true, disabled: true },
-  })
-
-  // A disabled or missing account is not an administrator, whatever its stored role says.
-  const systemAdmin =
-    record !== null && !record.disabled && isSystemAdmin(record.role)
-
+  const account = await defaultLandingOf(user.id)
   const next = new URL(request.url).searchParams.get('next')
-  const destination = requestedPath(next) ?? landingFor(systemAdmin)
+  const destination = requestedPath(next) ?? account.destination
 
-  return NextResponse.json({ destination, systemAdmin })
+  return NextResponse.json({ destination, systemAdmin: account.systemAdmin })
 }
