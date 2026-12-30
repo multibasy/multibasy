@@ -10,6 +10,7 @@ import { withProjectLock } from '@/lib/project-lock'
 import { recordAudit } from '@/lib/access'
 import * as docker from './docker'
 import { syncRoutes, pocketbaseEngine } from './index'
+import { containerName } from './names'
 import type { EngineProject } from '../types'
 
 // One line per project per day, not per request: the owner is told that a wake failed, not
@@ -57,9 +58,11 @@ async function idlestRestingSibling(ownerId: string, excludeProjectId: string): 
   }
   if (!resting.length) return null
 
+  // report() in proxy.mjs keys this by the route's container name (containerName(slug)), not the
+  // slug alone - the mismatch here meant every lookup missed and the pick was arbitrary.
   const status = await docker.readProxyStatus()
   const idleSince = (slug: string) => {
-    const entry = status[slug]
+    const entry = status[containerName(slug)]
     return entry ? Date.parse(entry.lastActiveAt) : 0 // unknown: treat as longest idle, not shortest
   }
   return resting.reduce((oldest, row) => (idleSince(row.slug) < idleSince(oldest.slug) ? row : oldest))
@@ -101,11 +104,23 @@ export async function decideWake(slug: string): Promise<{ ok: boolean }> {
     await recordWakeRefusalOncePerDay({ ...engineProject, organizationId: project.organizationId })
     return { ok: false }
   }
-  await withProjectLock(`account-capacity:${project.ownerId}`, () =>
+  const claimed = await withProjectLock(`account-capacity:${project.ownerId}`, () =>
     prisma.project.updateMany({ where: { id: sibling.id, status: 'active' }, data: { status: 'asleep' } }))
-  // The sibling's container is already stopped (that is what RESTING means) — only the route file
-  // needs to catch up, so its own next request goes through this same panel path.
+  // Someone else already moved this exact sibling (another decideWake call, racing) - this
+  // attempt gets nothing from it; fail this one rather than chase a different sibling.
+  if (claimed.count === 0) return { ok: false }
+  // The sibling's container was stopped (that is what RESTING means) — only the route file needs
+  // to catch up, so its own next request goes through this same panel path.
   await syncRoutes()
+  // Between the RESTING check above and this write landing, the proxy's own idle-wake can still
+  // start the sibling for a real visitor on its own (it needs nothing from the panel for that,
+  // by design) - so what looked free a moment ago may not be. Give it straight back rather than
+  // run two slots' worth of database on one slot.
+  if ((await docker.containerState(sibling.slug))?.running) {
+    await prisma.project.updateMany({ where: { id: sibling.id, status: 'asleep' }, data: { status: 'active' } })
+    await syncRoutes()
+    return { ok: false }
+  }
   try {
     await pocketbaseEngine.start(engineProject)
     return { ok: true }

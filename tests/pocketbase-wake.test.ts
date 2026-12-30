@@ -85,9 +85,11 @@ describe('decideWake', () => {
       { id: 'sib-older', slug: 'older-slug', idleMinutes: null },
     ])
     docker.containerState.mockImplementation(async (slug: string) => ({ running: false, oomKilled: false }))
+    // Keyed the way report() in proxy.mjs really keys it: by the container name (slug-pb), not
+    // the slug alone - this is exactly the bug that made the pick arbitrary before the fix.
     docker.readProxyStatus.mockResolvedValue({
-      'newer-slug': { running: false, lastActiveAt: new Date('2026-01-02').toISOString() },
-      'older-slug': { running: false, lastActiveAt: new Date('2026-01-01').toISOString() },
+      'newer-slug-pb': { running: false, lastActiveAt: new Date('2026-01-02').toISOString() },
+      'older-slug-pb': { running: false, lastActiveAt: new Date('2026-01-01').toISOString() },
     })
     db.project.updateMany.mockResolvedValue({ count: 1 })
     engineModule.pocketbaseEngine.start.mockResolvedValue(undefined)
@@ -139,9 +141,43 @@ describe('decideWake', () => {
     capacity.previewActiveSlot.mockResolvedValue({ ok: false, status: 403, error: 'no slot' })
     db.project.findMany.mockResolvedValue([{ id: 'sib-older', slug: 'older-slug', idleMinutes: null }])
     docker.containerState.mockResolvedValue({ running: false, oomKilled: false })
+    db.project.updateMany.mockResolvedValue({ count: 1 })
     engineModule.pocketbaseEngine.start.mockRejectedValue(new Error('still broken'))
 
     expect(await decideWake('p1-slug')).toEqual({ ok: false })
     expect(db.project.updateMany).toHaveBeenCalledTimes(1)
+  })
+
+  it('another call already claimed this exact sibling: this attempt fails rather than steal it twice', async () => {
+    db.project.findUnique.mockResolvedValue(project())
+    capacity.previewActiveSlot.mockResolvedValue({ ok: false, status: 403, error: 'no slot' })
+    db.project.findMany.mockResolvedValue([{ id: 'sib-older', slug: 'older-slug', idleMinutes: null }])
+    docker.containerState.mockResolvedValue({ running: false, oomKilled: false })
+    db.project.updateMany.mockResolvedValue({ count: 0 }) // someone else moved it first
+
+    expect(await decideWake('p1-slug')).toEqual({ ok: false })
+    expect(engineModule.pocketbaseEngine.start).not.toHaveBeenCalled()
+  })
+
+  it('the proxy wakes the sibling for a real visitor in the gap: the sleep is given back and this wake is refused', async () => {
+    db.project.findUnique.mockResolvedValue(project())
+    capacity.previewActiveSlot.mockResolvedValue({ ok: false, status: 403, error: 'no slot' })
+    db.project.findMany.mockResolvedValue([{ id: 'sib-older', slug: 'older-slug', idleMinutes: null }])
+    db.project.updateMany.mockResolvedValue({ count: 1 })
+    // Not running during the initial RESTING scan; running again by the time it is rechecked
+    // right after the asleep write lands - exactly the window a real visitor's request fills.
+    docker.containerState.mockResolvedValueOnce({ running: false, oomKilled: false })
+    docker.containerState.mockResolvedValueOnce({ running: true, oomKilled: false })
+
+    expect(await decideWake('p1-slug')).toEqual({ ok: false })
+    expect(engineModule.pocketbaseEngine.start).not.toHaveBeenCalled()
+    expect(db.project.updateMany).toHaveBeenNthCalledWith(1, {
+      where: { id: 'sib-older', status: 'active' }, data: { status: 'asleep' },
+    })
+    expect(db.project.updateMany).toHaveBeenNthCalledWith(2, {
+      where: { id: 'sib-older', status: 'asleep' }, data: { status: 'active' },
+    })
+    expect(db.project.updateMany).toHaveBeenCalledTimes(2)
+    expect(engineModule.syncRoutes).toHaveBeenCalledTimes(2) // once for the sleep, once for giving it back
   })
 })
