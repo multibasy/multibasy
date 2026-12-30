@@ -131,7 +131,7 @@ async function create(request: NextRequest, session: NonNullable<Awaited<ReturnT
 
     if (!result.success) {
       const badInput = databasePassword ? databasePasswordError(databasePassword) : null
-      const status = (result as { status?: 403 | 503 }).status ?? (badInput ? 400 : 500)
+      const status = (result as { status?: 403 | 503 | 409 }).status ?? (badInput ? 400 : 500)
       return NextResponse.json({ error: result.error }, { status })
     }
 

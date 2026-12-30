@@ -196,12 +196,15 @@ export const pocketbaseEngine: Engine = {
         async () => Boolean((await docker.containerState(project.slug))?.running),
       )
       if (!started.ok) startError = started.error
-      // guardedStart only marks the row active once `work` lands - after routesFile was last
-      // written from the row's status (specs/018), so the route it just wrote still says paused.
-      // Refresh it now that the row genuinely says active, or this project is unreachable forever.
-      else await syncRoutes()
     } catch (error) {
       startError = error instanceof Error ? error.message : String(error)
+    } finally {
+      // guardedStart only settles the row's status once `work` is done - after routesFile was
+      // last written from the row's status (specs/018), so the route it just wrote may still say
+      // paused even where the containers are in fact up (guardedStart marks it active anyway, on
+      // a failure that still landed). Refresh it either way, not only on the success path, or a
+      // database whose containers came up despite a later failure stays unreachable regardless.
+      await syncRoutes().catch((e) => console.error(`[pocketbase] route resync for ${project.slug}:`, e))
     }
     if (startError !== null) {
       // Nothing half-made is left behind.
@@ -222,21 +225,25 @@ export const pocketbaseEngine: Engine = {
   },
 
   async start(project) {
-    const started = await guardedStart(
-      project.ownerId,
-      'pocketbase',
-      project.id,
-      async () => {
-        await syncRoutes()
-        await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
-        await docker.startAndWait(project.slug)
-      },
-      async () => Boolean((await docker.containerState(project.slug))?.running),
-    )
-    if (!started.ok) throw new Error(started.error)
-    // Same reason as create(): the route written during work() still says paused (the row was
-    // not yet marked active when it was written), so it must be rewritten now that it is.
-    await syncRoutes()
+    try {
+      const started = await guardedStart(
+        project.ownerId,
+        'pocketbase',
+        project.id,
+        async () => {
+          await syncRoutes()
+          await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
+          await docker.startAndWait(project.slug)
+        },
+        async () => Boolean((await docker.containerState(project.slug))?.running),
+      )
+      if (!started.ok) throw new Error(started.error)
+    } finally {
+      // Same reason as create(): the route written during work() may still say paused, even where
+      // guardedStart settled the row active anyway because the containers came up despite a later
+      // failure. Resync either way, not only when the call as a whole came back ok.
+      await syncRoutes().catch((e) => console.error(`[pocketbase] route resync for ${project.slug}:`, e))
+    }
   },
 
   async stop(project) {

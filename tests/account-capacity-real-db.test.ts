@@ -15,6 +15,7 @@ const wanted = process.env.ACCOUNT_CAPACITY_INTEGRATION === '1'
 describe.skipIf(!wanted)('account capacity against a real database', async () => {
   const { prisma } = await import('../src/lib/db')
   const { claimActiveSlot, writeAccountLimits } = await import('../src/lib/account-capacity')
+  const { guardedStart } = await import('../src/lib/start-guard')
 
   let ownerId = ''
   const projectIds: string[] = []
@@ -68,5 +69,29 @@ describe.skipIf(!wanted)('account capacity against a real database', async () =>
     // Redeploy one of two: p3 (already active) claiming again must not be refused for counting
     // itself alongside the other active one (p2).
     expect(await claimActiveSlot(ownerId, p3)).toEqual({ ok: true })
+  })
+
+  it('a Pause queued during a Resume wins: guardedStart never writes active over it', async () => {
+    // Its own owner, so the other tests' already-active projects for `ownerId` cannot refuse this
+    // one's claim and turn the test into a check of the active limit instead of the race.
+    const racer = await prisma.user.create({ data: { email: `acct-cap-race-${Date.now()}@example.test` } })
+    const p4 = (
+      await prisma.project.create({ data: { name: 'p', slug: `acct-cap-race-${Date.now()}`, ownerId: racer.id, status: 'paused' } })
+    ).id
+    await guardedStart(
+      racer.id,
+      'supabase',
+      p4,
+      async () => {
+        // The Pause a person clicked while this Resume was still running - a real write against
+        // the same row, racing guardedStart's own final write, not a mock standing in for one.
+        await prisma.project.updateMany({ where: { id: p4 }, data: { status: 'paused' } })
+        return 'resumed'
+      },
+      async () => true,
+    )
+    expect((await prisma.project.findUniqueOrThrow({ where: { id: p4 } })).status).toBe('paused')
+    await prisma.project.delete({ where: { id: p4 } })
+    await prisma.user.delete({ where: { id: racer.id } })
   })
 })

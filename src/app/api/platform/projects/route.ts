@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
       enabledServices: body.enabledServices,
     })
     if (!created?.success || !created.project) {
-      const status = (created as { status?: 403 | 503 } | undefined)?.status ?? 500
+      const status = (created as { status?: 403 | 503 | 409 } | undefined)?.status ?? 500
       return NextResponse.json(
         { error: status === 500 ? 'Project creation failed' : created?.error, detail: created?.error ?? null },
         { status }
