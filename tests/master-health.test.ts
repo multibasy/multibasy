@@ -41,9 +41,11 @@ describe('the master database in the system view', () => {
       'src/app/api/studio-auth/start/route.ts',
       'src/app/gateway/studio/[slug]/[[...rest]]/route.ts',
       'src/components/master-database-card.tsx',
+      'src/lib/backup-scheduler-runtime.ts',
       'src/lib/studio-access.ts',
       'src/lib/traefik.ts',
       'src/lib/vault.ts',
+      'src/lib/wal.ts',
     ])
   })
 })

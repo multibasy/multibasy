@@ -10,6 +10,8 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
+import { MASTER_SLUG } from './master'
+import { masterContainer } from './master-containers'
 import { getBackupsBasePath } from './paths'
 import { must, run } from './shell'
 
@@ -25,6 +27,8 @@ const dataPath = () => path.dirname(getBackupsBasePath())
 export const walDirectory = (slug: string) => path.join(dataPath(), 'wal', slug)
 const settingFile = () => path.join(dataPath(), 'shared', 'pitr.json')
 export const receiverName = (slug: string) => `${slug}-walreceiver`
+/** The master database is not a project: its container is found by its compose labels. */
+const dbContainer = async (slug: string) => (slug === MASTER_SLUG ? masterContainer('db') : `${slug}-db`)
 
 export async function pitrProjects(): Promise<string[]> {
   try {
@@ -89,15 +93,15 @@ async function record(slug: string, enabled: boolean): Promise<void> {
   await fs.writeFile(settingFile(), JSON.stringify(enabled ? [...others, slug] : others))
 }
 
-const sql = (slug: string, statement: string) =>
+const sql = async (slug: string, statement: string) =>
   must(`${slug}: ${statement.slice(0, 40)}`, 'docker', [
-    'exec', `${slug}-db`, 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc', statement,
+    'exec', await dbContainer(slug), 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc', statement,
   ])
 
-export function receiverArgs(slug: string, image: string, directory: string): string[] {
+export function receiverArgs(slug: string, image: string, directory: string, db = `${slug}-db`): string[] {
   return [
     'run', '-d', '--name', receiverName(slug), '--restart', 'unless-stopped',
-    '--network', `container:${slug}-db`, '--no-healthcheck', '--cpus', '0.5', '--memory', '128m',
+    '--network', `container:${db}`, '--no-healthcheck', '--cpus', '0.5', '--memory', '128m',
     '--label', `smbt.walreceiver=${slug}`,
     '-v', `${directory}:/wal`, '--entrypoint', 'pg_receivewal', image,
     '-h', '127.0.0.1', '-p', '$PGPORT', '-U', 'supabase_admin', '--slot', WAL_SLOT, '-D', '/wal',
@@ -113,7 +117,7 @@ export const databasePort = (inspected: string): string => inspected.match(/(?:^
 /** Make the stream exist. Safe to call again and again; a recreated database gets a new receiver. */
 export async function ensureReceiver(slug: string): Promise<void> {
   if (restoring.has(slug)) return
-  const db = `${slug}-db`
+  const db = await dbContainer(slug)
   const info = await must(`${slug}: inspect`, 'docker', [
     'inspect', '-f', '{{.State.Running}} {{.Id}} {{.Config.Image}} {{range .Config.Env}}{{println .}}{{end}}', db,
   ])
@@ -145,7 +149,7 @@ export async function ensureReceiver(slug: string): Promise<void> {
   if (up === 'true' && rightPort && network === `container:${id}` && Date.parse(since) > Date.parse(dbStarted.trim())) return
   await run('docker', ['rm', '-f', receiverName(slug)])
   await fs.mkdir(walDirectory(slug), { recursive: true, mode: 0o700 })
-  await must(`${slug}: log receiver`, 'docker', receiverArgs(slug, image, walDirectory(slug)).map((a) => (a === '$PGPORT' ? port : a)))
+  await must(`${slug}: log receiver`, 'docker', receiverArgs(slug, image, walDirectory(slug), db).map((a) => (a === '$PGPORT' ? port : a)))
 }
 
 export async function enablePitr(slug: string): Promise<void> {
@@ -161,7 +165,7 @@ export async function disablePitr(slug: string): Promise<void> {
   await run('docker', ['rm', '-f', receiverName(slug)])
   await sql(slug, `select pg_drop_replication_slot(slot_name) from pg_replication_slots where slot_name = '${WAL_SLOT}' and not active`)
   await sql(slug, 'alter system reset max_slot_wal_keep_size')
-  await must(`${slug}: remove rule`, 'docker', ['exec', `${slug}-db`, 'sed', '-i', `/^${HBA_RULE.replace(/\//g, '\\/')}$/d`, HBA])
+  await must(`${slug}: remove rule`, 'docker', ['exec', await dbContainer(slug), 'sed', '-i', `/^${HBA_RULE.replace(/\//g, '\\/')}$/d`, HBA])
   await sql(slug, 'select pg_reload_conf()')
   await endEra(slug)
   await setEraStart(slug, null)
