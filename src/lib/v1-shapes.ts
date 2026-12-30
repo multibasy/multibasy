@@ -30,6 +30,15 @@ export async function databaseVersion(slug: string): Promise<{ version: string; 
   return postgresVersionOf(compose) ?? { version: '', engine: '' }
 }
 
+/** A panel reached by IP or `localhost` has no domain for projects to hang off; the list still answers. */
+function fallbackDomain(): string {
+  try {
+    return platformBaseDomainOrThrow()
+  } catch {
+    return 'invalid'
+  }
+}
+
 export async function projectShape(
   project: { id: string; slug: string; name: string; status: string; region: string | null; createdAt: Date; envVars: Array<{ key: string; value: string }> },
   ref: string,
@@ -47,6 +56,6 @@ export async function projectShape(
     created_at: project.createdAt.toISOString(),
     status: project.status === 'active' ? 'ACTIVE_HEALTHY' : 'INACTIVE',
     // The database has no public address; the field is part of the shape.
-    database: { host: `db.${ref}.${projectDomainOf(env, platformBaseDomainOrThrow())}`, version: postgres.version, postgres_engine: postgres.engine, release_channel: 'ga' },
+    database: { host: `db.${ref}.${projectDomainOf(env, fallbackDomain())}`, version: postgres.version, postgres_engine: postgres.engine, release_channel: 'ga' },
   }
 }
