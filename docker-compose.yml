@@ -11,6 +11,17 @@ services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    # Some hosts give every container the settings of the whole app. The database keeps its own and
+    # the image's, and forgets the rest before it starts.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        for n in $$(env | sed 's/=.*//'); do case "$$n" in
+        PATH|HOME|HOSTNAME|LANG|PGDATA|PG_MAJOR|PG_VERSION|PG_SHA256|GOSU_VERSION|DOCKER_PG_LLVM_DEPS|POSTGRES_USER|POSTGRES_PASSWORD|POSTGRES_DB) ;;
+        *[!A-Za-z0-9_]*) ;;
+        *) unset "$$n" ;;
+        esac; done; exec docker-entrypoint.sh postgres
     environment:
       POSTGRES_USER: ${SERVICE_USER_POSTGRES:-supabase_multitenant}
       POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES:?set a database password}
@@ -94,7 +105,8 @@ services:
 
   rest:
     networks: [master]
-    image: postgrest/postgrest:v14.18
+    build:
+      context: ./system/rest
     restart: unless-stopped
     depends_on:
       system-init:
@@ -109,6 +121,8 @@ services:
       start_period: 20s
     volumes:
       - secrets-rest:/secrets:ro
+    entrypoint: ["/bin/sh", "/secrets/run.sh"]
+    command: ["postgrest"]
     environment:
       PGRST_DB_URI: "@/secrets/db-uri"
       PGRST_JWT_SECRET: "@/secrets/jwt-secret"
@@ -230,7 +244,8 @@ services:
         condition: service_completed_successfully
     volumes:
       - secrets-gateway:/secrets:ro
-    command: ["envoy", "-c", "/secrets/envoy.json", "--log-level", "warning"]
+    entrypoint: ["/bin/sh", "/secrets/run.sh"]
+    command: ["/docker-entrypoint.sh", "envoy", "-c", "/secrets/envoy.json", "--log-level", "warning"]
 
   panel:
     networks: [default, master]
