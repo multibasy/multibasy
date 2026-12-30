@@ -130,7 +130,7 @@ jobs:
       - name: Fetch the core's listener template
         run: curl -fsSL -o "$RUNNER_TEMP/lds.template.yaml" https://raw.githubusercontent.com/supabase/supabase/master/docker/volumes/api/envoy/lds.template.yaml
       - name: Run it
-        run: npx vitest run tests/gateway-envoy.test.ts
+        run: npx vitest run tests/gateway-envoy.test.ts tests/gateway-drain.test.ts
         env:
           ENVOY_TEST: "1"
           LDS_TEMPLATE: ${{ runner.temp }}/lds.template.yaml

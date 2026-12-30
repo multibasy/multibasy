@@ -1,3 +1,6 @@
+import { isPersonalToken } from '@/lib/access-tokens'
+import { pocketbaseCall } from '@/lib/platform-token'
+import { takeBackup } from '@/lib/engines/requests'
 import { NextRequest, NextResponse } from 'next/server'
 
 import { apiTokenErrorResponse, requirePlatformAccess } from '@/lib/api-tokens'
@@ -15,6 +18,11 @@ import { prisma } from '@/lib/db'
 
 /** Backups of a project: list them, or take one now. */
 export async function GET(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  if (isPersonalToken(request)) {
+    return pocketbaseCall(request, (await ctx.params).id, '/api/platform/projects/{id}/backups', 'backup:read', async (project) => ({
+      backups: await listBackups(project.id),
+    }))
+  }
   try {
     await requirePlatformAccess(request, 'read')
     const { id } = await ctx.params
@@ -27,6 +35,11 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ id: str
 }
 
 export async function POST(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  if (isPersonalToken(request)) {
+    return pocketbaseCall(request, (await ctx.params).id, '/api/platform/projects/{id}/backups', 'backup:create', async (project) => {
+      return takeBackup(project)
+    })
+  }
   try {
     const actor = await requirePlatformAccess(request, 'admin')
     const { id } = await ctx.params

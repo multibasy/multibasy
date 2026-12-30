@@ -27,8 +27,8 @@ export type TokenAccess = 'read' | 'full'
  * role (lib/readonly-sql.ts).
  */
 export const TOKEN_PERMISSIONS: Record<TokenAccess, readonly Permission[]> = {
-  read: ['org:read', 'project:read', 'analytics:read', 'db:sql'],
-  full: ['org:read', 'project:read', 'analytics:read', 'db:sql', 'project:create', 'project:update', 'project:deploy', 'env:read', 'env:write'],
+  read: ['org:read', 'project:read', 'analytics:read', 'db:sql', 'backup:read'],
+  full: ['org:read', 'project:read', 'analytics:read', 'db:sql', 'backup:read', 'backup:create', 'project:create', 'project:update', 'project:deploy', 'env:read', 'env:write'],
 }
 
 export function mintAccessToken(): { token: string; tokenHash: string; prefix: string } {
@@ -77,6 +77,9 @@ function count(key: string, now: number): void {
 }
 
 export const resetRateLimits = (): void => windows.clear()
+
+/** Whether the request carries a personal access token, whatever it is worth. */
+export const isPersonalToken = (request: Request): boolean => /^Bearer\s+sbp_/i.test(request.headers.get('authorization')?.trim() ?? '')
 
 /** The caller's address as the router in front saw it: the last entry is the one it added itself. */
 export function callerAddress(request: Request): string {
@@ -145,8 +148,25 @@ export async function tokenAllows(actor: TokenActor, permission: Permission): Pr
 export async function tokenProject(actor: TokenActor, ref: string, permission: Permission) {
   const row = await prisma.projectRef.findUnique({ where: { ref } })
   const project = row
-    ? await prisma.project.findFirst({ where: { id: row.projectId, organizationId: actor.organizationId } })
+    ? await prisma.project.findFirst({
+        // PocketBase projects are not part of /v1.
+        where: { id: row.projectId, organizationId: actor.organizationId, engine: 'supabase', status: { not: 'deleted' } },
+        include: { envVars: true },
+      })
     : null
+  return reached(actor, project, permission)
+}
+
+/** A project by id or slug, of the given engine, if this token reaches it. For `/api/platform`. */
+export async function tokenEngineProject(actor: TokenActor, idOrSlug: string, engine: string, permission: Permission) {
+  const project = await prisma.project.findFirst({
+    where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }], organizationId: actor.organizationId, engine, status: { not: 'deleted' } },
+    include: { envVars: true },
+  })
+  return reached(actor, project, permission)
+}
+
+async function reached<T extends { id: string }>(actor: TokenActor, project: T | null, permission: Permission): Promise<T> {
   if (!project || (actor.projectId && actor.projectId !== project.id)) throw new TokenError('Project not found', 404)
   if (!(await tokenAllows(actor, permission))) throw new TokenError(`This token may not do that (${permission})`, 403)
   return project

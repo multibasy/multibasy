@@ -17,7 +17,14 @@ project of it.
 - Organization administrators see the tokens that reach their organization, under its settings,
   and can revoke them.
 
-This first part answers `/v1/profile`, `/v1/organizations` and `/v1/projects`.
+## What answers so far
+
+`/v1/profile`, `/v1/organizations`, `/v1/projects` and, for one project: its keys, storage limit,
+database types (`gen types`) and an empty pooler list, so that `link` goes through. A read token is
+shown the anon and publishable keys only.
+
+PocketBase projects are not part of `/v1`. The same token reaches them on `/api/platform`: list,
+state, logs (full), pause and resume (full), backups (list; full takes one).
 
 ## Project refs
 
