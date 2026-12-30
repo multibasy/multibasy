@@ -12,7 +12,7 @@ system_dir=${SYSTEM_DIR:-/data/system}
 if [ -f /secrets/env ]; then
   node /app/system/migrate.mjs || true
 fi
-if [ -f "$system_dir/master-in-use" ]; then
+if [ -f "$system_dir/master-in-use" ] || [ -f "$system_dir/../shared/master-in-use" ]; then
   # The data is there. Starting on the old database instead would show, and change, stale data.
   if [ ! -f /secrets/env ]; then
     echo "Error: this installation's data is in the master database, and its settings are missing." >&2

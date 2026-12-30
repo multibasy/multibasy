@@ -17,6 +17,8 @@ describe('moving the panel’s data into the master database', () => {
   it('goes back only when asked, and then stays back', () => {
     expect(decide({ ...state, inUse: true, returnAsked: true })).toBe('return')
     expect(decide({ ...state, returnAsked: true })).toBe('stay-old')
+    // A lost or new, empty old volume: refused, not half done.
+    expect(decide({ ...state, inUse: true, returnAsked: true, oldTables: 0 })).toBe('refuse-return')
   })
 
   it('refuses to move forward when something would be left behind', () => {
