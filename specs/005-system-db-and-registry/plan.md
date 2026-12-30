@@ -21,8 +21,9 @@ is nothing an anon or service key could read the platform's tables through.
   idle it. The system view shows it as its own fixed entry.
 - Studio opens through the panel's gateway, for `users.role = owner` only, with the same audit entry
   as a project's Studio.
+- To try once for real before building (T000): what Studio shows on its Auth, Storage and API
+  pages with no service behind them. Pages that only show errors are hidden.
 - To verify in the rehearsal: Studio's table and SQL editors need only `meta`. Its Auth, Storage and
-  API pages have no service behind them here; they must be hidden or say so.
 
 ## Backups, recovery, vault
 
@@ -76,8 +77,12 @@ One script, run on the host, repeatable until the last step:
    panel on the old database.
 5. Switch `DATABASE_URL`, start the panel, check sign-in, a project page and a backup.
 
+The panel is closed from step 3 until the comparison of step 4 has passed and the checks of step 5
+are done: nothing can be written in between, so the two sides cannot differ and the window is
+minutes. Projects keep running and answering during that time; only the panel is away.
+
 Way back, one step: deploy the previous release, which uses the old volume, untouched. What was
-changed after the switch is lost on the way back, and the script says so.
+changed in the panel after it was opened again is lost on the way back, and the script says so.
 
 Rehearsed in the VM on a copy with invented data, including a failed check and the way back.
 
