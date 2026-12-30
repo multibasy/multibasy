@@ -61,6 +61,7 @@ describe('the master database secrets', () => {
     const files = serviceFiles(templates, makeSecrets(), ['NEXTAUTH_SECRET'])
     expect(files.rest['run.sh']).toBe(files.auth['run.sh'])
     expect(files.rest.env).toBe('unset NEXTAUTH_SECRET\n')
+    expect(files.gateway).toEqual({ env: 'unset NEXTAUTH_SECRET\n', 'run.sh': files.auth['run.sh'] })
   })
 
   it('forget what the host adds to every container, and name the database administrator', () => {

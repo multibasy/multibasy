@@ -130,13 +130,13 @@ COMPOSE = {
 }
 # What a program sets for itself or its children while running: name patterns, per service.
 OWN = {
-    'master-db': r'PGDATA|PG_.*|PGLOCALEDIR|PGSYSCONFDIR|LC_.*|LANG|GOSU_.*',
+    'master-db': r'PGDATA|PG_.*|PGLOCALEDIR|PGSYSCONFDIR|LC_.*|LANG|GOSU_.*|NIX_.*',
     'db': r'PGDATA|PG_.*|PGLOCALEDIR|PGSYSCONFDIR|LC_.*|LANG|GOSU_.*',
-    'realtime': r'RELEASE_.*|BINDIR|ROOTDIR|EMU|PROGNAME|ELIXIR_.*|ERL_.*|LANG|LC_.*|RLIMIT_NOFILE',
+    'realtime': r'PHX_SERVER|RELEASE_.*|BINDIR|ROOTDIR|EMU|PROGNAME|ELIXIR_.*|ERL_.*|LANG|LC_.*|RLIMIT_NOFILE',
     'storage': r'NODE_.*|npm_.*',
     'meta': r'NODE_.*|npm_.*',
     'studio': r'NODE_.*|npm_.*|NEXT_.*|__NEXT_.*',
-    'system-gateway': r'ENVOY_.*',
+    'system-gateway': r'ENVOY_.*|loglevel',
 }
 TEMPLATE_OF = {'master-db': 'db', 'system-gateway': 'gateway'}
 # The panel is where the installation's settings belong.
@@ -273,12 +273,13 @@ if args.session_cookie:
 else:
     skip('a session made before is still valid', 'no --session-cookie: a person checks this')
 
-STUDIO = '/gateway/studio/multibasy-system/'
+STUDIO = '/gateway/studio/multibasy-system'
 anonymous = fetch(STUDIO)
 check('master Studio sends a stranger to sign in', anonymous['status'] == 307 and '/auth/login' in (anonymous['location'] or ''), str(anonymous['status']))
 if args.admin_cookie:
     answer = fetch(STUDIO, args.admin_cookie)
-    check('master Studio opens for the panel owner', answer['status'] == 308, str(answer['status']))
+    opens = answer['status'] == 308 and (answer['location'] or '').startswith('https://multibasy-system-studio.')
+    check('master Studio opens for the panel owner', opens, str(answer['status']))
 else:
     skip('master Studio opens for the panel owner', 'no --admin-cookie: a person checks this')
 if args.member_cookie:
