@@ -136,7 +136,7 @@ const logs = await answer('/analytics/endpoints/logs?sql=select+1')
 assert.equal(logs.status, 400)
 assert.match((await logs.json()).message, /postgres_logs/)
 for (const [route, method, status] of [
-  ['/types/typescript', 'GET', 503],
+  ['/types/typescript', 'GET', 501],
   ['/database/query', 'POST', 400],
   ['/database/migrations', 'POST', 400],
   ['/functions/deploy', 'POST', 400],
