@@ -86,3 +86,14 @@ image name `webboxes/supabase-multitenant`, the npm package name, data paths und
 `docker-compose.yml` still names one deployment's hosts in its Traefik labels. Coolify escapes `$` in
 labels, so a variable there is not filled in. When the panel's route changes for another reason,
 delete the `smt-panel-*` labels and set the hosts in Coolify's own Domains field, which writes them.
+
+## Ticket: access for one outside application (no code yet)
+
+webboxes.ai will offer "one click, a database for this app" on top of this panel.
+
+- A token narrower than `admin` that can create, read and delete **only the databases it made
+  itself**. It stays on the calling application's server. Today creating a project needs a
+  system-admin token, which is far too wide to hand to an application. Needed before clients use the
+  one click.
+- The address of a PocketBase project readable again by token. Today it is given once, in the answer
+  to the create call.
