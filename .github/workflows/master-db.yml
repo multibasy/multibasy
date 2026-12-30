@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 30
     env:
       # For this throwaway runner only; a real installation makes its own.
+      SERVICE_PASSWORD_POSTGRES: ci-only-database-password
       SERVICE_PASSWORD_NEXTAUTHSECRET: ci-only-session-secret-not-used-anywhere-else
     steps:
       - uses: actions/checkout@v6
@@ -41,4 +42,4 @@ jobs:
         if: failure()
         run: |
           docker compose ps -a
-          docker compose logs --tail 40 system-init db panel rest realtime system-gateway
+          docker compose logs --tail 40 system-init master-db db panel rest realtime system-gateway

@@ -31,7 +31,7 @@ case $AT in *[\'\\]*) fail "the time must not contain quotes or backslashes" ;; 
 
 # The master's database container is the one that keeps its data in the volume master_data.
 db=
-for id in $(docker ps -aq --filter label=com.docker.compose.service=db); do
+for id in $(docker ps -aq --filter label=com.docker.compose.service=master-db); do
     case $(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' "$id") in
         *master_data*) [ -z "$db" ] || fail "more than one master database here"; db=$id ;;
     esac

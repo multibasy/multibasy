@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { fill, gatewayConfig, keptSecrets, makeSecrets as make, serviceFiles as filesFor, unmigratedDatabase } from '../system/init.mjs'
+import { fill, gatewayConfig, keptSecrets, makeSecrets as make, serviceFiles as filesFor } from '../system/init.mjs'
 
 // The script is plain JavaScript; these are the shapes the tests read.
 const makeSecrets = make as () => Record<string, string>
@@ -66,14 +66,5 @@ describe('the master database secrets', () => {
     expect(config).not.toContain('meta')
     expect(config).not.toContain('studio')
     expect(config).toContain('/graphql/v1')
-  })
-
-  it('refuses to start beside an old panel database that was not migrated', () => {
-    const [old, marker] = [temp(), path.join(temp(), 'migrated')]
-    expect(unmigratedDatabase(old, marker)).toBe(false)
-    fs.writeFileSync(path.join(old, 'PG_VERSION'), '16')
-    expect(unmigratedDatabase(old, marker)).toBe(true)
-    fs.writeFileSync(marker, '')
-    expect(unmigratedDatabase(old, marker)).toBe(false)
   })
 })

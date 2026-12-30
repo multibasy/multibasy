@@ -133,7 +133,7 @@ async function dumpDatabase(container: string, label: string, directory: string)
  * as dumps beside it, and the stack's secrets. Taken inside its container, whose tools match it.
  */
 async function dumpMaster(directory: string): Promise<void> {
-  const container = await masterContainer('db')
+  const container = await masterContainer('master-db')
   await dumpDatabase(container, 'the master database', directory)
   await must('panel database dump', 'docker', ['exec', container, 'pg_dump', '-U', 'supabase_admin', '-d', 'postgres', '-Fc', '-n', 'multibasy'], {
     stdoutFile: path.join(directory, 'panel.dump'),

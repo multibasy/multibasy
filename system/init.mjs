@@ -79,7 +79,7 @@ export function serviceFiles(templates, secrets) {
   files.db.env += `MULTIBASY_DB_PASSWORD=${quote(secrets.MULTIBASY_DB_PASSWORD)}\n`
   files.rest = { 'db-uri': fill(templates.rest.PGRST_DB_URI, secrets), 'jwt-secret': secrets.JWT_SECRET }
   files.panel = {
-    env: `DATABASE_URL=${quote(`postgresql://multibasy:${secrets.MULTIBASY_DB_PASSWORD}@db:5432/postgres?schema=multibasy`)}\nMASTER_STUDIO_URL='http://studio:3000'\n`,
+    env: `DATABASE_URL=${quote(`postgresql://multibasy:${secrets.MULTIBASY_DB_PASSWORD}@master-db:5432/postgres?schema=multibasy`)}\nMASTER_STUDIO_URL='http://studio:3000'\n`,
   }
   return files
 }
@@ -118,11 +118,6 @@ export function gatewayConfig() {
   })
 }
 
-/** An installation from before the master database must be migrated, not started empty. */
-export function unmigratedDatabase(oldData, marker) {
-  return fs.existsSync(path.join(oldData, 'PG_VERSION')) && !fs.existsSync(marker)
-}
-
 function write(file, content) {
   fs.rmSync(file, { force: true })
   // Readable inside the one container that mounts the volume, whatever user it runs as.
@@ -132,10 +127,6 @@ function write(file, content) {
 function main() {
   const store = process.env.SYSTEM_DIR || '/data/system'
   const out = process.env.SECRETS_DIR || '/out'
-  if (unmigratedDatabase(process.env.OLD_DATA_DIR || '/old-db', path.join(store, 'migrated'))) {
-    console.error('This installation still keeps its data in the old panel database. Run scripts/migrate-to-master-db.sh first. No data was changed; the previous release starts again as it was.')
-    process.exit(1)
-  }
   const secrets = keptSecrets(path.join(store, 'secrets.json'))
   const templates = JSON.parse(fs.readFileSync(path.join(HERE, 'env.json'), 'utf8'))
   for (const [service, files] of Object.entries(serviceFiles(templates, secrets))) {

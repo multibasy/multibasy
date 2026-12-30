@@ -28,7 +28,7 @@ export const walDirectory = (slug: string) => path.join(dataPath(), 'wal', slug)
 const settingFile = () => path.join(dataPath(), 'shared', 'pitr.json')
 export const receiverName = (slug: string) => `${slug}-walreceiver`
 /** The master database is not a project: its container is found by its compose labels. */
-const dbContainer = async (slug: string) => (slug === MASTER_SLUG ? masterContainer('db') : `${slug}-db`)
+const dbContainer = async (slug: string) => (slug === MASTER_SLUG ? masterContainer('master-db') : `${slug}-db`)
 
 export async function pitrProjects(): Promise<string[]> {
   try {

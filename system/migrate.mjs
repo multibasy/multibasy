@@ -1,0 +1,213 @@
+/**
+ * Moves an installation's own data into the master database, from inside the new panel, before it
+ * serves anything. The old database is only read. Whatever goes wrong, the panel stays on the old
+ * database and keeps working: no way of updating can leave it down because of this step.
+ *
+ * The state is a few files in /data/system:
+ *   master-in-use        the panel's data is in the master database; never fall back to the old one
+ *   return-to-old        written by the operator: copy everything back and run on the old database
+ *   migration-failed.txt why the last attempt did not switch
+ *   migration.json       what the last copy moved, and how long it took
+ */
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const ident = (name) => `"${String(name).replaceAll('"', '""')}"`
+const literal = (value) => `'${String(value).replaceAll("'", "''")}'`
+
+/** What to do, from the files alone and what the two databases hold. */
+export function decide({ inUse, returnAsked, masterSaysInUse, oldTables }) {
+  if (returnAsked) return inUse ? 'return' : 'stay-old'
+  if (inUse) return 'use-master'
+  if (masterSaysInUse) return 'mark'
+  return oldTables === 0 ? 'fresh' : 'migrate'
+}
+
+/**
+ * The tables and columns to copy from `source` to `target`, as `{ table: [columns] }`. Moving forward,
+ * everything the old database holds must have a place; going back, only what the old one knows is
+ * copied.
+ */
+export function plan(source, target, { everything }) {
+  const columns = {}
+  const missing = []
+  for (const [table, names] of Object.entries(everything ? source : target)) {
+    const other = (everything ? target : source)[table]
+    if (!other) {
+      if (everything) missing.push(table)
+      continue
+    }
+    missing.push(...(everything ? names.filter((name) => !other.includes(name)).map((name) => `${table}.${name}`) : []))
+    columns[table] = names.filter((name) => other.includes(name))
+  }
+  if (missing.length) throw new Error(`The new database has no place for: ${missing.join(', ')}`)
+  return columns
+}
+
+/** `psql` against one side. `input` is piped in; the answer is its output. */
+function psql(db, commands, input) {
+  return new Promise((resolve, reject) => {
+    const args = ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-h', db.host, '-p', db.port, '-U', db.user, '-d', db.database, ...commands.flatMap((c) => ['-c', c])]
+    const child = spawn('psql', args, { env: { ...process.env, PGPASSWORD: db.password, PGCONNECT_TIMEOUT: '5' }, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
+    const out = []
+    let err = ''
+    child.stdout.on('data', (chunk) => out.push(chunk))
+    child.stderr.on('data', (chunk) => (err += chunk))
+    child.on('error', reject)
+    child.on('close', (code) => (code === 0 ? resolve(Buffer.concat(out)) : reject(new Error(err.trim().slice(-400) || `psql exited ${code}`))))
+    if (input) {
+      child.stdin.on('error', () => {})
+      child.stdin.end(input)
+    }
+  })
+}
+
+const rows = async (db, query) => String(await psql(db, [query])).split('\n').filter(Boolean)
+
+async function columnsOf(db) {
+  const found = {}
+  const query = `select c.table_name, c.column_name from information_schema.columns c join information_schema.tables t
+    using (table_schema, table_name) where t.table_type = 'BASE TABLE' and c.table_schema = ${literal(db.schema)}
+    and c.table_name <> '_prisma_migrations' order by c.table_name, c.ordinal_position`
+  for (const line of await rows(db, query)) {
+    const [table, column] = line.split('|')
+    ;(found[table] ??= []).push(column)
+  }
+  return found
+}
+
+/** Row count and a checksum of the contents, the same on both sides when the rows are. */
+async function fingerprint(db, table, columns) {
+  const query = `select count(*) || ' ' || coalesce(md5(string_agg(h, '' order by h)), '-') from
+    (select md5(row(${columns.map(ident).join(', ')})::text) as h from ${ident(db.schema)}.${ident(table)}) x`
+  return (await rows(db, query))[0]
+}
+
+async function sequences(db) {
+  return rows(db, `select sequencename || ' ' || coalesce(last_value::text, '-') from pg_sequences where schemaname = ${literal(db.schema)} order by 1`)
+}
+
+/** Replace the target's contents with the source's, then compare the two, table by table. */
+export async function copy(source, target, { everything, log = console.log }) {
+  const [from, to] = [await columnsOf(source), await columnsOf(target)]
+  const columns = plan(from, to, { everything })
+  const tables = Object.keys(columns)
+  // No order of foreign keys to get right: they are not checked while loading.
+  const quiet = 'set session_replication_role = replica'
+  await psql(target, [`truncate ${tables.map((t) => `${ident(target.schema)}.${ident(t)}`).join(', ')} cascade`])
+  const moved = {}
+  for (const table of tables) {
+    const names = columns[table].map(ident).join(', ')
+    const data = await psql(source, [`copy ${ident(source.schema)}.${ident(table)} (${names}) to stdout`])
+    await psql(target, [quiet, `\\copy ${ident(target.schema)}.${ident(table)} (${names}) from pstdin`], data)
+  }
+  for (const line of await sequences(source)) {
+    const [name, value] = line.split(' ')
+    if (value !== '-') await psql(target, [`select setval(${literal(`${ident(target.schema)}.${ident(name)}`)}, ${Number(value)}, true)`])
+  }
+  for (const table of tables) {
+    const [before, after] = [await fingerprint(source, table, columns[table]), await fingerprint(target, table, columns[table])]
+    if (before !== after) throw new Error(`The copy of ${table} does not match: ${before.split(' ')[0]} rows before, ${after.split(' ')[0]} after`)
+    moved[table] = Number(before.split(' ')[0])
+    log(`  ${table}: ${moved[table]} rows`)
+  }
+  const [a, b] = [await sequences(source), await sequences(target)]
+  if (a.join() !== b.join()) throw new Error('The sequences do not match')
+  return { tables: moved, sequences: a.length }
+}
+
+/** A Prisma style address as psql parts. */
+export function parts(url, schema = 'public') {
+  const u = new URL(url)
+  return { host: u.hostname, port: u.port || '5432', user: decodeURIComponent(u.username), password: decodeURIComponent(u.password), database: u.pathname.slice(1), schema: u.searchParams.get('schema') || schema }
+}
+
+async function reachable(db, seconds) {
+  const deadline = Date.now() + seconds * 1000
+  for (;;) {
+    try {
+      await psql(db, ['select 1'])
+      return true
+    } catch (error) {
+      if (Date.now() > deadline) return false
+      await sleep(2000)
+    }
+  }
+}
+
+function pushSchema(url) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('npx', ['prisma', 'db', 'push', '--skip-generate'], { cwd: '/app', env: { ...process.env, DATABASE_URL: url }, stdio: 'inherit' })
+    child.on('error', reject)
+    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error('could not create the tables in the master database'))))
+  })
+}
+
+async function main() {
+  const dir = process.env.SYSTEM_DIR || '/data/system'
+  const file = (name) => path.join(dir, name)
+  const has = (name) => fs.existsSync(file(name))
+  const masterUrl = fs.readFileSync('/secrets/env', 'utf8').match(/^DATABASE_URL='(.*)'$/m)[1]
+  const admin = () => ({ ...parts(masterUrl), user: 'supabase_admin', password: JSON.parse(fs.readFileSync(file('secrets.json'), 'utf8')).POSTGRES_PASSWORD })
+  const old = parts(process.env.DATABASE_URL)
+  const mark = async () => {
+    await psql(admin(), [`comment on schema multibasy is ${literal(`in use since ${new Date().toISOString()}`)}`])
+    fs.writeFileSync(file('master-in-use'), `${new Date().toISOString()}\n`)
+    fs.rmSync(file('migration-failed.txt'), { force: true })
+  }
+
+  const inUse = has('master-in-use')
+  const returnAsked = has('return-to-old')
+  if (inUse && !returnAsked) return
+  if (!inUse && returnAsked) return console.log('master database: not used, as /data/system/return-to-old asks')
+
+  if (!(await reachable(admin(), Number(process.env.MASTER_WAIT_SECONDS || 180)))) throw new Error('the master database does not answer')
+  const masterSaysInUse = (await rows(admin(), `select coalesce(obj_description('multibasy'::regnamespace), '')`))[0]?.startsWith('in use')
+  if (!(await reachable(old, 60))) throw new Error('the old database does not answer')
+  const oldTables = Object.keys(await columnsOf(old)).length
+  const what = decide({ inUse, returnAsked, masterSaysInUse, oldTables })
+  const started = Date.now()
+
+  if (what === 'mark') return mark()
+  if (what === 'return') {
+    console.log('master database: copying everything back to the old database...')
+    // What the old database held before is kept, in case it was wanted.
+    await new Promise((resolve, reject) => {
+      const child = spawn('pg_dump', ['-Fc', '-h', old.host, '-p', old.port, '-U', old.user, '-f', file('old-database-before-return.dump'), old.database], { env: { ...process.env, PGPASSWORD: old.password }, stdio: 'inherit' })
+      child.on('error', reject)
+      child.on('close', (code) => (code === 0 ? resolve() : reject(new Error('could not save the old database first'))))
+    })
+    const done = await copy({ ...admin(), schema: 'multibasy' }, old, { everything: false })
+    fs.writeFileSync(file('migration.json'), JSON.stringify({ direction: 'back', seconds: (Date.now() - started) / 1000, ...done }, null, 1))
+    await psql(admin(), ['comment on schema multibasy is null'])
+    fs.rmSync(file('master-in-use'))
+    return console.log('master database: left; the panel runs on the old database again')
+  }
+
+  await pushSchema(masterUrl)
+  if (what === 'fresh') {
+    await mark()
+    return console.log('master database: in use')
+  }
+  console.log('master database: copying the panel’s data into it...')
+  const done = await copy(old, { ...admin(), schema: 'multibasy' }, { everything: true })
+  fs.writeFileSync(file('migration.json'), JSON.stringify({ direction: 'forward', seconds: (Date.now() - started) / 1000, ...done }, null, 1))
+  await mark()
+  console.log(`master database: in use, ${Object.keys(done.tables).length} tables copied and compared in ${Math.round((Date.now() - started) / 1000)} s`)
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    const dir = process.env.SYSTEM_DIR || '/data/system'
+    console.error(`WARNING: master database: ${error.message}. The panel goes on with the database it had.`)
+    try {
+      fs.writeFileSync(path.join(dir, 'migration-failed.txt'), `${new Date().toISOString()} ${error.message}\n`)
+    } catch {
+      // The warning above is what is left.
+    }
+    process.exit(1)
+  })
+}

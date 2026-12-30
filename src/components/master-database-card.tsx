@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { getBackupsBasePath } from '@/lib/paths'
 import { masterStudioHost, masterStudioUrl } from '@/lib/master'
 import { masterHealth } from '@/lib/master-health'
 
@@ -6,7 +9,19 @@ import { masterHealth } from '@/lib/master-health'
  * there is nothing to delete, pause or rename. Its Studio is for the platform owner.
  */
 export async function MasterDatabaseCard({ owner }: { owner: boolean }) {
-  if (!masterStudioUrl()) return null
+  if (!masterStudioUrl()) {
+    // An upgrade that could not move the data stays on the old database, and says so here.
+    const failed = await readFile(path.join(path.dirname(getBackupsBasePath()), 'system', 'migration-failed.txt'), 'utf8').catch(() => '')
+    if (!failed) return null
+    return (
+      <section className="rounded-lg border border-red-500/40 bg-card p-4">
+        <h2 className="text-lg font-semibold">Master database: not in use</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          The panel runs on the database it had before, because the data could not be moved: {failed.trim()}
+        </p>
+      </section>
+    )
+  }
   const services = await masterHealth()
   const down = services.filter((service) => !service.up)
   const studio = masterStudioHost()

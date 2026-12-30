@@ -8,7 +8,7 @@ import { connect } from 'node:net'
  * that can be asked without a key.
  */
 export const MASTER_CHECKS: { name: string; host: string; port: number; path?: string }[] = [
-  { name: 'Database', host: 'db', port: 5432 },
+  { name: 'Database', host: 'master-db', port: 5432 },
   { name: 'Auth', host: 'auth', port: 9999, path: '/health' },
   { name: 'REST', host: 'rest', port: 3000 },
   { name: 'Realtime', host: 'realtime', port: 4000 },
