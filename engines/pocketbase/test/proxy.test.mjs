@@ -365,3 +365,29 @@ test('a trusted caller (valid router secret) is rate-limited by its own forwarde
   await request('/3', { headers: trusted('5.6.7.8') })
   assert.equal(panelCalls.length, 2)
 })
+
+test('the proxy briefly believing a project is still up, when it stopped behind its back, still ends up asking the panel - never serves past a sibling put asleep underneath it', async (t) => {
+  // A large tickMs: nothing here should be explained by reap() or adopt() correcting s.up on its
+  // own clock - the point is that the request path itself recovers, with no help from either.
+  const { request, down, write, panelCalls } = await setup(t, {
+    route: { idleMinutes: 5 }, running: true, panel: { ok: false }, tickMs: 60_000,
+  })
+  // A real request first, so s.up becomes genuinely true (not merely configured as running).
+  assert.equal((await request())[0], 200)
+
+  // The container stops with nothing telling the proxy - exactly what a direct stop (today's
+  // transfer flow, or tomorrow's auto-sleep) looks like from here, as opposed to the proxy's own
+  // reap(), which clears s.up itself before it ever touches the container.
+  await down()
+  write({ asleep: true })
+
+  // s.up is still stale-true: this request's gate at the top of the handler sees "up" and skips
+  // the rate limiter and the panel entirely on this first attempt - but there is nothing left to
+  // connect to, so it cannot possibly be served. The existing retry-once-on-connection-failure
+  // path (send()'s up.on('error', ...)) sets s.up = false and re-enters ensure() -> start(), which
+  // checks route.asleep fresh regardless of how it got there, and asks the panel for real.
+  const [status, body] = await request()
+  assert.equal(status, 503)
+  assert.match(body, /asleep/)
+  assert.equal(panelCalls.length, 1)
+})

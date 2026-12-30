@@ -286,6 +286,23 @@ export function createProxy({
     }
   }
 
+  // ensure() failing is never just "upstream trouble" (refuse()'s case): it means nothing was
+  // ever reachable to answer at all, which the visitor is told differently depending on why. Used
+  // both on the first attempt and on the retry send() makes for a project it believed was already
+  // up (a stale s.up, from a container stopped by something other than this proxy's own reap())
+  // — that retry must land on the exact same wording, not the generic 502 refuse() gives for an
+  // upstream that answered badly once it was reached.
+  function wakeFailed(res, name, error) {
+    log('wake failed', name, error.message)
+    if (res.headersSent) return void res.destroy()
+    if (error.message === 'asleep') {
+      res.writeHead(503, { 'retry-after': '60' })
+      return void res.end('This app is asleep. Try again in a minute.')
+    }
+    res.writeHead(503, { 'retry-after': '5' })
+    res.end('project could not start')
+  }
+
   function send(req, res, name, retried) {
     const s = get(name)
     const headers = forwardHeaders(req.headers, req.socket.remoteAddress, routerSecret)
@@ -319,7 +336,7 @@ export function createProxy({
         }
         refuse(res, name, e)
       } catch (err) {
-        refuse(res, name, err)
+        wakeFailed(res, name, err)
       }
     })
     res.once('close', () => up.destroy())
@@ -347,13 +364,7 @@ export function createProxy({
     try {
       await ensure(name)
     } catch (e) {
-      log('wake failed', name, e.message)
-      if (e.message === 'asleep') {
-        if (!res.headersSent) res.writeHead(503, { 'retry-after': '60' })
-        return void res.end('This app is asleep. Try again in a minute.')
-      }
-      if (!res.headersSent) res.writeHead(503, { 'retry-after': '5' })
-      return void res.end('project could not start')
+      return void wakeFailed(res, name, e)
     }
     if (res.destroyed) return
     try {
