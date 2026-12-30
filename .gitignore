@@ -56,7 +56,8 @@ next-env.d.ts
 scripts/__pycache__/
 
 # added with the MultiBasy repository
-logs
+# Only the folder at the top: unanchored, this also skipped source routes named `logs`.
+/logs
 *.log
 lerna-debug.log*
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
