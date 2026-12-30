@@ -418,6 +418,9 @@ export async function createProject(
           : null
       ),
       STUDIO_PORT: (basePort + 100).toString(),
+      // Studio encrypts the connection strings it hands its database service with this.
+      PG_META_CRYPTO_KEY: generateRandomString(32),
+      IMGPROXY_AUTO_WEBP: 'true',
       SUPABASE_PUBLIC_URL: `http://localhost:${basePort}`,
       IMGPROXY_ENABLE_WEBP_DETECTION: 'true',
       OPENAI_API_KEY: '',
@@ -697,7 +700,8 @@ async function deployProjectLocked(projectId: string) {
         throw new Error('Docker or Docker Compose not found. Please install Docker Desktop from https://docker.com/products/docker-desktop')
       } else {
         // Docker's own last words name the image or the service; a guess from one phrase does not.
-        throw new Error(`Docker deployment failed:\n${errorMessage.trim().slice(-800)}`)
+        const said = errorMessage.split('\n').filter((line) => !line.includes('level=warning')).join('\n')
+        throw new Error(`Docker deployment failed:\n${said.trim().slice(-800)}`)
       }
     }
 

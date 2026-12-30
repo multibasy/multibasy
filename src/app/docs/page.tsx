@@ -47,7 +47,7 @@ export default function DocsPage() {
               href="https://github.com/multibasy/multibasy/tree/main/docs"
               className="text-muted-foreground hover:text-foreground"
             >
-              Website
+              Guides
             </a>
             <a
               href="https://github.com/multibasy/multibasy"
@@ -152,7 +152,7 @@ export default function DocsPage() {
               href="https://github.com/multibasy/multibasy/tree/main/docs"
               className="hover:text-foreground"
             >
-              Website
+              Guides
             </a>{' '}\u00b7{' '}
             <a
               href="https://github.com/multibasy/multibasy"
