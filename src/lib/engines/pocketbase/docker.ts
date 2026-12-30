@@ -152,8 +152,10 @@ export function ensureRouter(platform: Platform, projectSlugs: string[]): Promis
       // PANEL_WAKE_URL: only an ASLEEP project's wake ever calls it (specs/018). The panel joins
       // this same `front` network under a fixed alias above, so the proxy reaches it there by
       // default without any setting; PANEL_WAKE_URL stays only as an override, for a panel that
-      // runs outside Docker.
-      const panelWakeUrl = process.env.PANEL_WAKE_URL?.trim() || `http://${PANEL_NETWORK_ALIAS}:3000/api/internal/pocketbase-wake`
+      // runs outside Docker. The panel's own internal-wake-server.ts listens on its own port, not
+      // the Next.js one Traefik routes to - a real network boundary instead of telling the two
+      // paths apart by headers Next's own server fills in on every request either way.
+      const panelWakeUrl = process.env.PANEL_WAKE_URL?.trim() || `http://${PANEL_NETWORK_ALIAS}:3001`
       await cli(['create', '--name', proxy, '--restart', 'unless-stopped', '--network', front,
         '-p', `${platform.bind.address}:${platform.bind.port}:8090`, '--user', `${user.uid}:${user.gid}`,
         '--memory', '128m', ...HARDENED, '-v', `${routes}:/routes:ro`, '-v', `${status}:/status`,

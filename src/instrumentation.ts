@@ -103,5 +103,15 @@ export async function register(): Promise<void> {
         `[instrumentation] panel file route could not be written: ${error instanceof Error ? error.message : error}`
       )
     }
+
+    try {
+      // The proxy's only call into the panel (specs/018's wake-on-request) - its own listener,
+      // not a Next.js route, so it is never on the path Traefik routes to and never sees the
+      // x-forwarded-* headers Next's own server fills in on every request (see the module).
+      const { startOnce: startInternalWakeServer } = await import('./lib/internal-wake-server')
+      startInternalWakeServer()
+    } catch (error) {
+      console.error(`[instrumentation] internal wake listener did not start: ${error instanceof Error ? error.message : error}`)
+    }
   }
 }
