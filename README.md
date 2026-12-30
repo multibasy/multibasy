@@ -45,7 +45,7 @@ Without a domain the panel is at `https://panel.<server address>.sslip.io`. For 
 | Engine upgrade from the panel | no | no |
 | Encrypted copy of backups off the server (restic: sftp, S3, B2) | built, off by default, not proven with a real provider | built, off by default, not proven |
 
-Not proven by us: certificates on a public address with this installer (our test machine had a private one), ARM, other Linux distributions, and upgrading an older installation.
+Not proven by us: certificates on a public address with this installer (our test machine had a private one), ARM and other Linux distributions. Upgrading was tried once, from the first version of the installer, with data in a project of each kind, which all survived.
 
 Where Supabase differs from the hosted product is listed feature by feature in [the parity list](docs/parity-gap.md).
 

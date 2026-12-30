@@ -1,6 +1,6 @@
 # Screenshots
 
-What making and running a PocketBase project looks like, taken from a local panel with sample data.
+What making and running projects looks like, with sample data.
 
 ## Create a project
 
@@ -17,3 +17,7 @@ What making and running a PocketBase project looks like, taken from a local pane
 ## Backups
 
 ![The Backups page of the project with one backup listed and buttons to download, restore and delete it](images/pocketbase-backups.png)
+
+## Supabase Studio
+
+![Supabase Studio's table editor of a Supabase project, showing a products table with four sample rows](images/supabase-studio.png)

@@ -45,7 +45,7 @@ By default every copy stays on the server, so copy `/data`, including `/data/ins
 cd multibasy && git pull && sudo ./install.sh
 ```
 
-Upgrading has been tried only as a second run of the same version.
+We tried this once, from the first version of the installer to the current one, with data in a project of each kind. The data survived and both answered. Take a backup first all the same.
 
 ## Remove
 

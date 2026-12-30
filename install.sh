@@ -176,6 +176,29 @@ $vault_environment
       - /var/run/docker.sock:/var/run/docker.sock
 EOF
 
+# The first version of this script named the containers and the database differently. Take them over.
+if docker inspect multibasy-postgres >/dev/null 2>&1; then
+    say "Taking over the database of an earlier installation..."
+    docker rm -f multibasy-panel multibasy-traefik >/dev/null 2>&1 || true
+    docker start multibasy-postgres >/dev/null
+    tries=0
+    until docker exec multibasy-postgres pg_isready -q -h 127.0.0.1 -U multibasy; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 60 ] || fail "the old database did not start; see: docker logs multibasy-postgres"
+        sleep 1
+    done
+    in_old_database() {
+        docker exec -i multibasy-postgres psql -qAt -v ON_ERROR_STOP=1 -U "$1" -d postgres
+    }
+    if [ -n "$(echo "select 1 from pg_database where datname = 'multibasy'" | in_old_database multibasy)" ]; then
+        echo "select 1 from pg_roles where rolname = 'supabase_multitenant'" | in_old_database multibasy | grep -q 1 ||
+            echo "create role supabase_multitenant superuser login password '$POSTGRES_PASSWORD'" | in_old_database multibasy
+        echo 'alter database multibasy rename to supabase_multitenant' | in_old_database supabase_multitenant
+    fi
+    docker stop multibasy-postgres >/dev/null
+    docker rm multibasy-postgres >/dev/null
+fi
+
 say "Starting the database, the proxy and the panel..."
 compose() { docker compose --env-file "$ENV_FILE" -f "$DATA_DIR/docker-compose.yml" "$@"; }
 compose up -d --quiet-pull
