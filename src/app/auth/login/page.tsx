@@ -161,7 +161,11 @@ export default function LoginPage() {
   const google = providers.includes('google')
   const github = providers.includes('github')
   const hasProvider = google || github
-  const after = () => requestedPath(new URLSearchParams(window.location.search).get('next')) ?? DEFAULT_LANDING
+  // A provider comes back to a server page, which picks the destination once the account is known.
+  const after = () => {
+    const next = requestedPath(new URLSearchParams(window.location.search).get('next'))
+    return next ? `/auth/landing?next=${encodeURIComponent(next)}` : '/auth/landing'
+  }
 
   return (
     <div className="grid min-h-screen bg-background lg:grid-cols-2">
