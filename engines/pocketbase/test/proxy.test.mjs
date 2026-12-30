@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import { createServer } from 'node:net'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -129,12 +130,14 @@ test('a container stopped behind its back is started again for the next request'
   assert.equal(actions.filter((a) => a === 'start').length, 2)
 })
 
-test('paused projects are stopped and not woken; unknown hosts get 404', async (t) => {
+test('paused projects are not woken and are left to whoever paused them; unknown hosts get 404', async (t) => {
   const { request, write, actions } = await setup(t)
   await request()
   await sleep(30)
   write({ paused: true })
-  await until(() => actions.includes('stopped'))
+  // Longer than the quiet period: an upgrade or restore runs the project while it is paused.
+  await sleep(500)
+  assert.ok(!actions.includes('stop'))
   assert.equal((await request())[0], 503)
   assert.equal(actions.filter((a) => a === 'start').length, 1)
   assert.equal((await request('/', { host: 'nobody.test' }))[0], 404)
@@ -192,4 +195,49 @@ test('starts across projects are limited, and every waiting request is still ans
     http.get({ host: '127.0.0.1', port: proxy.address().port, headers: { host: `c${i}.test` }, agent: false }, (res) => { res.resume(); resolve(res.statusCode) }))))
   assert.deepEqual(statuses, Array(7).fill(200))
   assert.equal(most, 2)
+})
+
+test('a broken or strange answer fails that request only; the proxy keeps serving', async (t) => {
+  let reply = ''
+  const raw = createServer((socket) => socket.once('data', (data) => {
+    socket.on('error', () => {})
+    socket.end(String(data).startsWith('GET /api/health') ? 'HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n' : reply)
+  }))
+  await listen(raw)
+  const dir = mkdtempSync(join(tmpdir(), 'proxy-raw-'))
+  const routesFile = join(dir, 'routes.json')
+  writeFileSync(routesFile, JSON.stringify({ projects: [{ container: 'p-pb', hosts: ['p.test'] }] }))
+  const controller = await listen(http.createServer((req, res) => res.end('{"running":true}')))
+  const proxy = await listen(createProxy({
+    routesFile, controller: `http://127.0.0.1:${controller.address().port}`,
+    upstream: () => ({ host: '127.0.0.1', port: raw.address().port }), log: () => {},
+  }))
+  t.after(() => { proxy.closeAllConnections(); proxy.close(); controller.close(); raw.close(); rmSync(dir, { recursive: true, force: true }) })
+  const status = () => new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port: proxy.address().port, headers: { host: 'p.test' }, agent: false, timeout: 2000 }, (res) => {
+      res.resume()
+      res.on('end', () => resolve(res.statusCode))
+      res.on('error', () => resolve('cut'))
+      res.on('close', () => resolve(res.complete ? res.statusCode : 'cut'))
+    })
+    req.on('error', () => resolve('cut'))
+    req.on('timeout', () => { req.destroy(); resolve('hung') })
+  })
+
+  for (const broken of [
+    'HTTP/1.1 099 Low\r\n\r\n',
+    'HTTP/1.1 000 Zero\r\n\r\n',
+    'HTTP/1.1 1000 High\r\n\r\n',
+    'HTTP/1.1 101 Switching Protocols\r\nupgrade: x\r\nconnection: upgrade\r\n\r\n',
+    'HTTP/1.1 200 OK\r\nbad header: \u0001\r\n\r\n',
+    'not http at all\r\n\r\n',
+    '',
+  ]) {
+    reply = broken
+    assert.equal(await status(), 502, JSON.stringify(broken))
+  }
+  reply = 'HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nshort'
+  assert.equal(await status(), 'cut')
+  reply = 'HTTP/1.1 204 No Content\r\n\r\n'
+  assert.equal(await status(), 204)
 })

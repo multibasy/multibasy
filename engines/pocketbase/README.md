@@ -70,7 +70,7 @@ entries while a project still runs them.
 Pause the project (`paused` in `routes.json`), stop it, copy its volume, recreate the container on the
 new image, check `/api/health`, unpause. To go back: pause, stop, put the copy back, recreate on the old
 image. The copy is what brings the data back; an older release is not expected to read newer data.
-A restore follows the same pause first rule.
+A restore follows the same pause first rule. The proxy never wakes or stops a paused project.
 
 ## Tests
 

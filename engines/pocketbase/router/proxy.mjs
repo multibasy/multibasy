@@ -159,13 +159,15 @@ export function createProxy({
   function reap() {
     for (const [name, s] of state) {
       const route = routes.get(name)
-      if (!route || !s.up || s.stopping || s.starting) continue
+      // Paused means the proxy leaves it alone. Whoever paused it stops it, and may be running it on
+      // purpose: an upgrade or restore starts a paused project to check it.
+      if (!route || route.paused || !s.up || s.stopping || s.starting) continue
       const idle = route.idleMinutes ?? DEFAULT_IDLE_MINUTES
       const expired = idle > 0 && s.inflight === 0 && Date.now() - s.last >= idle * minute
-      if (!route.paused && !expired) continue
+      if (!expired) continue
       s.up = false
       s.stopping = call('stop', name)
-        .then(() => log(route.paused ? 'paused' : 'slept', name))
+        .then(() => log('slept', name))
         .catch((e) => { s.up = true; s.last = Date.now(); log('stop failed', name, e.message) })
         .finally(() => { s.stopping = null })
     }
@@ -193,6 +195,18 @@ export function createProxy({
     }
   }
 
+  // A project's answer is its own code's doing. Whatever it sends fails that one request, never the proxy,
+  // which every other project depends on.
+  function refuse(res, name, error) {
+    log('upstream', name, error.code || error.message)
+    try {
+      if (res.headersSent) return void res.destroy()
+      res.writeHead(502).end()
+    } catch {
+      res.destroy()
+    }
+  }
+
   function send(req, res, name, retried) {
     const s = get(name)
     const headers = forwardHeaders(req.headers, req.socket.remoteAddress, routerSecret)
@@ -200,25 +214,34 @@ export function createProxy({
     let connected = false
     up.on('socket', (socket) => socket.once('connect', () => { connected = true; req.pipe(up) }))
     up.on('response', (r) => {
-      res.writeHead(r.statusCode, r.headers)
-      res.flushHeaders()
-      r.pipe(res)
+      try {
+        r.on('error', (e) => refuse(res, name, e))
+        res.writeHead(r.statusCode, r.headers)
+        res.flushHeaders()
+        r.pipe(res)
+      } catch (e) {
+        up.destroy()
+        refuse(res, name, e)
+      }
+    })
+    // Upgrades are not offered; without this an unasked 101 would leave the visitor waiting.
+    up.on('upgrade', (_r, socket) => {
+      socket.destroy()
+      refuse(res, name, new Error('unasked protocol upgrade'))
     })
     up.on('error', async (e) => {
       if (res.destroyed) return
-      // Nothing of the request was sent yet: the container had stopped behind our back. Start it once more.
-      if (!connected && !retried) {
-        s.up = false
-        try {
+      try {
+        // Nothing of the request was sent yet: the container had stopped behind our back. Start it once more.
+        if (!connected && !retried) {
+          s.up = false
           await ensure(name)
           return send(req, res, name, true)
-        } catch (err) {
-          log('wake failed', name, err.message)
         }
+        refuse(res, name, e)
+      } catch (err) {
+        refuse(res, name, err)
       }
-      log('upstream', name, e.code || e.message)
-      if (!res.headersSent) res.writeHead(502)
-      res.end()
     })
     res.once('close', () => up.destroy())
   }
@@ -236,12 +259,16 @@ export function createProxy({
     res.once('close', () => { s.inflight--; s.last = Date.now() })
     try {
       await ensure(name)
-      if (res.destroyed) return
-      send(req, res, name, false)
     } catch (e) {
       log('wake failed', name, e.message)
       if (!res.headersSent) res.writeHead(503, { 'retry-after': '5' })
-      res.end('project could not start')
+      return void res.end('project could not start')
+    }
+    if (res.destroyed) return
+    try {
+      send(req, res, name, false)
+    } catch (e) {
+      refuse(res, name, e)
     }
   })
   server.requestTimeout = 60 * 60 * 1000
