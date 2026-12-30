@@ -7,12 +7,15 @@
 
 Run from the host holding the panel container. Exits non-zero if any check fails. See #133.
 """
+import os
 import subprocess
 import sys
 
-DB = subprocess.run("docker ps --format '{{.Names}}' | grep -iE '^db-fmhych' | head -1",
+APP = os.environ['SBMT_PANEL_APP']  # what the panel's container names carry
+
+DB = subprocess.run(f"docker ps --format '{{{{.Names}}}}' | grep -iE '^db-{APP}' | head -1",
                     shell=True, capture_output=True, text=True).stdout.strip()
-P = subprocess.run("docker ps --format '{{.Names}}' | grep -i panel-fmhych | head -1",
+P = subprocess.run(f"docker ps --format '{{{{.Names}}}}' | grep -i panel-{APP} | head -1",
                    shell=True, capture_output=True, text=True).stdout.strip()
 URL = subprocess.run(f"docker exec {P} sh -c 'echo $DATABASE_URL'", shell=True,
                      capture_output=True, text=True).stdout.strip()

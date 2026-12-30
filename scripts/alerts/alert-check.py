@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 HOME = os.environ.get('SBMT_ALERT_DIR', os.path.expanduser('~/.local/share/sbmt-alerts'))
 PANEL_URL = os.environ['SBMT_PANEL_URL'].rstrip('/')
-PANEL_APP = os.environ.get('SBMT_PANEL_APP', 'fmhych0pt0irtksig4kciewg')  # Coolify's suffix
+PANEL_APP = os.environ['SBMT_PANEL_APP']  # what the panel's container names carry, e.g. Coolify's app id
 SHARED = '/data/shared'
 CONFIRM = 2
 DISK_PERCENT, MEMORY_PERCENT = 85, 10
@@ -134,13 +134,21 @@ def collect(state):
     rows = None
     if panel_db:
         code, out = docker('exec', panel_db, 'sh', '-c',
-                           'psql -U "$POSTGRES_USER" -d supabase_multitenant -AtF" " -c "select slug, status from projects"')
+                           'psql -U "$POSTGRES_USER" -d supabase_multitenant -AtF" " -c "select slug, status from projects where engine = \\$\\$supabase\\$\\$"')
         if not code:
             rows = dict(l.split(' ', 1) for l in out.splitlines())
             state['projects'] = rows
     if rows is None:
         problems['platform/panel-db'] = 'the panel database does not answer'
         rows = state.get('projects', {})
+    # PocketBase projects have no containers of this shape and sleep by design: watch what serves them.
+    if panel_db:
+        code, out = docker('exec', panel_db, 'sh', '-c',
+                           'psql -U "$POSTGRES_USER" -d supabase_multitenant -Atc "select count(*) from projects where engine <> \\$\\$supabase\\$\\$"')
+        if not code and out.strip() != '0':
+            for name in ('multibasy-pb-proxy', 'multibasy-pb-controller'):
+                if not any(c['name'] == name and c['state'] == 'running' for c in all_containers):
+                    problems[f'platform/{name}'] = f'{name} is not running'
     active = [slug for slug, status in rows.items() if status == 'active']
     for slug in active:
         check_project(slug, [c for c in all_containers if c['project'] == slug], problems)

@@ -10,11 +10,14 @@ Queried as the restricted role, with the request's user set the way the panel wi
 A database-level test on purpose: the property under test is "the database refuses", which cannot
 be demonstrated from application code.
 """
+import os
 import subprocess
 
+APP = os.environ['SBMT_PANEL_APP']  # what the panel's container names carry
+
 sh = lambda c: subprocess.run(c, shell=True, capture_output=True, text=True).stdout.strip()
-DB = sh("docker ps --format '{{.Names}}' | grep -iE '^db-fmhych' | head -1")
-PANEL = sh("docker ps --format '{{.Names}}' | grep -i panel-fmhych | head -1")
+DB = sh(f"docker ps --format '{{{{.Names}}}}' | grep -iE '^db-{APP}' | head -1")
+PANEL = sh(f"docker ps --format '{{{{.Names}}}}' | grep -i panel-{APP} | head -1")
 U = sh(f"docker exec {PANEL} sh -c 'echo $DATABASE_URL' | sed -E 's|postgresql://([^:]+):.*|\\1|'")
 D = "supabase_multitenant"
 

@@ -1,3 +1,4 @@
+import { SourceLink } from '@/components/source-link'
 import type { Metadata } from "next";
 import { Inter_Tight, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
@@ -45,6 +46,7 @@ export default function RootLayout({
       </head>
       <body className={`${interTight.variable} ${jetbrainsMono.variable} antialiased`}>
         {children}
+        <SourceLink />
       </body>
     </html>
   );

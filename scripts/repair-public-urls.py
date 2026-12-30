@@ -10,10 +10,11 @@ files under /data are root-owned).
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 
-PANEL_IMAGE = 'panel-fmhych'
+APP = os.environ['SBMT_PANEL_APP']  # what the panel's container names carry
 
 KEYS = ('SUPABASE_PUBLIC_URL', 'API_EXTERNAL_URL')
 
@@ -24,11 +25,11 @@ def sh(cmd, timeout=120):
 
 
 def panel_container():
-    return sh("docker ps --format '{{.Names}}' | grep '^panel-fmhych' | head -1")
+    return sh(f"docker ps --format '{{{{.Names}}}}' | grep '^panel-{APP}' | head -1")
 
 
 def projects():
-    db = sh("docker ps --format '{{.Names}}' | grep -E '^db-fmhych' | head -1")
+    db = sh(f"docker ps --format '{{{{.Names}}}}' | grep -E '^db-{APP}' | head -1")
     panel = panel_container()
     user = sh(f"docker exec {panel} sh -c 'echo $DATABASE_URL'").split('://')[1].split(':')[0]
     rows = sh(

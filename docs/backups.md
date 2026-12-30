@@ -1,7 +1,7 @@
 # Project backups, restore and retention
 
 Self-hosting means owning the durability story. These are the primitives that make a
-self-hosted stack safe to put real data in — and that the cloud → self-hosted migration
+self-hosted stack safe to put real data in - and that the cloud → self-hosted migration
 rides on.
 
 ## What is backed up
@@ -11,7 +11,7 @@ rides on.
 | `database` | `pg_dump -Fc` streamed out of the project's `<slug>-db` container | `<slug>_database_<stamp>.dump` |
 | `storage` | `tar czf` of the project's storage volume | `<slug>_storage_<stamp>.tar.gz` |
 
-Artifacts live in `<DATA_PATH>/backups/<slug>/` — deliberately **outside** `projects/`, so a
+Artifacts live in `<DATA_PATH>/backups/<slug>/` - deliberately **outside** `projects/`, so a
 backup survives its project being deleted or re-provisioned. That is also what lets a dump be
 restored into a *new* project.
 
@@ -22,7 +22,7 @@ Every artifact records its size and a sha256 in the panel database (`project_bac
 The default scope is the **application schema only** (`public`). Platform-managed schemas
 (`auth`, `storage`, `realtime`, …) are opt-in via the `schemas` option, because dumping them
 into a fresh project clashes with the roles and objects that project's own init scripts
-create. For a full platform move, request them explicitly — see #92 (auth migration).
+create. For a full platform move, request them explicitly - see #92 (auth migration).
 
 ## Retention
 
@@ -62,7 +62,7 @@ Other endpoints:
 ## Restoring
 
 ```bash
-# restore into a DIFFERENT (fresh) project — the migration path
+# restore into a DIFFERENT (fresh) project - the migration path
 curl -b cookies.txt -X POST \
   https://<panel>/api/projects/<sourceProjectId>/backups/<backupId>/restore \
   -H 'Content-Type: application/json' \
@@ -92,26 +92,26 @@ accepts either an authenticated panel session or a shared token for unattended c
 ```
 
 Set `BACKUP_CRON_TOKEN` in the panel's environment. Both the token and `includeStorage` are
-opt-in — with neither set the endpoint requires a session and backs up databases only.
+opt-in - with neither set the endpoint requires a session and backs up databases only.
 
 Failures are isolated per project: one broken project cannot stop the others, and the
 response lists the outcome for each (`207` when any failed).
 
-## Restore drill — executed 2026-09-10
+## Restore drill - executed 2026-09-10
 
 Per the ticket, the restore was not assumed but **executed once end to end**, against a
 running deployment.
 
 | Step | Result |
 | --- | --- |
-| Seed the source database | `drill_items`, 250 rows, index, jsonb payload — fingerprint `edf23aa1a1f55c1229550fa3f644e26c` |
+| Seed the source database | `drill_items`, 250 rows, index, jsonb payload - fingerprint `edf23aa1a1f55c1229550fa3f644e26c` |
 | Back up via the API | `playgroundsb1-1788963289601_database_20260910T144247Z.dump`, 6 037 bytes, sha256 recorded |
-| Provision a **fresh** project | `drill-restore-164259-1789051379623` — 11 containers, all healthy, all slug-namespaced |
+| Provision a **fresh** project | `drill-restore-164259-1789051379623` - 11 containers, all healthy, all slug-namespaced |
 | Confirm the target is empty | `public` tables: **0** |
 | Restore via the API | HTTP 200, `tables now: 1`, `restoreCount` incremented, `lastRestoredAt` stamped |
-| Verify the data | target fingerprint `edf23aa1a1f55c1229550fa3f644e26c` — **identical**; 250 rows |
+| Verify the data | target fingerprint `edf23aa1a1f55c1229550fa3f644e26c` - **identical**; 250 rows |
 | Verify schema objects | `drill_items_label_idx` present |
-| Verify sequence state | next insert returned id **251** (not 1) — sequence values survived the restore |
+| Verify sequence state | next insert returned id **251** (not 1) - sequence values survived the restore |
 
 The same run proved two projects can run side by side, which is the precondition for the
 migration dry run (#99).
