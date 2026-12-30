@@ -40,6 +40,11 @@ Whether a function checks the caller's token is **one setting for the whole proj
 (`FUNCTIONS_VERIFY_JWT`, off for new projects). A deploy that asks for the other is refused: with a
 new project, use `--no-verify-jwt` or switch the setting on first.
 
+**Logs** (full token): there is no log database. The server answers only the MCP server's own
+query per service (`postgres_logs`, `auth_logs`, `storage_logs`, `realtime_logs`, `function_logs`),
+with its limit (up to 1,000) and a window of up to 24 hours, from what that service printed. Any
+other SQL is refused and the refusal lists the queries that work. No request logs.
+
 PocketBase projects are not part of `/v1`. The same token reaches them on `/api/platform`: list,
 state, logs (full), pause and resume (full), backups (list; full takes one).
 
