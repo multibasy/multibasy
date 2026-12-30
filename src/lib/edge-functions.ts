@@ -1,4 +1,5 @@
 import { exec } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -48,6 +49,49 @@ export function functionsDir(slug: string): string {
   return path.join(getProjectsBasePath(), slug, 'docker', 'volumes', 'functions')
 }
 
+/**
+ * The one way to a path below a project's functions folder. Whatever is in that folder is not
+ * trusted: a link there could lead a read, write or delete of the panel anywhere the panel can go.
+ * So no part of the path may be a link, and missing folders are made one at a time.
+ */
+export async function functionPath(slug: string, relative: string, options: { folders?: boolean } = {}): Promise<string> {
+  const root = functionsDir(slug)
+  const parts = relative.split('/').filter(Boolean)
+  let at = root
+  for (let i = -1; i < parts.length; i++) {
+    if (i >= 0) {
+      if (parts[i] === '..' || parts[i] === '.') throw new EdgeFunctionError(`"${relative.slice(0, 80)}" is not a path inside the functions folder`)
+      at = path.join(at, parts[i])
+    }
+    let found = await lstatOrNull(at)
+    // `folders`: every part before the last is a folder that may be made.
+    if (!found && options.folders && i < parts.length - 1) {
+      await fs.mkdir(at, { recursive: i < 0 }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EEXIST') throw error
+      })
+      found = await lstatOrNull(at)
+    }
+    if (found?.isSymbolicLink()) {
+      throw new EdgeFunctionError(`"${path.relative(root, at) || 'functions'}" is a link. Links are not followed in the functions folder; remove it first.`, 409)
+    }
+  }
+  return at
+}
+
+const lstatOrNull = (file: string) =>
+  fs.lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+    throw error
+  })
+
+/** Replace a file without ever writing through what is already there. */
+async function replaceFile(target: string, content: string | Buffer): Promise<void> {
+  const tmp = `${target}.tmp-${randomBytes(8).toString('hex')}`
+  // `wx`: the name must be new; an existing link under it is an error, not a destination.
+  await fs.writeFile(tmp, content, { mode: 0o644, flag: 'wx' })
+  await fs.rename(tmp, target)
+}
+
 export interface EdgeFunctionInfo {
   name: string
   updatedAt: string
@@ -60,7 +104,7 @@ export interface DeployedFunction extends EdgeFunctionInfo {
 }
 
 export async function listFunctions(slug: string): Promise<EdgeFunctionInfo[]> {
-  const dir = functionsDir(slug)
+  const dir = await functionPath(slug, '')
   let entries: import('node:fs').Dirent[]
   try {
     entries = await fs.readdir(dir, { withFileTypes: true })
@@ -71,9 +115,9 @@ export async function listFunctions(slug: string): Promise<EdgeFunctionInfo[]> {
   const out: EdgeFunctionInfo[] = []
   for (const entry of entries) {
     if (!entry.isDirectory() || RESERVED.has(entry.name) || !FUNCTION_NAME.test(entry.name)) continue
-    const index = path.join(dir, entry.name, 'index.ts')
     try {
-      const stat = await fs.stat(index)
+      const stat = await fs.lstat(path.join(dir, entry.name, 'index.ts'))
+      if (!stat.isFile()) continue
       out.push({ name: entry.name, updatedAt: stat.mtime.toISOString(), sizeBytes: stat.size })
     } catch {
       // A folder without index.ts is not a deployable function.
@@ -84,8 +128,9 @@ export async function listFunctions(slug: string): Promise<EdgeFunctionInfo[]> {
 
 export async function readFunctionSource(slug: string, name: string): Promise<string> {
   assertFunctionName(name)
+  const file = await functionPath(slug, `${name}/index.ts`)
   try {
-    return await fs.readFile(path.join(functionsDir(slug), name, 'index.ts'), 'utf8')
+    return await fs.readFile(file, 'utf8')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new EdgeFunctionError(`Function "${name}" does not exist`, 404)
@@ -103,17 +148,10 @@ export async function deployFunction(slug: string, name: string, source: unknown
   if (Buffer.byteLength(source, 'utf8') > MAX_SOURCE_BYTES) {
     throw new EdgeFunctionError(`Function source is larger than ${MAX_SOURCE_BYTES / 1024} KiB`)
   }
-  const dir = path.join(functionsDir(slug), name)
-  await fs.mkdir(dir, { recursive: true })
-  const target = path.join(dir, 'index.ts')
-  const replaced = await fs
-    .access(target)
-    .then(() => true)
-    .catch(() => false)
-  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
-  await fs.writeFile(tmp, source, { mode: 0o644 })
-  await fs.rename(tmp, target)
-  const stat = await fs.stat(target)
+  const target = await functionPath(slug, `${name}/index.ts`, { folders: true })
+  const replaced = (await lstatOrNull(target)) !== null
+  await replaceFile(target, source)
+  const stat = await fs.lstat(target)
   return { name, updatedAt: stat.mtime.toISOString(), sizeBytes: stat.size, replaced }
 }
 
@@ -155,26 +193,28 @@ export async function deployFiles(slug: string, name: string, files: Array<{ fil
   const planned = files.map((f) => ({ ...uploadTarget(name, f.filename), content: f.content }))
   if (!planned.some((f) => !f.shared && f.file === 'index.ts')) throw new EdgeFunctionError('A function starts at index.ts: upload one')
 
+  // Refuse before anything is written: the function's folder, then every shared destination.
+  const target = await functionPath(slug, name, { folders: true })
+  for (const f of planned) if (f.shared) await functionPath(slug, `_shared/${f.file}`)
+  const fresh = `.new-${name}-${randomBytes(8).toString('hex')}`
   const root = functionsDir(slug)
-  const target = path.join(root, name)
-  const fresh = path.join(root, `.new-${name}-${process.pid}-${Date.now()}`)
-  const old = `${fresh}-old`
-  const write = async (base: string, file: string, content: Buffer) => {
-    const full = path.join(base, file)
-    await fs.mkdir(path.dirname(full), { recursive: true })
-    await fs.writeFile(full, content, { mode: 0o644 })
-  }
+  const old = path.join(root, `${fresh}-old`)
   try {
-    for (const f of planned) await write(f.shared ? path.join(root, '_shared') : fresh, f.file, f.content)
+    await fs.mkdir(path.join(root, fresh))
+    for (const f of planned) {
+      const file = await functionPath(slug, `${f.shared ? '_shared' : fresh}/${f.file}`, { folders: true })
+      await replaceFile(file, f.content)
+    }
     const replaced = await fs.rename(target, old).then(() => true, (error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return false
       throw error
     })
-    await fs.rename(fresh, target)
-    const stat = await fs.stat(path.join(target, 'index.ts'))
+    await fs.rename(path.join(root, fresh), target)
+    const stat = await fs.lstat(path.join(target, 'index.ts'))
     return { name, updatedAt: stat.mtime.toISOString(), sizeBytes: stat.size, replaced }
   } finally {
-    await fs.rm(fresh, { recursive: true, force: true })
+    // Removing does not follow links.
+    await fs.rm(path.join(root, fresh), { recursive: true, force: true })
     await fs.rm(old, { recursive: true, force: true })
   }
 }
@@ -182,19 +222,26 @@ export async function deployFiles(slug: string, name: string, files: Array<{ fil
 /** Every file of one function, as it was deployed. */
 export async function functionFiles(slug: string, name: string): Promise<Array<{ filename: string; content: Buffer }>> {
   assertFunctionName(name)
-  const base = path.join(functionsDir(slug), name)
-  const entries = await fs.readdir(base, { recursive: true, withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+  const base = await functionPath(slug, name)
+  const out: Array<{ filename: string; content: Buffer }> = []
+  let size = 0
+  // Walked here rather than by a recursive readdir: links are neither followed nor returned.
+  const walk = async (inside: string) => {
+    const entries = await fs.readdir(path.join(base, inside), { withFileTypes: true })
+    for (const entry of entries) {
+      const relative = inside ? `${inside}/${entry.name}` : entry.name
+      if (entry.isDirectory()) await walk(relative)
+      else if (entry.isFile() && out.length < MAX_UPLOAD_FILES) {
+        const file = await functionPath(slug, `${name}/${relative}`)
+        if ((size += (await fs.lstat(file)).size) > MAX_UPLOAD_BYTES) throw new EdgeFunctionError('This function is larger than 5 MiB', 413)
+        out.push({ filename: relative, content: await fs.readFile(file) })
+      }
+    }
+  }
+  await walk('').catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') throw new EdgeFunctionError(`Function "${name}" does not exist`, 404)
     throw error
   })
-  const files = entries.filter((entry) => entry.isFile()).slice(0, MAX_UPLOAD_FILES)
-  let size = 0
-  const out = []
-  for (const entry of files) {
-    const full = path.join(entry.parentPath, entry.name)
-    if ((size += (await fs.stat(full)).size) > MAX_UPLOAD_BYTES) throw new EdgeFunctionError('This function is larger than 5 MiB', 413)
-    out.push({ filename: path.relative(base, full), content: await fs.readFile(full) })
-  }
   return out.sort((a, b) => a.filename.localeCompare(b.filename))
 }
 
@@ -231,10 +278,8 @@ export async function restartFunctionsRuntime(slug: string): Promise<boolean> {
 
 export async function deleteFunction(slug: string, name: string): Promise<void> {
   assertFunctionName(name)
-  const dir = path.join(functionsDir(slug), name)
-  try {
-    await fs.access(path.join(dir, 'index.ts'))
-  } catch {
+  const dir = await functionPath(slug, name)
+  if (!(await lstatOrNull(await functionPath(slug, `${name}/index.ts`)))) {
     throw new EdgeFunctionError(`Function "${name}" does not exist`, 404)
   }
   await fs.rm(dir, { recursive: true, force: true })

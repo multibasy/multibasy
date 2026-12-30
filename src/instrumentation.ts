@@ -64,6 +64,13 @@ export async function register(): Promise<void> {
     }
 
     try {
+      const { mountAllFunctionsReadOnly } = await import('./lib/functions-mount')
+      void mountAllFunctionsReadOnly().catch((error) => console.error(`[instrumentation] functions folders were not checked: ${error instanceof Error ? error.message : error}`))
+    } catch (error) {
+      console.error(`[instrumentation] functions folder check did not start: ${error instanceof Error ? error.message : error}`)
+    }
+
+    try {
       const { publishRefs } = await import('./lib/project-refs-publish')
       void publishRefs().catch((error) => console.error(`[instrumentation] project refs were not published: ${error instanceof Error ? error.message : error}`))
     } catch (error) {

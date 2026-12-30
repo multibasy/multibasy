@@ -44,6 +44,7 @@ import {
 import {
   FUNCTIONS_ENV_FILE,
   ensureFunctionsEnvFile,
+  ensureFunctionsReadOnly,
   ensureStudioAiEnv,
   namespaceContainerNames,
 } from './compose'
@@ -271,7 +272,7 @@ export async function createProject(
     // Wire the edge-runtime to this project's edge-function secrets file. The
     // functions service otherwise only reads a fixed env allowlist, so user
     // secrets never reach Deno.env.get(). See ensureFunctionsEnvFile().
-    dockerComposeContent = ensureFunctionsEnvFile(dockerComposeContent)
+    dockerComposeContent = ensureFunctionsReadOnly(ensureFunctionsEnvFile(dockerComposeContent))
 
     // The studio service must be able to read its AI provider from the environment, or the
     // panel's AI settings would be written to .env and never reach the container.

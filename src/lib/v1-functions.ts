@@ -3,7 +3,6 @@
  */
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -28,14 +27,6 @@ const functionsRunning = (slug: string) =>
     (result) => result.stdout.trim() === 'true',
     () => false
   )
-
-/** Edge Functions are chosen when a project is made; one made without them cannot get them later. */
-export async function whyNoFunctions(slug: string): Promise<string> {
-  const compose = await fs.readFile(path.join(getProjectsBasePath(), slug, 'docker', 'docker-compose.yml'), 'utf8').catch(() => '')
-  return /^\s+functions:\s*$/m.test(compose)
-    ? 'Edge Functions are switched off for this project: switch them on in the panel'
-    : 'This project was made without Edge Functions. They are chosen when a project is created and cannot be added later.'
-}
 
 export function functionShape(fn: EdgeFunctionInfo, env: Env) {
   const at = Date.parse(fn.updatedAt)
@@ -130,7 +121,7 @@ export async function deploy(actor: TokenActor, ref: string, request: Request) {
   const files = await Promise.all(
     form.getAll('file').filter((part): part is File => typeof part !== 'string').map(async (part) => ({ filename: part.name, content: Buffer.from(await part.arrayBuffer()) }))
   )
-  if (!(await functionsRunning(project.slug))) throw new TokenError(await whyNoFunctions(project.slug), 409)
+  if (!(await functionsRunning(project.slug))) throw new TokenError('Edge Functions are not running for this project: switch them on in the panel', 409)
   try {
     const fn = await deployFiles(project.slug, name, files)
     // A replaced function may still be held by a running worker; drop them so the new code serves.
