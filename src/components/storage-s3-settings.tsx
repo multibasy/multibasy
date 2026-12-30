@@ -65,7 +65,17 @@ export function StorageS3Settings({ projectId }: { projectId: string }) {
     }
   }
 
-  if ((!state && !message) || (state && !state.storage)) return null
+  if (!state && !message) return null
+  if (state && !state.storage) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Storage: S3 access and upload size</CardTitle>
+          <CardDescription>This project does not run Storage. Turn it on under Services first.</CardDescription>
+        </CardHeader>
+      </Card>
+    )
+  }
 
   return (
     <Card>
@@ -93,7 +103,11 @@ export function StorageS3Settings({ projectId }: { projectId: string }) {
             ].map(([label, value]) => (
               <div key={label} className="space-y-1">
                 <Label>{label}</Label>
-                <CopyField label={label} value={value} />
+                {label === 'Secret access key' && !revealed ? (
+                  <p className="font-mono text-sm text-muted-foreground">{value} (Reveal to copy)</p>
+                ) : (
+                  <CopyField label={label} value={value} />
+                )}
               </div>
             ))}
             <div className="flex gap-2">
