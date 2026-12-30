@@ -2,13 +2,12 @@ import { useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { Logo } from './Logo'
 import { ThemeToggle } from './ThemeToggle'
-import { REPO_URL, WEBBOXES_URL } from '../lib/site'
+import { GUIDES_URL, REPO_URL } from '../lib/site'
 
 const LINKS = [
   { to: '/', label: 'Home', end: true },
   { to: '/#engines', label: 'Engines', end: false },
   { to: '/#how-it-works', label: 'How it works', end: false },
-  { to: '/docs/introduction', label: 'Docs', end: false },
 ]
 
 export function Navbar() {
@@ -35,6 +34,14 @@ export function Navbar() {
             </NavLink>
           ))}
           <a
+            href={GUIDES_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-lg px-3 py-2 text-sm font-medium text-muted transition-colors hover:text-ink"
+          >
+            Docs
+          </a>
+          <a
             href={REPO_URL}
             target="_blank"
             rel="noreferrer"
@@ -45,16 +52,8 @@ export function Navbar() {
         </nav>
 
         <div className="flex items-center gap-2 md:gap-3">
-          <a
-            href={WEBBOXES_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="hidden text-xs font-medium text-dim transition-colors hover:text-ink lg:inline-flex"
-          >
-            Made by WebBoxes
-          </a>
           <ThemeToggle />
-          <Link to="/#install" className="btn btn-primary hidden !px-4 !py-2 md:inline-flex">
+          <Link to="/#install" className="btn btn-primary hidden px-4 py-2 md:inline-flex">
             Get started
           </Link>
           <button
@@ -93,20 +92,20 @@ export function Navbar() {
             </NavLink>
           ))}
           <a
+            href={GUIDES_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-lg px-3 py-2.5 text-sm font-medium text-muted"
+          >
+            Docs
+          </a>
+          <a
             href={REPO_URL}
             target="_blank"
             rel="noreferrer"
             className="rounded-lg px-3 py-2.5 text-sm font-medium text-muted"
           >
             GitHub
-          </a>
-          <a
-            href={WEBBOXES_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-lg px-3 py-2.5 text-sm font-medium text-muted"
-          >
-            Made by WebBoxes
           </a>
           <Link
             to="/#install"

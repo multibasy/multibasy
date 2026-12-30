@@ -1,34 +1,42 @@
 import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { ArchDiagram } from '../components/ArchDiagram'
-import { PARITY_URL, REPO_URL, WEBBOXES_URL } from '../lib/site'
+import { PARITY_URL, README_URL, REPO_URL, SELF_HOSTING_URL, WEBBOXES_URL } from '../lib/site'
 
 const SUPABASE_POINTS = [
   'An isolated Supabase stack per project: its own Postgres, Auth, REST API, Storage, Realtime and Studio.',
-  'Own containers and database for every project, with automatic HTTPS through Traefik.',
+  'Own containers, database and address for every project.',
   'Backups, restore and point-in-time recovery.',
   'Organizations, members, roles and access tokens.',
 ]
 
 const POCKETBASE_POINTS = [
-  'One small PocketBase container per project, with its own volume, memory and CPU cap.',
-  'Starts on request, sleeps when idle and wakes on the next request.',
-  'Admin page and API for each project.',
-  'Backups and restore from the same panel.',
+  'One small PocketBase container per project, with its own volume, memory and CPU limit.',
+  'Create it, open the admin page, back it up, restore it and pause it from the panel: walked on our own panel.',
+  'Sleeps when idle and wakes on the next request.',
+  'Backups and restore; a copy is taken every day.',
 ]
 
 const WORKS_TODAY = [
-  'Organizations, members, roles, custom roles and access tokens.',
-  'Email and password sign-in, magic link and OTP, social and OAuth/OIDC providers in the panel, TOTP MFA, per-project SMTP.',
-  'REST API, API keys, Storage buckets with image transformations, Realtime changes, broadcast and presence.',
-  'Database extensions, pg_cron, database webhooks, Vault and migrations with the Supabase CLI.',
-  'Backups: daily, now, download, restore and import; point-in-time recovery.',
+  'Both engines: create a project, open its admin, take and restore backups, pause and resume; daily backups.',
+  'Panel: organizations, members, roles, custom roles and access tokens; sign in with Google (real Google keys: being tested) and a choice of who may register.',
+  'Supabase engine: email and password, magic links and OTP, OAuth/OIDC providers, TOTP MFA, per-project SMTP.',
+  'Supabase engine: REST API, API keys, Storage buckets with image transformations, Realtime changes, broadcast and presence.',
+  'Supabase engine: database extensions, pg_cron, database webhooks, Vault, migrations with the Supabase CLI, backups and point-in-time recovery.',
 ]
 
 const NOT_YET = [
   'Partly there: Edge Functions, logs explorer, usage reports, pause and resume, the shared pooler, resumable uploads, audit log, MCP server, key rotation and signing keys.',
   'Not there yet: passkeys, SAML SSO, an OAuth 2.1 server, third-party auth, branching, read replicas, a direct Postgres port from outside, a Management API, S3 protocol, and multiple regions.',
-  'The PocketBase engine is still in development; the Supabase engine works today.',
+  'PocketBase is new: server reboot and custom domain are not proven yet. One PocketBase version (0.44.0) is offered, with no upgrade button in the panel.',
+]
+
+const INSTALL_FACTS: { label: string; value: string }[] = [
+  { label: 'Needs', value: 'Linux, Docker (installed by the script if missing), ports 80 and 443 free.' },
+  { label: 'Tested on', value: 'Ubuntu 24.04, 4 CPUs, 4 GB RAM.' },
+  { label: 'Install time', value: 'About 4 minutes, plus under a minute if Docker is missing.' },
+  { label: 'Memory', value: '1.5 GB with one project of each kind.' },
+  { label: 'Disk', value: '14 GB including the system, with one project of each kind.' },
 ]
 
 function Check() {
@@ -83,9 +91,9 @@ export function Home() {
               <Link to="/#install" className="btn btn-primary w-full sm:w-auto">
                 Get started
               </Link>
-              <Link to="/docs/introduction" className="btn btn-secondary w-full sm:w-auto">
+              <a href={README_URL} target="_blank" rel="noreferrer" className="btn btn-secondary w-full sm:w-auto">
                 Read the docs
-              </Link>
+              </a>
               <a
                 href={REPO_URL}
                 target="_blank"
@@ -95,26 +103,36 @@ export function Home() {
                 GitHub
               </a>
             </div>
-            <p className="mt-4 text-sm text-dim">
-              In development: the Supabase engine works today; the PocketBase engine is being built.
+            <p className="mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-dim">
+              In development: the Supabase engine works today; PocketBase is new. Not proven yet: server reboot and custom domain; one PocketBase version is offered.
             </p>
           </div>
 
-          <div className="mx-auto mt-12 max-w-5xl sm:mt-16">
+          <div className="mx-auto mt-12 w-full max-w-[600px] sm:mt-16">
             <div className="screenshot-frame">
               <div className="flex items-center gap-2 border-b border-line bg-surface-800 px-4 py-3">
                 <span className="h-3 w-3 rounded-full bg-brand-red/80" aria-hidden="true" />
                 <span className="h-3 w-3 rounded-full bg-brand-amber/80" aria-hidden="true" />
                 <span className="h-3 w-3 rounded-full bg-brand-green/80" aria-hidden="true" />
-                <span className="ml-3 text-xs font-medium text-dim">MultiBasy panel · create a project</span>
+                <span className="theme-dark-only ml-3 text-xs font-medium text-dim">MultiBasy panel · create a project</span>
+                <span className="theme-light-only ml-3 text-xs font-medium text-dim">Supabase Studio · table editor</span>
               </div>
-              <img
-                src="/screenshots/panel-create.png"
-                alt="MultiBasy panel showing the Create a new project dialog with Supabase and PocketBase choices"
-                width={1360}
-                height={900}
-                className="block h-auto w-full"
-              />
+              <div className="hero-shot-dark">
+                <img
+                  src="/screenshots/hero-create.png"
+                  alt="The New project dialog with two kinds of project, Supabase and PocketBase, PocketBase selected and the name demo shop typed"
+                  width={1200}
+                  height={800}
+                />
+              </div>
+              <div className="hero-shot-light">
+                <img
+                  src="/screenshots/supabase-studio.png"
+                  alt="Supabase Studio's table editor of a Supabase project, showing a products table with four sample rows"
+                  width={1360}
+                  height={900}
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -160,7 +178,7 @@ export function Home() {
                 <span className="rounded-full border border-brand-cyan/40 bg-brand-cyan/10 px-2.5 py-1 text-xs font-semibold text-ink">
                   Small projects
                 </span>
-                <span className="chip chip-accent">In development</span>
+                <span className="chip chip-accent">New</span>
               </div>
               <h3 className="mt-4 font-display text-2xl font-bold text-ink">PocketBase</h3>
               <p className="mt-2 text-sm leading-relaxed text-muted">
@@ -174,6 +192,9 @@ export function Home() {
                   </li>
                 ))}
               </ul>
+              <p className="mt-5 rounded-lg border border-line bg-surface-850 px-4 py-3 text-xs leading-relaxed text-muted">
+                Not proven yet: server reboot and custom domain. One PocketBase version is offered (0.44.0), with no upgrade button in the panel.
+              </p>
             </div>
           </div>
         </div>
@@ -197,18 +218,26 @@ export function Home() {
 
       <section id="install" className="border-y border-line bg-surface-950/60">
         <div className="shell scroll-mt-20 py-20">
-          <div className="mx-auto grid max-w-5xl gap-8 lg:grid-cols-[1fr_1.1fr] lg:items-center">
+          <div className="mx-auto grid max-w-5xl gap-8 lg:grid-cols-[1fr_1.1fr] lg:items-start">
             <div>
               <h2 className="font-display text-3xl font-extrabold tracking-tight text-ink sm:text-4xl">
                 Install
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted">
-                Clone the repository and run the launcher on a machine with Docker. It starts a Postgres for the panel and the panel itself, then prints the URL.
+                On a fresh Linux server with ports 80 and 443 free, run the installer. It installs Docker if it is missing, builds the panel from your clone, generates its secrets and prints the address. Open it and register: the first account is the administrator.
               </p>
+              <dl className="mt-6 grid gap-3 sm:grid-cols-2">
+                {INSTALL_FACTS.map((fact) => (
+                  <div key={fact.label} className="rounded-xl border border-line bg-surface-850 px-4 py-3">
+                    <dt className="text-xs font-semibold uppercase tracking-wider text-dim">{fact.label}</dt>
+                    <dd className="mt-1 text-sm leading-relaxed text-ink">{fact.value}</dd>
+                  </div>
+                ))}
+              </dl>
               <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-                <Link to="/docs/installation" className="btn btn-secondary">
-                  Installation guide
-                </Link>
+                <a href={SELF_HOSTING_URL} target="_blank" rel="noreferrer" className="btn btn-secondary">
+                  Self-hosting guide
+                </a>
                 <a href={REPO_URL} target="_blank" rel="noreferrer" className="btn btn-secondary">
                   Source on GitHub
                 </a>
@@ -218,14 +247,12 @@ export function Home() {
             <div className="overflow-hidden rounded-2xl border border-line bg-[var(--code-bg)] text-left shadow-lg">
               <div className="flex items-center justify-between border-b border-line px-4 py-3">
                 <span className="text-xs font-medium text-dim">terminal</span>
-                <span className="text-[11px] text-dim">Docker required</span>
+                <span className="text-[11px] text-dim">Ubuntu 24.04 · 4 CPUs · 4 GB RAM tested</span>
               </div>
               <pre className="overflow-x-auto p-5 font-mono text-[13px] leading-relaxed text-[var(--code-ink)]">
                 <span className="text-brand-400">$</span> git clone https://github.com/multibasy/multibasy.git
                 {'\n'}
-                <span className="text-brand-400">$</span> cd multibasy
-                {'\n'}
-                <span className="text-brand-400">$</span> ./scripts/smt up
+                <span className="text-brand-400">$</span> sudo multibasy/install.sh
               </pre>
             </div>
           </div>
@@ -239,7 +266,7 @@ export function Home() {
               What works today, and what does not yet
             </h2>
             <p className="mt-4 text-base leading-relaxed text-muted sm:text-lg">
-              An honest snapshot from the project's parity list, tested on a self-hosted deployment.
+              From the project's feature list.
             </p>
           </div>
 
@@ -247,7 +274,7 @@ export function Home() {
             <div className="card p-6 sm:p-7">
               <h3 className="flex items-center gap-2 font-display text-lg font-bold text-ink">
                 <span className="h-2.5 w-2.5 rounded-full bg-brand-green" aria-hidden="true" />
-                Works today (Supabase engine)
+                Works today
               </h3>
               <ul className="mt-4 space-y-3">
                 {WORKS_TODAY.map((item) => (
@@ -290,19 +317,10 @@ export function Home() {
           <div className="relative">
             <div className="mx-auto mb-5 flex h-1.5 w-24 rounded-full brand-stripe" aria-hidden="true" />
             <h2 className="font-display text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
-              Open source, MIT licensed, made by WebBoxes
+              Open source, MIT licensed. Made by WebBoxes.
             </h2>
             <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-muted">
-              Reuse it, self-host it, read the code and tell us what is missing. MultiBasy is made by{' '}
-              <a
-                href={WEBBOXES_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="font-medium text-brand-400 underline underline-offset-4 hover:text-brand-300"
-              >
-                WebBoxes
-              </a>
-              .
+              Reuse it, self-host it, read the code and tell us what is missing.
             </p>
             <div className="mt-7 flex flex-col items-center justify-center gap-3 sm:flex-row">
               <a href={REPO_URL} target="_blank" rel="noreferrer" className="btn btn-primary w-full sm:w-auto">

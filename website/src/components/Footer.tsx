@@ -1,6 +1,14 @@
 import { Link } from 'react-router-dom'
 import { BrandMark } from './BrandMark'
-import { LICENSE_URL, PARITY_URL, REPO_URL, WEBBOXES_URL } from '../lib/site'
+import {
+  LICENSE_URL,
+  PARITY_URL,
+  README_URL,
+  REPO_URL,
+  SELF_HOSTING_URL,
+  WEBBOXES_URL,
+  guideUrl,
+} from '../lib/site'
 
 const COLUMNS: { title: string; links: { label: string; to?: string; href?: string }[] }[] = [
   {
@@ -9,16 +17,16 @@ const COLUMNS: { title: string; links: { label: string; to?: string; href?: stri
       { label: 'Home', to: '/' },
       { label: 'Engines', to: '/#engines' },
       { label: 'How it works', to: '/#how-it-works' },
-      { label: 'Docs', to: '/docs/introduction' },
+      { label: 'Install', to: '/#install' },
     ],
   },
   {
-    title: 'Docs',
+    title: 'Guides',
     links: [
-      { label: 'Introduction', to: '/docs/introduction' },
-      { label: 'Quick start', to: '/docs/quick-start' },
-      { label: 'Installation', to: '/docs/installation' },
-      { label: 'Architecture', to: '/docs/architecture' },
+      { label: 'README', href: README_URL },
+      { label: 'Self-hosting', href: SELF_HOSTING_URL },
+      { label: 'Supabase engine', href: guideUrl('docs/supabase-engine.md') },
+      { label: 'PocketBase engine', href: guideUrl('docs/pocketbase-engine.md') },
     ],
   },
   {
@@ -26,8 +34,8 @@ const COLUMNS: { title: string; links: { label: string; to?: string; href?: stri
     links: [
       { label: 'GitHub', href: REPO_URL },
       { label: 'License (MIT)', href: LICENSE_URL },
-      { label: 'Parity and gaps', href: PARITY_URL },
-      { label: 'WebBoxes', href: WEBBOXES_URL },
+      { label: 'Feature list', href: PARITY_URL },
+      { label: 'Contributing', href: guideUrl('CONTRIBUTING.md') },
     ],
   },
 ]
@@ -99,17 +107,6 @@ export function Footer() {
           </p>
           <div className="mt-4 flex flex-col items-start justify-between gap-3 text-sm text-dim sm:flex-row sm:items-center">
             <p>© {new Date().getFullYear()} MultiBasy · MIT licensed</p>
-            <p className="flex flex-wrap items-center gap-2">
-              <span>Made by</span>
-              <a
-                href={WEBBOXES_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="font-medium text-brand-400 underline underline-offset-4 hover:text-brand-300"
-              >
-                WebBoxes
-              </a>
-            </p>
           </div>
         </div>
       </div>

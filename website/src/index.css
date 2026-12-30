@@ -1,3 +1,4 @@
+@import "./fonts.css";
 @import "tailwindcss";
 
 /* MultiBasy design tokens: colours taken from the mark (blue, cyan, green,
@@ -191,6 +192,10 @@
   }
   ::-webkit-scrollbar-track {
     background: transparent;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
   }
 
   code, kbd, pre {
@@ -423,3 +428,23 @@
 .tk-str { color: #8be9d8; }
 .tk-com { color: #7f8a9f; font-style: italic; }
 .tk-num { color: #ffd166; }
+
+/* Theme-aware hero picture: dark panel dialog or a light Studio picture. */
+.theme-light-only,
+.hero-shot-light {
+  display: none;
+}
+:root[data-theme="light"] .theme-dark-only,
+:root[data-theme="light"] .hero-shot-dark {
+  display: none;
+}
+:root[data-theme="light"] .theme-light-only,
+:root[data-theme="light"] .hero-shot-light {
+  display: block;
+}
+.hero-shot-dark img,
+.hero-shot-light img {
+  display: block;
+  width: 100%;
+  height: auto;
+}

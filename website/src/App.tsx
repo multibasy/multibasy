@@ -3,8 +3,6 @@ import { Navbar } from './components/Navbar'
 import { Footer } from './components/Footer'
 import { ScrollToTop } from './components/ScrollToTop'
 import { Home } from './pages/Home'
-import { DocsRedirect } from './pages/Docs'
-import { DocPage } from './pages/DocPage'
 import { NotFound } from './pages/NotFound'
 
 export default function App() {
@@ -16,8 +14,6 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/how-it-works" element={<Navigate to="/#how-it-works" replace />} />
-          <Route path="/docs" element={<DocsRedirect />} />
-          <Route path="/docs/:slug" element={<DocPage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

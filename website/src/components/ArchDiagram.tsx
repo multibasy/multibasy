@@ -75,7 +75,7 @@ export function ArchDiagram() {
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-display text-base font-bold text-ink">PocketBase project</h3>
             <span className="chip">small projects</span>
-            <span className="chip chip-accent">in development</span>
+            <span className="chip chip-accent">new</span>
           </div>
           <p className="mt-2 text-sm leading-relaxed text-muted">
             One small container per project, with its own volume and limits:
