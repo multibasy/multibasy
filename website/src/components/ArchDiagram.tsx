@@ -1,110 +1,97 @@
 import type { ReactNode } from 'react'
 
-function Box({
+function Node({
   title,
+  subtitle,
   accent = false,
   children,
-  className = '',
 }: {
   title: string
+  subtitle?: string
   accent?: boolean
   children?: ReactNode
-  className?: string
 }) {
   return (
     <div
-      className={`rounded-xl border px-4 py-3 text-center ${
-        accent
-          ? 'border-brand-400/40 bg-brand-400/5'
-          : 'border-line bg-surface-750'
-      } ${className}`}
+      className={`rounded-xl border px-4 py-3 ${
+        accent ? 'border-brand-400/45 bg-brand-400/5' : 'border-line bg-surface-850'
+      }`}
     >
-      <div className={`text-sm font-semibold ${accent ? 'text-brand-300' : 'text-white'}`}>{title}</div>
-      {children && <div className="mt-1 text-xs text-muted">{children}</div>}
+      <div className={`font-display text-sm font-bold ${accent ? 'text-brand-400' : 'text-ink'}`}>{title}</div>
+      {subtitle && <div className="mt-1 text-xs leading-relaxed text-muted">{subtitle}</div>}
+      {children}
     </div>
   )
 }
 
-function Flow({ label }: { label?: string }) {
+function Arrow({ label }: { label?: string }) {
   return (
-    <div className="flex flex-col items-center py-1">
-      {label && <span className="mb-1 text-[10px] uppercase tracking-widest text-dim">{label}</span>}
+    <div className="flex flex-col items-center py-0.5" aria-hidden={label ? undefined : true}>
       <svg width="16" height="22" viewBox="0 0 16 22" fill="none" aria-hidden="true">
-        <path d="M8 0v18M3 13l5 5 5-5" stroke="#3ECF8E" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M8 0v18M3 13l5 5 5-5" stroke="var(--brand-400)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
+      {label && <span className="mt-0.5 text-[11px] text-dim">{label}</span>}
     </div>
   )
 }
 
-export function ArchDiagram({ detailed = false }: { detailed?: boolean }) {
+const SUPABASE_PARTS = ['Postgres', 'Auth', 'REST', 'Storage', 'Realtime', 'Studio']
+const POCKETBASE_PARTS = ['One small container', 'Own volume', 'Sleeps when idle', 'Wakes on request']
+
+export function ArchDiagram() {
   return (
-    <div className="mx-auto w-full max-w-3xl rounded-2xl border border-line bg-[#0b0b0b] p-5 sm:p-8">
-      {/* Internet */}
-      <div className="flex justify-center">
-        <Box title="Host(domain)" className="w-56">
-          {"api.example.com · studio.example.com"}
-        </Box>
+    <div className="mx-auto w-full max-w-4xl rounded-2xl border border-line bg-surface-900 p-4 sm:p-7">
+      <div className="mx-auto max-w-md">
+        <Node title="Browser and apps" subtitle="your users, scripts and services" />
       </div>
-
-      <Flow />
-
-      {/* Traefik edge */}
-      <Box title="Traefik · edge + TLS" accent>
-        {"Let's Encrypt · 80/443 · routes every hostname"}
-      </Box>
-
-      <Flow />
-
-      {/* Split: control / data */}
-      <div className="grid gap-3 sm:grid-cols-[1fr_1.2fr]">
-        <div>
-          <Box title="Control plane" className="w-full" accent>
-            One control surface for every project
-          </Box>
-          <div className="mt-2 grid gap-2">
-            <Box title="Panel (Next.js)" className="w-full">
-              {"admin · settings :3000"}
-            </Box>
-            <Box title="Control Postgres" className="w-full">
-              {"users · projects · env"}
-            </Box>
-          </div>
-        </div>
-
-        <div>
-          <Box title="Data plane · per project (×N)" className="w-full" accent>
-            Each project is fully isolated
-          </Box>
-          <div className="mt-2 rounded-xl border border-dashed border-line p-3">
-            <div className="grid grid-cols-2 gap-2">
-              <Box title="Kong" className="w-full" />
-              <Box title="PostgREST" className="w-full" />
-              <Box title="Auth" className="w-full" />
-              <Box title="Realtime" className="w-full" />
-              <Box title="Storage" className="w-full" />
-              <Box title="Studio" className="w-full" />
-              <Box title="Supavisor" className="w-full" />
-              <Box title="Postgres" className="w-full" />
-            </div>
-            {detailed && (
-              <p className="mt-3 text-center text-xs text-dim">
-                The same isolated stack is repeated once per project under{" "}
-                <code className="rounded bg-white/5 px-1">projects/&lt;slug&gt;</code>
-              </p>
-            )}
-          </div>
-        </div>
+      <Arrow label="HTTPS" />
+      <div className="mx-auto max-w-xl">
+        <Node title="Traefik" subtitle="routes each project hostname to its own project" accent />
       </div>
-
-      {/* Control DB connection */}
-      {detailed && (
-        <div className="mt-4 flex flex-col items-center">
-          <Flow label="reads / writes metadata" />
-          <p className="rounded-lg border border-line bg-surface-750 px-4 py-2 text-center text-xs text-muted">
-            The panel rows the control database · Traefik routes each hostname to the right project
+      <Arrow />
+      <div className="grid gap-3 md:grid-cols-2">
+        <Node title="MultiBasy panel" subtitle="organizations, members, projects, tokens and backups" accent />
+        <Node title="Control Postgres" subtitle="the panel's own metadata, separate from project data" />
+      </div>
+      <Arrow label="one isolated project per hostname" />
+      <div className="grid gap-3 md:grid-cols-2">
+        <div className="rounded-xl border border-brand-400/40 bg-brand-400/5 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-display text-base font-bold text-ink">Supabase project</h3>
+            <span className="chip">large projects</span>
+          </div>
+          <p className="mt-2 text-sm leading-relaxed text-muted">
+            Its own isolated Supabase stack, one per project:
           </p>
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {SUPABASE_PARTS.map((part) => (
+              <span key={part} className="rounded-md border border-line bg-surface-850 px-2 py-1 text-[11px] font-medium text-ink">
+                {part}
+              </span>
+            ))}
+          </div>
         </div>
-      )}
+        <div className="rounded-xl border border-line bg-surface-850 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-display text-base font-bold text-ink">PocketBase project</h3>
+            <span className="chip">small projects</span>
+            <span className="chip chip-accent">in development</span>
+          </div>
+          <p className="mt-2 text-sm leading-relaxed text-muted">
+            One small container per project, with its own volume and limits:
+          </p>
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {POCKETBASE_PARTS.map((part) => (
+              <span key={part} className="rounded-md border border-line bg-surface-900 px-2 py-1 text-[11px] font-medium text-ink">
+                {part}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+      <p className="mt-4 text-center text-xs leading-relaxed text-dim">
+        The panel keeps organizations, members and backups for both engines in one place. Project data stays inside each project.
+      </p>
     </div>
   )
 }

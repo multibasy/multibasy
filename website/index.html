@@ -1,15 +1,47 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/logo/multibasy-icon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/logo/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/logo/favicon-16.png" />
+    <link rel="apple-touch-icon" href="/logo/multibasy-icon-180.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="theme-color" content="#0b0e14" />
+    <title>MultiBasy - One self-hosted platform for Supabase and PocketBase projects</title>
     <meta
       name="description"
-      content="Supabase Multitenant — self-host Supabase as your own Supabase.com-style cloud on any infrastructure. One platform, many isolated Supabase databases."
+      content="MultiBasy is a self-hosted platform that runs many isolated projects on one server: Supabase for large projects and PocketBase for small ones asleep when idle."
     />
-    <title>Supabase Multitenant — Self-host Supabase, your way</title>
+    <link rel="canonical" href="https://multibasy.github.io/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="MultiBasy - One server. Two database engines." />
+    <meta
+      property="og:description"
+      content="Self-hosted platform for isolated Supabase and PocketBase projects, with one panel, organizations, backups and domains."
+    />
+    <meta property="og:url" content="https://multibasy.github.io/" />
+    <meta property="og:image" content="https://multibasy.github.io/logo/multibasy-social.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="MultiBasy - One server. Two database engines." />
+    <meta
+      name="twitter:description"
+      content="Self-hosted platform for isolated Supabase and PocketBase projects."
+    />
+    <meta name="twitter:image" content="https://multibasy.github.io/logo/multibasy-social.png" />
+
+    <script>
+      ;(() => {
+        const saved = localStorage.getItem('multibasy-theme')
+        const theme =
+          saved === 'light' || saved === 'dark'
+            ? saved
+            : window.matchMedia('(prefers-color-scheme: light)').matches
+              ? 'light'
+              : 'dark'
+        document.documentElement.dataset.theme = theme
+      })()
+    </script>
 
     <!-- Brand fonts (see src/index.css @theme) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />

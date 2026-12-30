@@ -13,14 +13,13 @@ export function DocsLayout({ slug }: { slug: string }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
   useEffect(() => {
-    document.title = page ? `${page.title} · Docs · Supabase Multitenant` : 'Docs · Supabase Multitenant'
+    document.title = page ? `${page.title} · Docs · MultiBasy` : 'Docs · MultiBasy'
   }, [page])
 
   if (!page) return null
 
   return (
     <div className="shell flex gap-10 py-10">
-      {/* Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 w-72 overflow-y-auto border-r border-line bg-surface-900 px-4 py-6 transition-transform md:sticky md:top-16 md:z-auto md:max-h-[calc(100vh-4rem)] md:w-64 md:translate-x-0 md:border-r-0 md:bg-transparent md:py-8 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
@@ -30,7 +29,7 @@ export function DocsLayout({ slug }: { slug: string }) {
           <SearchBox />
         </div>
 
-        <nav>
+        <nav aria-label="Docs">
           {NAV.map((group) => (
             <div key={group.id} className="mb-7">
               <h3 className="mb-2 px-2 text-[11px] font-semibold uppercase tracking-widest text-dim">
@@ -48,8 +47,8 @@ export function DocsLayout({ slug }: { slug: string }) {
                         onClick={() => setSidebarOpen(false)}
                         className={`block rounded-lg px-2.5 py-1.5 text-sm transition-colors ${
                           active
-                            ? 'bg-brand-400/10 font-medium text-brand-300'
-                            : 'text-muted hover:bg-white/5 hover:text-white'
+                            ? 'bg-brand-400/10 font-medium text-brand-400'
+                            : 'text-muted hover:bg-surface-800 hover:text-ink'
                         }`}
                       >
                         {item.title}
@@ -63,15 +62,15 @@ export function DocsLayout({ slug }: { slug: string }) {
         </nav>
       </aside>
 
-      {/* Content */}
       <div className="min-w-0 flex-1">
         <div className="mb-4 md:hidden">
           <button
             type="button"
             onClick={() => setSidebarOpen((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm text-muted"
+            className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface-850 px-3 py-2 text-sm text-muted"
+            aria-expanded={sidebarOpen}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M4 7h16M4 12h16M4 17h16" />
             </svg>
             Docs navigation
@@ -86,19 +85,19 @@ export function DocsLayout({ slug }: { slug: string }) {
 
         <RichText content={page.content} />
 
-        <nav className="mt-16 grid gap-4 border-t border-line pt-10 sm:grid-cols-2">
+        <nav className="mt-16 grid gap-4 border-t border-line pt-10 sm:grid-cols-2" aria-label="Doc pages">
           {prev ? (
-            <NavLink to={`/docs/${prev.slug}`} className="group rounded-xl border border-line p-5 transition-colors hover:border-brand-400/40">
+            <NavLink to={`/docs/${prev.slug}`} className="group rounded-xl border border-line p-5 transition-colors hover:border-brand-400/50">
               <span className="text-xs text-dim">Previous</span>
-              <span className="mt-1 block font-medium text-white group-hover:text-brand-200">{prev.title}</span>
+              <span className="mt-1 block font-medium text-ink group-hover:text-brand-400">{prev.title}</span>
             </NavLink>
           ) : (
             <span />
           )}
           {next ? (
-            <NavLink to={`/docs/${next.slug}`} className="group rounded-xl border border-line p-5 text-right transition-colors hover:border-brand-400/40">
+            <NavLink to={`/docs/${next.slug}`} className="group rounded-xl border border-line p-5 text-right transition-colors hover:border-brand-400/50">
               <span className="text-xs text-dim">Next</span>
-              <span className="mt-1 block font-medium text-white group-hover:text-brand-200">{next.title}</span>
+              <span className="mt-1 block font-medium text-ink group-hover:text-brand-400">{next.title}</span>
             </NavLink>
           ) : (
             <span />

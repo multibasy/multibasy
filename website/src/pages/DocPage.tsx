@@ -9,12 +9,9 @@ export function DocPage() {
   if (!page) {
     return (
       <div className="shell flex min-h-[60vh] flex-col items-center justify-center py-24 text-center">
-        <p className="font-display text-6xl font-extrabold text-white">404</p>
-        <p className="mt-4 text-xl text-muted">That doc doesn’t exist.</p>
-        <Link
-          to="/docs/introduction"
-          className="mt-6 inline-flex items-center justify-center rounded-lg bg-brand-400 px-5 py-2.5 text-sm font-semibold text-surface-950"
-        >
+        <p className="font-display text-6xl font-extrabold text-ink">404</p>
+        <p className="mt-4 text-xl text-muted">That doc does not exist.</p>
+        <Link to="/docs/introduction" className="btn btn-primary mt-6">
           Back to docs
         </Link>
       </div>

@@ -2,9 +2,16 @@ import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 
 export function ScrollToTop() {
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
   useEffect(() => {
-    if (!window.location.hash) window.scrollTo(0, 0)
-  }, [pathname])
+    if (hash) {
+      const id = hash.slice(1)
+      const timer = window.setTimeout(() => {
+        document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }, 0)
+      return () => window.clearTimeout(timer)
+    }
+    window.scrollTo(0, 0)
+  }, [pathname, hash])
   return null
 }

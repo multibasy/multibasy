@@ -36,7 +36,7 @@ jobs:
       # For layout (A) point this at the app repo containing website/.
       - uses: actions/checkout@v4
         with:
-          repository: supabase-multitenant/supabase-multitenant
+          repository: multibasy/multibasy
           ref: main
           path: src
 

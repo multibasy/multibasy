@@ -37,8 +37,8 @@ export function SearchBox() {
 
   return (
     <div ref={rootRef} className="relative">
-      <div className="flex items-center gap-2 rounded-lg border border-line bg-surface-750 px-3 focus-within:border-brand-400/50">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="text-dim">
+      <div className="flex items-center gap-2 rounded-lg border border-line bg-surface-750 px-3 focus-within:border-brand-400/60">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="text-dim" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
           <path d="m20 20-3.2-3.2" />
         </svg>
@@ -51,7 +51,8 @@ export function SearchBox() {
           }}
           onFocus={() => setOpen(true)}
           placeholder="Search docs…"
-          className="h-10 w-full bg-transparent text-sm text-white placeholder:text-dim focus:outline-none"
+          aria-label="Search docs"
+          className="h-10 w-full bg-transparent text-sm text-ink placeholder:text-dim focus:outline-none"
         />
         <kbd className="hidden shrink-0 items-center gap-0.5 rounded-md border border-line px-1.5 py-0.5 text-[10px] text-dim md:flex">
           ⌘K
@@ -69,9 +70,9 @@ export function SearchBox() {
                   <button
                     type="button"
                     onClick={() => go(r.slug)}
-                    className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/5"
+                    className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-surface-800"
                   >
-                    <span className="text-sm font-medium text-white">{r.title}</span>
+                    <span className="text-sm font-medium text-ink">{r.title}</span>
                     <span className="shrink-0 text-xs text-dim">{r.groupLabel}</span>
                   </button>
                 </li>

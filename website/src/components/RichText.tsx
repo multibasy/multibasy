@@ -50,18 +50,18 @@ function CodeBlock({ children }: { children?: ReactNode }) {
     }
   }
   return (
-    <div className="group relative my-5 overflow-hidden rounded-xl border border-line bg-[#080808]">
+    <div className="group relative my-5 overflow-hidden rounded-xl border border-line bg-[var(--code-bg)]">
       <div className="flex items-center justify-between border-b border-line px-4 py-2">
         <span className="text-[11px] uppercase tracking-widest text-dim">terminal</span>
         <button
           type="button"
           onClick={(e) => copy(e.currentTarget.closest('div')?.querySelector('pre'))}
-          className="text-[11px] font-medium text-muted transition-colors hover:text-white"
+          className="text-[11px] font-medium text-muted transition-colors hover:text-ink"
         >
           {copied ? 'Copied ✓' : 'Copy'}
         </button>
       </div>
-      <pre className="overflow-x-auto p-4 text-[0.88rem] leading-relaxed text-[#e6e6e6]">
+      <pre className="overflow-x-auto p-4 text-[0.88rem] leading-relaxed text-[var(--code-ink)]">
         {children}
       </pre>
     </div>

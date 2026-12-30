@@ -3,12 +3,10 @@ import { BrandMark } from './BrandMark'
 
 export function Logo({ to = '/' }: { to?: string }) {
   return (
-    <Link to={to} className="inline-flex items-center gap-2.5" aria-label="Supabase Multitenant home">
+    <Link to={to} className="inline-flex items-center gap-2.5" aria-label="MultiBasy home">
       <BrandMark />
-      <span className="font-display text-[1.12rem] font-extrabold tracking-tight text-white leading-none">
-        supabase
-        <span className="text-brand-400">/</span>
-        <span className="text-brand-400">multitenant</span>
+      <span className="font-display text-[1.2rem] font-extrabold leading-none tracking-tight text-ink">
+        MultiBasy
       </span>
     </Link>
   )
