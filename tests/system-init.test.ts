@@ -4,8 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// @ts-expect-error a plain script that runs before anything is built
-import { fill, gatewayConfig, keptSecrets, makeSecrets, serviceFiles, unmigratedDatabase } from '../system/init.mjs'
+import { fill, gatewayConfig, keptSecrets, makeSecrets as make, serviceFiles as filesFor, unmigratedDatabase } from '../system/init.mjs'
+
+// The script is plain JavaScript; these are the shapes the tests read.
+const makeSecrets = make as () => Record<string, string>
+const serviceFiles = filesFor as unknown as (templates: unknown, secrets: Record<string, string>) => Record<string, Record<string, string>>
 
 const templates = JSON.parse(fs.readFileSync('system/env.json', 'utf8'))
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'system-init-'))

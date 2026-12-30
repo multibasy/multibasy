@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/auth'
 import { prisma } from '@/lib/db'
 import { canOpenStudio } from '@/lib/studio-access'
+import { MASTER_SLUG, masterStudioHost } from '@/lib/master'
 import { issueTicket, safeStudioPath } from '@/lib/studio-session'
 
 /**
@@ -29,13 +30,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'You do not have access to this Studio.' }, { status: 403 })
   }
 
-  const project = await prisma.project.findUnique({
+  const project = slug === MASTER_SLUG ? null : await prisma.project.findUnique({
     where: { slug },
     select: { studioDomain: true, envVars: { where: { key: 'GW_STUDIO_HOST' }, select: { value: true } } },
   })
   // Back to the host that asked, if it is one of this project's two; the ticket goes nowhere else.
   const asked = request.nextUrl.searchParams.get('host')?.toLowerCase()
-  const host = asked && asked === project?.studioDomain ? asked : project?.envVars[0]?.value
+  const own = slug === MASTER_SLUG ? masterStudioHost() : project?.envVars[0]?.value
+  const host = asked && asked === project?.studioDomain ? asked : own
   if (!host) {
     return NextResponse.json({ error: 'This project has no Studio host.' }, { status: 409 })
   }

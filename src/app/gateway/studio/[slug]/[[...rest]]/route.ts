@@ -4,6 +4,7 @@ import { request as httpRequest } from 'node:http'
 import path from 'node:path'
 import { auth } from '@/auth'
 import { canOpenStudio } from '@/lib/studio-access'
+import { MASTER_SLUG, masterStudioHost, masterStudioUrl } from '@/lib/master'
 import {
   STUDIO_COOKIE,
   STUDIO_STATE_COOKIE,
@@ -117,6 +118,62 @@ async function gatewayRequest(
   })
 }
 
+/**
+ * A deliberate allowlist of the browser's headers, not "everything except host": the gateway matches
+ * some routes on headers, and the panel's own cookies must not reach a container behind it.
+ */
+function forwardedHeaders(request: NextRequest): Headers {
+  const headers = new Headers()
+  for (const name of ['accept', 'accept-language', 'content-type', 'range', 'if-match', 'if-none-match', 'if-modified-since']) {
+    const value = request.headers.get(name)
+    if (value) headers.set(name, value)
+  }
+  return headers
+}
+
+function studioResponse(upstream: Response): Response {
+  const out = new NextResponse(upstream.body, { status: upstream.status })
+  upstream.headers.forEach((value, key) => {
+    const k = key.toLowerCase()
+    if (k === 'content-length' || k === 'connection' || k === 'content-encoding') return
+    // Studio needs no cookies, and nothing behind this proxy may plant one on the Studio host.
+    if (k === 'set-cookie') return
+    // Keep redirects relative so the browser stays on the pretty subdomain.
+    if (k === 'location' && value.startsWith('http')) {
+      try {
+        const u = new URL(value)
+        out.headers.set('location', u.pathname + u.search)
+        return
+      } catch {
+        /* fall through */
+      }
+    }
+    out.headers.set(key, value)
+  })
+  return out
+}
+
+/** The master database's Studio. It runs with its stack, so there is nothing to start or wake. */
+async function masterStudio(request: NextRequest, rest: string[] | undefined, viaStudioHost: boolean): Promise<Response> {
+  const studio = masterStudioUrl()
+  const host = masterStudioHost()
+  if (!studio || !host) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (!viaStudioHost) {
+    return NextResponse.redirect(`https://${host}/${(rest ?? []).map(encodeURIComponent).join('/')}`, 308)
+  }
+  if (!rest?.length || rest[0] === 'auth') {
+    return new Response(null, { status: 307, headers: { location: '/project/default' } })
+  }
+  const target = new URL(`/${rest.join('/')}`, studio)
+  target.search = request.nextUrl.search
+  const body = ['GET', 'HEAD'].includes(request.method) ? undefined : await request.arrayBuffer().catch(() => undefined)
+  try {
+    return studioResponse(await gatewayRequest(target, { method: request.method, headers: forwardedHeaders(request), body }))
+  } catch (error) {
+    return NextResponse.json({ error: 'The master Studio is not answering', detail: error instanceof Error ? error.message : String(error) }, { status: 502 })
+  }
+}
+
 async function handle(request: NextRequest, ctx: RouteContext): Promise<Response> {
   const { slug, rest } = await ctx.params
 
@@ -151,6 +208,8 @@ async function handle(request: NextRequest, ctx: RouteContext): Promise<Response
   if (rest && NOT_STUDIO.has(rest[0].toLowerCase())) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
+
+  if (slug === MASTER_SLUG) return masterStudio(request, rest, viaStudioHost)
 
   const project = await prisma.project.findUnique({
     where: { slug },
@@ -305,20 +364,7 @@ async function handle(request: NextRequest, ctx: RouteContext): Promise<Response
   // which is how this endpoint returned `403 RBAC: access denied` for a request a plain curl served
   // fine. A fixed list removes that whole class of surprise, and stops leaking the panel's own
   // cookies and auth headers to a tenant's container.
-  const FORWARDED = [
-    'accept',
-    'accept-language',
-    'content-type',
-    'range',
-    'if-match',
-    'if-none-match',
-    'if-modified-since',
-  ]
-  const headers = new Headers()
-  for (const name of FORWARDED) {
-    const value = request.headers.get(name)
-    if (value) headers.set(name, value)
-  }
+  const headers = forwardedHeaders(request)
   headers.set('host', gatewayHost)
 
   // Studio sits behind the gateway's basic-auth filter. The panel session is the single
@@ -378,25 +424,7 @@ async function handle(request: NextRequest, ctx: RouteContext): Promise<Response
     }
   }
 
-  const out = new NextResponse(upstream.body, { status: upstream.status })
-  upstream.headers.forEach((value, key) => {
-    const k = key.toLowerCase()
-    if (k === 'content-length' || k === 'connection' || k === 'content-encoding') return
-    // Studio needs no cookies, and nothing behind this proxy may plant one on the Studio host.
-    if (k === 'set-cookie') return
-    // Keep redirects relative so the browser stays on the pretty subdomain.
-    if (k === 'location' && value.startsWith('http')) {
-      try {
-        const u = new URL(value)
-        out.headers.set('location', u.pathname + u.search)
-        return
-      } catch {
-        /* fall through */
-      }
-    }
-    out.headers.set(key, value)
-  })
-  return out
+  return studioResponse(upstream)
 }
 
 export async function GET(request: NextRequest, ctx: RouteContext) {

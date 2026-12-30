@@ -79,7 +79,7 @@ export function serviceFiles(templates, secrets) {
   files.db.env += `MULTIBASY_DB_PASSWORD=${quote(secrets.MULTIBASY_DB_PASSWORD)}\n`
   files.rest = { 'db-uri': fill(templates.rest.PGRST_DB_URI, secrets), 'jwt-secret': secrets.JWT_SECRET }
   files.panel = {
-    env: `DATABASE_URL=${quote(`postgresql://multibasy:${secrets.MULTIBASY_DB_PASSWORD}@db:5432/postgres?schema=multibasy`)}\n`,
+    env: `DATABASE_URL=${quote(`postgresql://multibasy:${secrets.MULTIBASY_DB_PASSWORD}@db:5432/postgres?schema=multibasy`)}\nMASTER_STUDIO_URL='http://studio:3000'\n`,
   }
   return files
 }
