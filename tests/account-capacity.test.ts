@@ -193,8 +193,23 @@ describe('account database limits', () => {
       db.project.findUniqueOrThrow.mockResolvedValue({ status: 'active' })
       db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
       db.project.count.mockResolvedValue(2) // already at the new owner's limit
-      await transferProjectOwner('p-1', 'new-owner')
+      expect(await transferProjectOwner('p-1', 'new-owner')).toEqual({ wentDormant: true })
       expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { ownerId: 'new-owner', status: 'asleep' } })
+    })
+
+    it('reports wentDormant: false when there was room, so the caller never stops a running container', async () => {
+      db.project.findUniqueOrThrow.mockResolvedValue({ status: 'active' })
+      db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
+      db.project.count.mockResolvedValue(0)
+      expect(await transferProjectOwner('p-1', 'new-owner')).toEqual({ wentDormant: false })
+    })
+
+    it('dormantStatus: null (an engine with no wake-on-request, e.g. Supabase) moves ownership but writes no status — the caller\'s own stop decides it', async () => {
+      db.project.findUniqueOrThrow.mockResolvedValue({ status: 'active' })
+      db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
+      db.project.count.mockResolvedValue(2)
+      expect(await transferProjectOwner('p-1', 'new-owner', null)).toEqual({ wentDormant: true })
+      expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { ownerId: 'new-owner' } })
     })
   })
 })
