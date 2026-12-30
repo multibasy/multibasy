@@ -45,6 +45,14 @@ describe('the full-server guard', () => {
     __clearPendingStartsForTests()
   })
 
+  it('measures the parent folder while a new installation has no projects folder yet', async () => {
+    fsp.statfs.mockImplementation(async (path: string) => {
+      if (path !== '/data') throw Object.assign(new Error('no such folder'), { code: 'ENOENT' })
+      return { bavail: 500, bsize: GB }
+    })
+    expect((await previewCapacity('pocketbase')).ok).toBe(true)
+  })
+
   it('falls back to the default floors when no setting is stored', async () => {
     expect(await readCapacityFloors()).toEqual({ memoryFloorGb: DEFAULT_MEMORY_FLOOR_GB, diskFloorGb: DEFAULT_DISK_FLOOR_GB })
   })

@@ -1,5 +1,6 @@
 import { readFile, statfs } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { dirname } from 'node:path'
 
 import { prisma } from './db'
 import { getProjectsBasePath } from './paths'
@@ -82,7 +83,12 @@ export async function freeMemoryGb(): Promise<number> {
 }
 
 export async function freeDiskGb(path: string = getProjectsBasePath()): Promise<number> {
-  const stats = await statfs(path)
+  // A new installation has no projects folder yet; the disk it will be on is its parent's.
+  const stats = await statfs(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT' || dirname(path) === path) throw error
+    return null
+  })
+  if (!stats) return freeDiskGb(dirname(path))
   return (stats.bavail * stats.bsize) / 2 ** 30
 }
 
