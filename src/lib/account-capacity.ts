@@ -28,7 +28,7 @@ const TOTAL_LIMIT_KEY = 'accountTotalLimit'
 // does not count as active. Anything else — active, provisioning, or a status not yet named — is
 // treated as active, on purpose: the safe direction for this count to be wrong in is "too many",
 // never "too few".
-export const DORMANT_STATUSES = ['paused', 'stopped', 'failed']
+export const DORMANT_STATUSES = ['paused', 'stopped', 'failed', 'asleep']
 
 export interface AccountLimits {
   activeLimit: number

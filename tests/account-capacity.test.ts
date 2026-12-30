@@ -107,7 +107,7 @@ describe('account database limits', () => {
       })
       const result = await claimActiveSlot('limited-1', 'p-3')
       expect(result.ok).toBe(false)
-      expect(seenStatus).toEqual({ notIn: ['paused', 'stopped', 'failed'] })
+      expect(seenStatus).toEqual({ notIn: ['paused', 'stopped', 'failed', 'asleep'] })
     })
 
     it('allows a database under the limit, and claims it by writing provisioning', async () => {

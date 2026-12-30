@@ -9,6 +9,7 @@ import { dockerClientEnv } from '@/lib/compose-env'
 import { runWithStdin } from '@/lib/exec-stdin'
 import { getProjectsBasePath } from '@/lib/paths'
 import { withProjectLock } from '@/lib/project-lock'
+import { readCapacityFloors } from '@/lib/server-capacity'
 import { must, run } from '@/lib/shell'
 import { containerName, contentTag, ENGINE_LABEL, networkName, type Platform, volumeName } from './names'
 
@@ -91,20 +92,32 @@ export function ensureRouter(platform: Platform, projectSlugs: string[]): Promis
     if (!(await exists('network', internal))) await cli(['network', 'create', '--internal', internal])
 
     if ((await currentImage(controller)) !== image) {
+      // The full-server guard (specs/018): the controller has no database access, so the memory
+      // floor it applies to a RESTING wake it starts entirely on its own can only reach it this
+      // way. Read fresh at every (re)creation, not cached: a floor the owner changes later takes
+      // effect on the controller's next image update or manual recreation, same as other settings
+      // baked in at container creation here.
+      const { memoryFloorGb } = await readCapacityFloors()
       await run('docker', ['rm', '-f', controller])
       await cli(['run', '-d', '--name', controller, '--restart', 'unless-stopped', '--network', internal,
         '--network-alias', 'controller', '--user', '0', '--memory', '64m', ...HARDENED,
-        '-v', '/var/run/docker.sock:/var/run/docker.sock', image, 'node', 'controller.mjs'])
+        '-v', '/var/run/docker.sock:/var/run/docker.sock', '-e', `MEMORY_FLOOR_GB=${memoryFloorGb}`,
+        image, 'node', 'controller.mjs'])
     } else await cli(['start', controller])
 
     const fresh = (await currentImage(proxy)) !== image
     if (fresh) {
       await run('docker', ['rm', '-f', proxy])
       const user = proxyUser()
+      // PANEL_WAKE_URL: only an ASLEEP project's wake ever calls it (specs/018); unset, the proxy
+      // safely refuses those wakes with 503 rather than guess at network reachability. Setting it
+      // needs the panel's own container reachable from the proxy's network, which is an
+      // infrastructure decision for this install, not assumed here.
+      const panelWakeUrl = process.env.PANEL_WAKE_URL?.trim()
       await cli(['create', '--name', proxy, '--restart', 'unless-stopped', '--network', front,
         '-p', `${platform.bind.address}:${platform.bind.port}:8090`, '--user', `${user.uid}:${user.gid}`,
         '--memory', '128m', ...HARDENED, '-v', `${routes}:/routes:ro`, '-v', `${status}:/status`,
-        '-e', 'STATUS_FILE=/status/status.json', image])
+        '-e', 'STATUS_FILE=/status/status.json', ...(panelWakeUrl ? ['-e', `PANEL_WAKE_URL=${panelWakeUrl}`] : []), image])
       await connectNetwork(internal, proxy)
     }
     for (const slug of projectSlugs) {

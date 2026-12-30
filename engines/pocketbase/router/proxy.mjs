@@ -36,6 +36,15 @@ export function createProxy({
   startTimeoutMs = 60_000,
   minute = 60_000,
   maxStarts = 4,
+  // Only an ASLEEP project's wake calls the panel at all (specs/018: ACTIVE/RESTING/ASLEEP) — a
+  // RESTING one still wakes through the controller alone, panel up or down. null disables it: any
+  // such project then simply cannot be woken, which is the safe failure, never a silent bypass.
+  panelWakeUrl = null,
+  panelWakeTimeoutMs = 10_000,
+  // Per address, not per project: a visitor hammering any one asleep project's host, or trying
+  // several, must not be able to spam the panel.
+  wakeAttemptsPerAddress = 10,
+  wakeAttemptWindowMs = 60_000,
   log = (...a) => console.log(new Date().toISOString(), ...a),
 }) {
   let hosts = new Map()
@@ -45,6 +54,7 @@ export function createProxy({
   let routerSecret = null
   let starts = 0
   const queue = []
+  const wakeAttempts = new Map() // address -> { count, resetAt }
 
   const get = (name) => {
     if (!state.has(name)) state.set(name, { up: false, starting: null, stopping: null, inflight: 0, last: Date.now() })
@@ -58,6 +68,40 @@ export function createProxy({
     })
     if (!res.ok) throw new Error(`controller ${action}: HTTP ${res.status}`)
     return res.json()
+  }
+
+  // True the first `wakeAttemptsPerAddress` times in a rolling window, false after — a flat
+  // refusal, not a queue; an address that keeps tripping it is trying something, not waiting.
+  function allowWakeAttempt(address) {
+    const now = Date.now()
+    const entry = wakeAttempts.get(address)
+    if (!entry || now >= entry.resetAt) {
+      wakeAttempts.set(address, { count: 1, resetAt: now + wakeAttemptWindowMs })
+      return true
+    }
+    if (entry.count >= wakeAttemptsPerAddress) return false
+    entry.count++
+    return true
+  }
+
+  // The only call this process ever makes to the panel: may this ASLEEP project wake? The panel
+  // claims the slot (or frees one, or refuses) and does the real start itself; by the time this
+  // resolves true the container is already up, so the caller does not go through the controller.
+  async function askPanel(name) {
+    if (!panelWakeUrl) return false
+    try {
+      const res = await fetch(panelWakeUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [ROUTER_HEADER]: routerSecret ?? '' },
+        body: JSON.stringify({ name }),
+        signal: AbortSignal.timeout(panelWakeTimeoutMs),
+      })
+      if (!res.ok) return false
+      return (await res.json())?.ok === true
+    } catch (e) {
+      log('panel wake unreachable', name, e.message)
+      return false
+    }
   }
 
   const healthy = (name) => new Promise((resolve) => {
@@ -91,8 +135,17 @@ export function createProxy({
   async function start(name) {
     await takeSlot()
     try {
-      if (routes.get(name)?.paused) throw new Error('paused')
+      const route = routes.get(name)
+      if (route?.paused) throw new Error('paused')
       const t0 = Date.now()
+      if (route?.asleep) {
+        // The panel does the claim and the real start; this process only waits on it. Reusing
+        // ensure()'s own single-flight (s.starting below) means 20 requests at once for the same
+        // asleep project still ask the panel exactly once.
+        if (!(await askPanel(name))) throw new Error('asleep')
+        log('woke (panel)', name, `${Date.now() - t0}ms`)
+        return
+      }
       await call('start', name)
       while (!(await healthy(name))) {
         if (Date.now() - t0 > startTimeoutMs) throw new Error('not healthy in time')
@@ -252,8 +305,16 @@ export function createProxy({
     if (load()) adopt().then(wakeAlwaysOn)
     const name = hosts.get(host)
     if (!name) return void res.writeHead(404).end('unknown project')
-    if (routes.get(name).paused) return void res.writeHead(503).end('project is paused')
+    const route = routes.get(name)
+    if (route.paused) return void res.writeHead(503).end('project is paused')
     const s = get(name)
+    if (route.asleep && !s.up && !s.starting) {
+      const address = (req.socket.remoteAddress || '').replace(/^::ffff:/, '')
+      if (!allowWakeAttempt(address)) {
+        res.writeHead(503, { 'retry-after': '30' })
+        return void res.end('too many attempts to wake a database; slow down')
+      }
+    }
     // Counted before any await, so the reaper cannot stop a project with a request waiting on it.
     s.inflight++
     res.once('close', () => { s.inflight--; s.last = Date.now() })
@@ -291,5 +352,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     statusFile: process.env.STATUS_FILE || null,
     controller: process.env.CONTROLLER_URL || 'http://controller:8070',
     maxStarts: Number(process.env.MAX_CONCURRENT_STARTS || 4),
+    panelWakeUrl: process.env.PANEL_WAKE_URL || null,
   }).listen(Number(process.env.PORT || 8090), () => console.log('proxy ready'))
 }

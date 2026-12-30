@@ -66,7 +66,11 @@ export function routesFile(rows: RouteRow[], routerSecret: string, held: Readonl
       container: containerName(row.slug),
       hosts: [row.host, row.domain].filter(Boolean),
       ...(row.idleMinutes === null ? {} : { idleMinutes: row.idleMinutes }),
-      paused: row.status !== 'active' || held.has(row.slug),
+      // paused: a hard refusal, no wake attempted (maintenance, an upgrade, a restore in
+      // progress, or simply never started). asleep: has given its account slot back — the only
+      // case where a wake asks the panel anything (specs/018, ACTIVE/RESTING/ASLEEP). Never both.
+      paused: (row.status !== 'active' && row.status !== 'asleep') || held.has(row.slug),
+      asleep: row.status === 'asleep' && !held.has(row.slug),
     })),
   })
 }

@@ -11,10 +11,13 @@ const listen = (server, port = 0) => new Promise((r) => server.listen(port, '127
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const until = async (check, ms = 3000) => { const t = Date.now(); while (!check()) { assert.ok(Date.now() - t < ms, 'timed out'); await sleep(10) } }
 
-// A pretend project: a controller and an upstream that only listens while "running".
-async function setup(t, { route = {}, running = false, stopMs = 0, tickMs = 20 } = {}) {
+// A pretend project: a controller and an upstream that only listens while "running". `panel`,
+// when given, stands in for the panel's own wake endpoint: a function of the request body to an
+// answer object, or the string 'down' for one that cannot be reached at all.
+async function setup(t, { route = {}, running = false, stopMs = 0, tickMs = 20, panel = undefined, ...proxyOptions } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'proxy-'))
   const actions = []
+  const panelCalls = []
   let upstream = null
   let port = 0
   const up = async () => {
@@ -45,14 +48,37 @@ async function setup(t, { route = {}, running = false, stopMs = 0, tickMs = 20 }
   }))
   const routesFile = join(dir, 'routes.json')
   const statusFile = join(dir, 'status.json')
-  const write = (patch = {}) => writeFileSync(routesFile, JSON.stringify({ projects: [{ container: 'p-pb', hosts: ['p.test'], idleMinutes: 1, ...route, ...patch }] }))
+  const write = (patch = {}) => writeFileSync(routesFile, JSON.stringify({ projects: [{ container: 'p-pb', hosts: ['p.test'], idleMinutes: 1, ...route, ...patch }], routerSecret: 'test-secret' }))
   write()
+  let panelServer = null
+  let panelWakeUrl = null
+  if (panel === 'down') {
+    // A real server, closed right away: nothing answers there, but the port is real (refused
+    // fast), not a DNS failure that could behave differently.
+    const dead = await listen(http.createServer())
+    panelWakeUrl = `http://127.0.0.1:${dead.address().port}/wake`
+    await new Promise((r) => dead.close(r))
+  } else if (panel !== undefined) {
+    panelServer = await listen(http.createServer((req, res) => {
+      let body = ''
+      req.on('data', (c) => (body += c))
+      req.on('end', async () => {
+        const parsed = JSON.parse(body || '{}')
+        panelCalls.push({ secret: req.headers['x-multibasy-router'], body: parsed })
+        const answer = typeof panel === 'function' ? await panel(parsed, { up }) : panel
+        res.writeHead(answer.ok ? 200 : 503, { 'content-type': 'application/json' }).end(JSON.stringify(answer))
+      })
+    }))
+    panelWakeUrl = `http://127.0.0.1:${panelServer.address().port}/wake`
+  }
   const proxy = await listen(createProxy({
     routesFile, statusFile, controller: `http://127.0.0.1:${controller.address().port}`,
     upstream: () => ({ host: '127.0.0.1', port }), tickMs, minute: 200, log: () => {},
+    panelWakeUrl, panelWakeTimeoutMs: 2000, ...proxyOptions,
   }))
   t.after(async () => {
     proxy.closeAllConnections(); proxy.close(); controller.close(); await down()
+    if (panelServer) panelServer.close()
     rmSync(dir, { recursive: true, force: true })
   })
   const request = (path = '/', { method = 'GET', host = 'p.test', body } = {}) => new Promise((resolve, reject) => {
@@ -67,7 +93,7 @@ async function setup(t, { route = {}, running = false, stopMs = 0, tickMs = 20 }
   const stream = () => new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port: proxy.address().port, path: '/stream', headers: { host: 'p.test' }, agent: false }, (res) => res.once('data', () => resolve(req)))
   })
-  return { request, stream, actions, write, down, statusFile, routesFile }
+  return { request, stream, actions, write, down, statusFile, routesFile, panelCalls }
 }
 
 test('the first request starts the project and its body arrives whole', async (t) => {
@@ -240,4 +266,62 @@ test('a broken or strange answer fails that request only; the proxy keeps servin
   assert.equal(await status(), 'cut')
   reply = 'HTTP/1.1 204 No Content\r\n\r\n'
   assert.equal(await status(), 204)
+})
+
+// ASLEEP (specs/018): only this state ever calls the panel. RESTING (idleMinutes-based sleep,
+// the pre-existing behaviour tested above) never does, panel reachable or not.
+
+test('an asleep project asks the panel, which starts it itself; the controller is never told to start', async (t) => {
+  const { request, actions, panelCalls } = await setup(t, { route: { asleep: true }, panel: async (_body, { up }) => { await up(); return { ok: true } } })
+  assert.deepEqual(await request('/a', { method: 'POST', body: 'hello' }), [200, 'POST /a hello'])
+  assert.equal(actions.filter((a) => a === 'start').length, 0)
+  assert.equal(panelCalls.length, 1)
+  assert.equal(panelCalls[0].secret, 'test-secret')
+  assert.equal(panelCalls[0].body.name, 'p-pb')
+})
+
+test('many requests at once for one asleep project ask the panel exactly once', async (t) => {
+  const { request, panelCalls } = await setup(t, { route: { asleep: true }, panel: async (_body, { up }) => { await up(); return { ok: true } } })
+  const answers = await Promise.all(Array.from({ length: 20 }, () => request()))
+  assert.ok(answers.every(([s]) => s === 200))
+  assert.equal(panelCalls.length, 1)
+})
+
+test('the panel refusing an asleep project is a 503 that says only that it is asleep', async (t) => {
+  const { request, panelCalls } = await setup(t, { route: { asleep: true }, panel: { ok: false } })
+  const [status, body] = await request()
+  assert.equal(status, 503)
+  assert.ok(!/account|limit|owner/i.test(body))
+  assert.equal(panelCalls.length, 1)
+})
+
+test('the panel unreachable refuses the same way, not differently', async (t) => {
+  const { request } = await setup(t, { route: { asleep: true }, panel: 'down' })
+  assert.equal((await request())[0], 503)
+})
+
+test('no panel configured at all refuses an asleep project outright, never silently serving it', async (t) => {
+  const { request, actions } = await setup(t, { route: { asleep: true } })
+  assert.equal((await request())[0], 503)
+  assert.equal(actions.filter((a) => a === 'start').length, 0)
+})
+
+test('an address that keeps trying to wake asleep projects is rate-limited before the panel is asked', async (t) => {
+  const { request, panelCalls } = await setup(t, {
+    route: { asleep: true }, panel: { ok: false }, wakeAttemptsPerAddress: 2, wakeAttemptWindowMs: 60_000,
+  })
+  await request('/1'); await request('/2')
+  const [status, body] = await request('/3')
+  assert.equal(status, 503)
+  assert.match(body, /slow down/)
+  // Still only the first two reached the panel - the third never got that far.
+  assert.equal(panelCalls.length, 2)
+})
+
+test('an already-RESTING project is never rate-limited or sent to the panel, even if also marked asleep by mistake', async (t) => {
+  // Defensive: asleep + already up (adopted as running) must serve directly, not ask anything.
+  const { request, panelCalls } = await setup(t, { route: { asleep: true, idleMinutes: 0 }, running: true })
+  await sleep(100)
+  assert.equal((await request())[0], 200)
+  assert.equal(panelCalls.length, 0)
 })

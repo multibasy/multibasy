@@ -8,7 +8,7 @@ export type GuardedResult<T> = { ok: true; result: T } | { ok: false; error: str
 // A status this row had before its own first start (see createProject/PocketBase's create). Only
 // `paused` and `failed` are "it was already dormant for a reason" — reverting *to* `stopped` makes
 // no sense (nothing has ever landed), so a first start that does not land becomes `failed` instead.
-const REVERT_TO_ON_FAILURE = new Set(['paused', 'failed'])
+const REVERT_TO_ON_FAILURE = new Set(['paused', 'failed', 'asleep'])
 
 // Which projects this process is already starting — a double click on Resume, or any other two
 // calls racing for the same project, must not both run `work`. Not meant to survive a restart: a
