@@ -163,6 +163,36 @@ export async function sendWaitingAccountsMail(input: {
   })
 }
 
+export async function sendAutoSleepMail(input: {
+  to: string
+  projectName: string
+  idleDays: number
+  projectUrl: string
+  env?: Record<string, string | undefined>
+}): Promise<SentMail> {
+  const subject = `${input.projectName} went to sleep for being unused`
+  const text = [
+    `Nobody has used ${input.projectName} for ${input.idleDays} days - no request to it, and nobody working on it in the panel or Studio.`,
+    '',
+    "It has been put to sleep: its containers are stopped, its data is kept, and it wakes again the moment it's needed.",
+    '',
+    `Wake it, or see it: ${input.projectUrl}`,
+  ].join('\n')
+  return sendPanelMail({
+    to: input.to,
+    subject,
+    text,
+    html: wrap(`
+      <p>Nobody has used <strong>${escapeHtml(input.projectName)}</strong> for ${input.idleDays} days - no request to
+      it, and nobody working on it in the panel or Studio.</p>
+      <p>It has been put to sleep: its containers are stopped, its data is kept, and it wakes again the moment
+      it's needed.</p>
+      <p><a href="${escapeHtml(input.projectUrl)}">Wake it, or see it</a></p>
+    `),
+    env: input.env,
+  })
+}
+
 export async function sendPasswordResetMail(input: {
   to: string
   resetUrl: string

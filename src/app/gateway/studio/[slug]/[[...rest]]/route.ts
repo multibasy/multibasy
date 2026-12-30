@@ -230,6 +230,11 @@ async function handle(request: NextRequest, ctx: RouteContext): Promise<Response
   try {
     const { recordDashboardUse } = await import('@/lib/idle-reaper-runtime')
     recordDashboardUse(project.id)
+    // Auto-sleep's own signal (specs/018): a person working in Studio counts as "used", same as
+    // outside traffic to the project itself. Separate from the idle-reaper's own in-memory
+    // tracker above - this one is persisted, since N days must survive a panel restart.
+    const { recordProjectActivity } = await import('@/lib/project-activity')
+    void recordProjectActivity(project.id)
   } catch (error) {
     // Bookkeeping must never be the reason a request fails.
     console.warn('Could not record Studio use:', error)
