@@ -28,17 +28,19 @@ SQL runs as the database's read-only role: one statement, 30 seconds, 10,000 row
 once per project. A full token's runs as `postgres`, 2 minutes.
 
 **No direct database connection.** There is no public database port, so `db push`, `db pull`,
-`migration list` and `migration up` do not work. Apply migrations with the MCP tool
+`migration list` and `migration up` do not work. The CLI reports this as
+"IPv6 is not supported on your current network"; its advice to run `link` again does not help. Apply migrations with the MCP tool
 `apply_migration`; it records them where the CLI would.
 
 **Functions and secrets** (full token): `functions deploy --use-api` (without the flag the CLI
 bundles locally, which this server does not take), `secrets set`, `unset` and `list`, and the MCP
-server's `deploy_edge_function`. A function starts at `index.ts`; `_shared` files go along; 100 files
+server's `deploy_edge_function`. The project must have been created with Edge Functions. A function starts at `index.ts`; `_shared` files go along; 100 files
 or 5 MiB. New secrets apply at once: the functions service restarts.
 
 Whether a function checks the caller's token is **one setting for the whole project**
 (`FUNCTIONS_VERIFY_JWT`, off for new projects). A deploy that asks for the other is refused: with a
-new project, use `--no-verify-jwt` or switch the setting on first.
+new project, use `--no-verify-jwt` or switch the setting on first. A new function deployed without
+saying counts as asking for the check, as on the hosted platform.
 
 **Logs** (full token): there is no log database. The server answers only the MCP server's own
 query per service (`postgres_logs`, `auth_logs`, `storage_logs`, `realtime_logs`, `function_logs`),

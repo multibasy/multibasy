@@ -10,7 +10,7 @@ vi.mock('@/lib/api-auth', () => ({}))
 vi.mock('@/lib/project', () => ({}))
 vi.mock('@/lib/paths', async (original) => ({ ...(await original<typeof import('@/lib/paths')>()), getProjectsBasePath: () => home.dir }))
 
-import { deployFiles, listFunctions, uploadTarget } from '@/lib/edge-functions'
+import { deployFiles, functionFiles, listFunctions, uploadTarget } from '@/lib/edge-functions'
 import { assertVerifyJwt, functionShape, setSecrets, unsetSecrets } from '@/lib/v1-functions'
 import type { TokenActor } from '@/lib/access-tokens'
 
@@ -33,6 +33,11 @@ describe('a function sent by the CLI or the MCP server', () => {
     expect(await fs.readFile(at('_shared', 'x.ts'), 'utf8')).toBe('shared')
     expect((await listFunctions('p')).map((f) => f.name)).toEqual(['hello'])
     expect((await fs.readdir(at())).sort()).toEqual(['_shared', 'hello'])
+  })
+
+  it('gives a function’s own files back', async () => {
+    expect((await functionFiles('p', 'hello')).map((f) => f.filename)).toEqual(['index.ts', 'lib/a.ts'])
+    await expect(functionFiles('p', 'none')).rejects.toMatchObject({ status: 404 })
   })
 
   it.each([

@@ -126,6 +126,35 @@ assert.ok(!(await server.call('get_project', { project_id: hidden })).ok, 'anoth
 assert.ok(!(await server.call('query_logs', { project_id: ref, sql: 'select 1' })).ok, 'logs with a read token')
 server.close()
 
+step('every route of the API is in the build, and what is not says so in words')
+const answer = (route, init) => fetch(`${PANEL}/v1/projects/${ref}${route}`, { ...init, headers: { Authorization: `Bearer ${full}` } })
+for (const route of ['', '/api-keys', '/api-keys/legacy', '/config/storage', '/config/database/pooler', '/secrets', '/functions']) {
+  const got = await answer(route)
+  assert.equal(got.status, 200, `${route}: ${got.status}`)
+}
+const logs = await answer('/analytics/endpoints/logs?sql=select+1')
+assert.equal(logs.status, 400)
+assert.match((await logs.json()).message, /postgres_logs/)
+for (const [route, method, status] of [
+  ['/types/typescript', 'GET', 501],
+  ['/database/query', 'POST', 400],
+  ['/database/migrations', 'POST', 400],
+  ['/functions/deploy', 'POST', 400],
+  ['/functions/none', 'GET', 404],
+  ['/functions/none/body', 'GET', 404],
+  ['/cli/login-role', 'POST', 400],
+  ['/network-bans/retrieve', 'POST', 201],
+  ['/advisors/security', 'GET', 404],
+]) {
+  const got = await answer(route, { method })
+  assert.equal(got.status, status, `${method} ${route}: ${got.status}`)
+  assert.match(got.headers.get('content-type'), /json/, route)
+}
+const asked = await mcp(full)
+const refused = await asked.call('query_logs', { project_id: ref, sql: 'select 1' })
+assert.ok(!refused.ok && refused.out.includes('postgres_logs'), refused.out)
+asked.close()
+
 step('the activity log holds no token')
 const logged = JSON.stringify(await prisma.auditLog.findMany())
 for (const token of [full, read, expired]) assert.ok(!logged.includes(token))

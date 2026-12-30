@@ -179,6 +179,25 @@ export async function deployFiles(slug: string, name: string, files: Array<{ fil
   }
 }
 
+/** Every file of one function, as it was deployed. */
+export async function functionFiles(slug: string, name: string): Promise<Array<{ filename: string; content: Buffer }>> {
+  assertFunctionName(name)
+  const base = path.join(functionsDir(slug), name)
+  const entries = await fs.readdir(base, { recursive: true, withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') throw new EdgeFunctionError(`Function "${name}" does not exist`, 404)
+    throw error
+  })
+  const files = entries.filter((entry) => entry.isFile()).slice(0, MAX_UPLOAD_FILES)
+  let size = 0
+  const out = []
+  for (const entry of files) {
+    const full = path.join(entry.parentPath, entry.name)
+    if ((size += (await fs.stat(full)).size) > MAX_UPLOAD_BYTES) throw new EdgeFunctionError('This function is larger than 5 MiB', 413)
+    out.push({ filename: path.relative(base, full), content: await fs.readFile(full) })
+  }
+  return out.sort((a, b) => a.filename.localeCompare(b.filename))
+}
+
 /**
  * Drop every running worker so a replaced or deleted function stops serving its old code.
  *
