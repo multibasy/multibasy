@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 
 import { recordAudit, requirePanelOwner } from '@/lib/access'
-import { readRetention, validRetention, writeRetention } from '@/lib/retention'
+import { DEFAULT_RETENTION_RULES, readRetention, validRetention, writeRetention } from '@/lib/retention'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,7 +9,8 @@ export const dynamic = 'force-dynamic'
 export async function GET(request: NextRequest) {
   const auth = await requirePanelOwner(request)
   if (auth.response) return auth.response
-  return NextResponse.json(await readRetention())
+  // A stored value nobody can read is shown as such, so that it can be saved over.
+  return NextResponse.json(await readRetention().catch(() => ({ ...DEFAULT_RETENTION_RULES, unreadable: true })))
 }
 
 export async function PUT(request: NextRequest) {

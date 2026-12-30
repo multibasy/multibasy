@@ -34,12 +34,22 @@ async function store(key: string, value: string): Promise<void> {
   await prisma.panelSettings.upsert({ where: { key }, create: { key, value }, update: { value } })
 }
 
+/**
+ * The rules in force. The defaults are for "nothing stored" only: a read that fails, or a stored
+ * value that makes no sense, throws, so that nothing is deleted by a rule nobody chose.
+ */
 export async function readRetention(): Promise<Retention> {
+  const stored = await setting(SETTINGS_KEY)
+  if (stored === null) return DEFAULT_RETENTION_RULES
+  let value: unknown = null
   try {
-    return validRetention(JSON.parse((await setting(SETTINGS_KEY)) ?? '')) ?? DEFAULT_RETENTION_RULES
+    value = JSON.parse(stored)
   } catch {
-    return DEFAULT_RETENTION_RULES
+    // Refused below.
   }
+  const rules = validRetention(value)
+  if (!rules) throw new Error('The stored retention rules cannot be read; nothing is deleted until they are saved again.')
+  return rules
 }
 
 export const writeRetention = (rules: Retention) => store(SETTINGS_KEY, JSON.stringify(rules))
@@ -71,9 +81,16 @@ export async function deleteOldRecords(rules: Retention, now = new Date()) {
   return removed
 }
 
-/** The daily pass. Asked often, it works at most once a day, also across restarts. */
+/**
+ * The daily pass. Asked often, it works at most once a day, also across restarts. The first one
+ * waits a day, so that the panel owner can choose other rules before anything is deleted.
+ */
 export async function retentionPassIfDue(now = new Date()) {
   const last = Date.parse((await setting(LAST_RUN_KEY)) ?? '')
+  if (Number.isNaN(last)) {
+    await store(LAST_RUN_KEY, now.toISOString())
+    return null
+  }
   if (now.getTime() - last < DAY) return null
   const removed = await deleteOldRecords(await readRetention(), now)
   await store(LAST_RUN_KEY, now.toISOString())
