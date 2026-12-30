@@ -1001,6 +1001,14 @@ export function updateProjectEnvVars(...args: Parameters<typeof updateProjectEnv
   return withProjectLock(args[0], () => updateProjectEnvVarsLocked(...args)) as ReturnType<typeof updateProjectEnvVarsLocked>
 }
 
+/** Read the secrets, change them and write them back, with nobody else in between. */
+export function changeFunctionSecrets(projectId: string, change: (now: Record<string, string>) => Record<string, string>) {
+  return withProjectLock(projectId, async () => {
+    const rows = await prisma.projectFunctionSecret.findMany({ where: { projectId } })
+    return updateFunctionSecretsLocked(projectId, change(Object.fromEntries(rows.map((row) => [row.key, row.value]))))
+  })
+}
+
 export function updateFunctionSecrets(...args: Parameters<typeof updateFunctionSecretsLocked>): ReturnType<typeof updateFunctionSecretsLocked> {
   return withProjectLock(args[0], () => updateFunctionSecretsLocked(...args)) as ReturnType<typeof updateFunctionSecretsLocked>
 }
