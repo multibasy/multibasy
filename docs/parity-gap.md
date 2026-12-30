@@ -31,7 +31,7 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 | SAML SSO | Works | off until switched on in Sign-in settings (a signing key is made for the project); identity providers added and removed on the Configure page. Test VM 2026-12-30, throwaway identity provider: sign-in by domain, user marked as SSO; replayed, unsigned, altered, wrong-key, wrong-audience, expired and unasked-for responses, a foreign redirect address and an unknown domain refused. No run against a commercial identity provider |
 | Supabase as an OAuth 2.1 server | Works | off until switched on in Sign-in settings; apps managed on the Configure page; the consent page is the app's own, as on Cloud. Test VM 2026-12-30, throwaway client with PKCE: discovery, consent, denial, tokens, ID token checked against the JWKS, userinfo, refresh, dynamic registration on and off; used, expired and foreign codes, wrong verifier, secret or signature, expired token and foreign redirect address refused. `openid` needs the new signing keys |
 | Web3 sign-in | Missing | `web3_provider_disabled` |
-| Third-party auth (Clerk, Firebase, Auth0, Cognito, WorkOS) | Missing | no settings; empty key set |
+| Third-party auth (Clerk, Firebase, Auth0, Cognito, WorkOS) | Partial | REST and Storage accept tokens of listed issuers (Firebase, Clerk, Auth0, Cognito, WorkOS, any OIDC), checked at the gateway: signature, issuer, audience, expiry, role. Realtime and Functions do not accept them. The first provider starts working after up to 10 minutes, once older connections are drained. Test VM 2026-12-30 with throwaway issuers; no run against a real provider account |
 | Auth hooks | Partly | all six run as database functions in the test VM (the MFA one ends the session when it rejects). HTTPS hooks not run |
 | Password rules, session lifetimes, stop sign-ups | Works | weak and short passwords refused, a 60 s session expired, sign-up refused (test VM). The leaked-password check was not run: it asks an outside service |
 | Rate limits | Works | new projects are born with Cloud's defaults on ([source](https://supabase.com/docs/guides/auth/rate-limits)); older projects have none until switched on. Proven on the live route 2026-12-29: outside addresses counted apart from a refused one, forged address headers no help. Everything calling from the server itself or its LAN shares one address, unless the app names its visitor: `Sb-Forwarded-For`, a switch per project, off by default as on Cloud, honoured only with the secret key ([source](https://supabase.com/docs/guides/auth/rate-limits/ip-forwarding)); two visitors counted apart, other keys ignored (live, 2026-12-29) |
@@ -127,7 +127,7 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 4. Auth settings: anonymous, phone and SMS, templates, hooks, rate limits, sessions, passwords, CAPTCHA.
 5. Panel pages: point-in-time restore, compute size per project, usage against caps, log search gaps.
 6. Database settings; webhooks, queues and GraphQL proven or fixed.
-7. third-party auth, signing key rotation without sign-out, several secret keys.
+7. third-party auth in Realtime and Functions, signing key rotation without sign-out, several secret keys.
 8. CLI and MCP: the part of the Management API they need.
 9. Branching.
 
