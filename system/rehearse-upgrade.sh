@@ -109,6 +109,31 @@ check "row counts match, with the later writes and without the left-over" same_c
 check "the later account is there" [ "$(echo "select count(*) from multibasy.users where email = 'later@rehearsal.test'" | master_sql)" = 1 ]
 check "the owner signs in" signs_in
 
+say "3b. acceptance, with nothing triggered by hand (the vault copy comes by itself)"
+accept() { (cd "$NEW" && sudo python3 system/accept.py "$@"); }
+check "the acceptance passes" accept --later --wait-vault 900
+accept --later | grep -E "FAIL|PASSED|FAILED"
+
+say "3c. back to the release before without return-to-old, one row written, updated again"
+old up -d --build --remove-orphans db panel >/dev/null 2>&1
+check "the old release runs" healthy
+echo "insert into audit_logs (id, action) values ('written-after-going-back', 'rehearsal.back')" | old_sql
+new up -d --build >/dev/null 2>&1; sleep 40
+check "the panel does not serve" serves_nothing
+check "it says why and what to do" log_says "move-again"
+sudo touch /data/system/keep-master-data; new restart panel >/dev/null 2>&1
+check "keep-master-data: the panel runs on the master database" healthy
+check "and the row of the old database is not there" [ "$(echo "select count(*) from multibasy.audit_logs where id = 'written-after-going-back'" | master_sql)" = 0 ]
+old up -d --build --remove-orphans db panel >/dev/null 2>&1
+check "back once more" healthy
+echo "insert into audit_logs (id, action) values ('written-the-second-time', 'rehearsal.back')" | old_sql
+new up -d --build >/dev/null 2>&1; sleep 40
+check "it stops again" serves_nothing
+sudo touch /data/system/move-again; new restart panel >/dev/null 2>&1
+check "move-again: the panel runs" healthy
+check "both rows of the old database are in the master one" [ "$(echo "select count(*) from multibasy.audit_logs where id like 'written-%'" | master_sql)" = 2 ]
+check "the owner signs in" signs_in
+
 say "4. after the move the old data is never served again"
 new stop master-db >/dev/null 2>&1
 restart_panel; check "with the master database down, nothing is served" serves_nothing
