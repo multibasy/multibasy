@@ -9,9 +9,12 @@ bcrypt=$here/bcryptjs
 [ -d "$bcrypt" ] || bcrypt=$here/../node_modules/bcryptjs
 [ -d "$bcrypt" ] || { echo "bcryptjs is missing next to this script" >&2; exit 1; }
 
-# The panel: the one running compose service of that name that belongs to this product.
+# The panel: the running compose service of that name that belongs to this product and has the
+# database. The mail relay is made from the same image and carries the same labels, but has none.
 panels=$(docker ps --filter label=com.docker.compose.service=panel --format '{{.Names}}' | while read -r name; do
-    docker exec "$name" test -f /app/mail-relay/relay.mjs 2>/dev/null && echo "$name"
+    if docker exec "$name" sh -c 'test -f /app/mail-relay/relay.mjs && test -n "$DATABASE_URL"' 2>/dev/null; then
+        echo "$name"
+    fi
 done || true)
 panel=${PANEL_CONTAINER:-$panels}
 [ "$(printf '%s\n' "$panel" | grep -c .)" = 1 ] || { echo "Expected one running panel, found: ${panel:-none}. Set PANEL_CONTAINER." >&2; exit 1; }
