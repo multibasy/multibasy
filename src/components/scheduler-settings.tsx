@@ -58,7 +58,7 @@ export function SchedulerSettings({ projectId }: { projectId: string }) {
         {error && <p className="text-sm text-red-500">{error}</p>}
         {enabled === true && <p className="text-sm text-green-500">Available on this project.</p>}
         {enabled === true && (
-          <p className="text-sm text-muted-foreground">Exempt from auto-sleep while scheduled jobs are on: a job calling out on its own schedule is not "unused".</p>
+          <p className="text-sm text-muted-foreground">Exempt from auto-sleep while scheduled jobs are on: a job calling out on its own schedule is not idle.</p>
         )}
         {note && <p className="text-sm text-muted-foreground">{note}</p>}
         {enabled === false && (
