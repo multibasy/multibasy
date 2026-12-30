@@ -63,9 +63,13 @@ Supabase Cloud gaps continue beside M2 to M4.
 Project fields: `engine` (default `supabase`), `engineVersion`, `idleMinutes` (null = 60, 0 = never
 sleep), `lastActiveAt`. `ProjectBackup.kind` may be `pocketbase`.
 
-Still Supabase-only in the platform, to be routed by engine before a PocketBase project is created
-from the panel: the create, deploy, pause, resume and delete routes; the project page; the backup
-scheduler, vault and pause paths; the shared gateway; platform mail.
+Routed by engine (2026-12-30): create, delete, pause, resume, status, connection, admin page,
+domain, backups, restore, logs and usage (`src/lib/engines/{lifecycle,requests,live}.ts`). Endpoints
+only a database stack can serve are refused inside the two access guards (`engines/guard.ts`), and
+background jobs filter with `DATABASE_STACKS` (`engines/stacks.ts`).
+
+Not yet for PocketBase projects: scheduled backups, the encrypted vault (their backups stay on this
+host only), the idle time setting in the panel, and engine upgrade from the panel.
 
 ## Internal names kept (D7)
 
