@@ -16,6 +16,8 @@
 #                    where the encrypted vault is kept, when not under /data.
 #   AUTH_GOOGLE_ID, AUTH_GOOGLE_SECRET, AUTH_GITHUB_ID, AUTH_GITHUB_SECRET
 #                    optional "Continue with ..." sign-in; may be added to install.env later.
+#   PLATFORM_SMTP_HOST, _PORT, _USER, _PASS, _FROM, _SENDER_NAME
+#                    the panel's mail: invitations, password resets, registration by e-mail.
 #   SUPABASE=no      skip downloading what Supabase projects are made from (PocketBase only).
 set -eu
 
@@ -28,6 +30,10 @@ INTERNAL_NETWORK=multibasy-internal
 NETWORK=supabase-multitenant-network
 IMAGE=webboxes/supabase-multitenant:local
 ENVOY_IMAGE=envoyproxy/envoy:v1.39.1
+
+# Optional settings handed to the panel as they are. In install.env their values are in single
+# quotes, so that any character of a password survives.
+PASSTHROUGH='BACKUP_VAULT_REPOSITORY|BACKUP_VAULT_KEY|AWS_[A-Z_]+|B2_[A-Z_]+|AUTH_(GOOGLE|GITHUB)_(ID|SECRET)|PLATFORM_SMTP_[A-Z_]+'
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -61,6 +67,11 @@ if [ "$FIRST_RUN" = yes ]; then
     project_domain=${PROJECT_DOMAIN:-$address.sslip.io}
     # HTTPS only: the panel's sign-in does not work over plain HTTP, and should not.
     panel_url=https://${PANEL_DOMAIN:-panel.$project_domain}
+    given=$(env | sed -nE "s/^($PASSTHROUGH)=.*/\\1/p")
+    for name in $given; do
+        eval "value=\$$name"
+        case $value in *\'*) fail "$name must not contain a single quote" ;; esac
+    done
     mkdir -p "$DATA_DIR"
     (
         umask 077
@@ -68,7 +79,10 @@ if [ "$FIRST_RUN" = yes ]; then
             say "PANEL_URL=$panel_url"
             say "PROJECT_DOMAIN=$project_domain"
             say "INTERNAL_ADDRESS=$WANTED_ADDRESS"
-            env | grep -E '^(BACKUP_VAULT_REPOSITORY|BACKUP_VAULT_KEY|AWS_[A-Z_]+|B2_[A-Z_]+|AUTH_(GOOGLE|GITHUB)_(ID|SECRET))=' || true
+            for name in $given; do
+                eval "value=\$$name"
+                say "$name='$value'"
+            done
             say "ACME_EMAIL=${ACME_EMAIL:-}"
             say "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
             say "SESSION_SECRET=$(openssl rand -hex 32)"
@@ -107,8 +121,8 @@ fi
 email_flag=
 [ -z "${ACME_EMAIL:-}" ] || email_flag="      - --certificatesresolvers.letsencrypt.acme.email=$ACME_EMAIL"
 
-# Settings of the backup vault that are present in the settings file, named for the panel.
-vault_environment=$(sed -nE 's/^(BACKUP_VAULT_REPOSITORY|BACKUP_VAULT_KEY|AWS_[A-Z_]+|B2_[A-Z_]+|AUTH_(GOOGLE|GITHUB)_(ID|SECRET))=.*/      \1: ${\1}/p' "$ENV_FILE")
+# The optional settings present in the settings file, named for the panel.
+passthrough_environment=$(sed -nE "s/^($PASSTHROUGH)=.*/      \\1: \\\${\\1}/p" "$ENV_FILE")
 
 # The secrets stay in the settings file; the compose file only names them.
 cat >"$DATA_DIR/docker-compose.yml" <<EOF
@@ -169,7 +183,7 @@ $email_flag
       APP_URL: \${PANEL_URL}
       AUTH_TRUST_HOST: "true"
       SMBT_PROJECT_DOMAIN: \${PROJECT_DOMAIN}
-$vault_environment
+$passthrough_environment
       INTERNAL_ADDRESS: $INTERNAL_ADDRESS
       POCKETBASE_PROXY_BIND: $INTERNAL_ADDRESS:11150
       TRAEFIK_DYNAMIC_PATH: $DATA_DIR/traefik/dynamic
