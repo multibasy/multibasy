@@ -29,6 +29,7 @@ import {
   TENANT_LISTENER_PORT_BASE,
   apiHostFor,
   platformBaseDomain,
+  publishedPortOf,
   slotFromEnv,
   tenantSlot,
 } from './tenant-gateway'
@@ -644,7 +645,8 @@ export async function syncSharedGateway(): Promise<{
   const { ports, leftOut } = await writeGatewayConfig(joined)
   skipped.push(...leftOut)
   await reloadGateway()
-  const notListening = await waitForGatewayPorts(Object.values(ports))
+  // The panel reaches a listener on the port the gateway publishes, not the one inside it.
+  const notListening = await waitForGatewayPorts(Object.values(ports).map(publishedPortOf))
   if (notListening.length > 0) {
     console.error(`Gateway sync: listeners not ready after 15s on ports ${notListening.join(', ')}`)
   }
