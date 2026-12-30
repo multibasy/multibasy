@@ -18,6 +18,7 @@
 #                    optional "Continue with ..." sign-in; may be added to install.env later.
 #   PLATFORM_SMTP_HOST, _PORT, _USER, _PASS, _FROM, _SENDER_NAME
 #                    the panel's mail: invitations, password resets, registration by e-mail.
+#   PRIVACY_URL      your privacy page; a "Privacy" link appears in the panel when set.
 #   SUPABASE=no      skip downloading what Supabase projects are made from (PocketBase only).
 set -eu
 
@@ -33,7 +34,7 @@ ENVOY_IMAGE=envoyproxy/envoy:v1.39.1
 
 # Optional settings handed to the panel as they are. In install.env their values are in single
 # quotes, so that any character of a password survives.
-PASSTHROUGH='BACKUP_VAULT_REPOSITORY|BACKUP_VAULT_KEY|AWS_[A-Z_]+|B2_[A-Z_]+|AUTH_(GOOGLE|GITHUB)_(ID|SECRET)|PLATFORM_SMTP_[A-Z_]+'
+PASSTHROUGH='BACKUP_VAULT_REPOSITORY|BACKUP_VAULT_KEY|AWS_[A-Z_]+|B2_[A-Z_]+|AUTH_(GOOGLE|GITHUB)_(ID|SECRET)|PLATFORM_SMTP_[A-Z_]+|PRIVACY_URL'
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -205,8 +206,8 @@ compose() { docker compose --env-file "$ENV_FILE" -f "$DATA_DIR/docker-compose.y
 # The first version of this script named the containers and the database differently. Its database
 # is copied, never changed: it stays in $DATA_DIR/postgres until the copy runs and matches.
 put_back() {
-    docker rm -f supabase-multitenant-postgres >/dev/null 2>&1
-    docker start multibasy-postgres multibasy-traefik multibasy-panel >/dev/null 2>&1
+    docker rm -f supabase-multitenant-postgres >/dev/null 2>&1 || true
+    docker start multibasy-postgres multibasy-traefik multibasy-panel >/dev/null 2>&1 || true
     fail "$1; the earlier installation was left as it was, run the installer again"
 }
 wait_ready() {
