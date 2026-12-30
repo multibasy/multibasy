@@ -20,10 +20,9 @@ DATA_DIR=/data
 INTERNAL_ADDRESS=10.0.2.1
 INTERNAL_SUBNET=10.0.2.0/24
 INTERNAL_NETWORK=multibasy-internal
-NETWORK=multibasy
-IMAGE=multibasy-panel:local
-TRAEFIK_IMAGE=traefik:v3.6
-POSTGRES_IMAGE=postgres:16-alpine
+# Container, network, database and image names are the panel's internal ones.
+NETWORK=supabase-multitenant-network
+IMAGE=webboxes/supabase-multitenant:local
 ENVOY_IMAGE=envoyproxy/envoy:v1.39.1
 
 say() { printf '%s\n' "$*"; }
@@ -41,6 +40,7 @@ if ! command -v docker >/dev/null; then
     curl -fsSL https://get.docker.com | sh
 fi
 docker info >/dev/null 2>&1 || fail "Docker is not running"
+docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is needed"
 
 ENV_FILE=$DATA_DIR/install.env
 FIRST_RUN=no
@@ -90,41 +90,83 @@ if [ "${SUPABASE:-yes}" != no ] && [ ! -d "$DATA_DIR/core/docker" ]; then
         fail "could not download Supabase; run the installer again"
 fi
 
-docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
-
 # The internal address exists on the server as the gateway of an otherwise unused network.
 if ! ip -4 -o addr show | grep -q " $INTERNAL_ADDRESS/"; then
     docker network create --subnet "$INTERNAL_SUBNET" --gateway "$INTERNAL_ADDRESS" "$INTERNAL_NETWORK" >/dev/null ||
         fail "could not create $INTERNAL_SUBNET; is it already used on this server?"
 fi
 
-remove() { docker rm -f "$1" >/dev/null 2>&1 || true; }
+email_flag=
+[ -z "${ACME_EMAIL:-}" ] || email_flag="      - --certificatesresolvers.letsencrypt.acme.email=$ACME_EMAIL"
 
-say "Starting the database..."
-if ! docker inspect multibasy-postgres >/dev/null 2>&1; then
-    POSTGRES_PASSWORD=$POSTGRES_PASSWORD docker run -d --name multibasy-postgres --restart unless-stopped \
-        --network "$NETWORK" -e POSTGRES_USER=multibasy -e POSTGRES_DB=multibasy -e POSTGRES_PASSWORD \
-        -v "$DATA_DIR/postgres:/var/lib/postgresql/data" "$POSTGRES_IMAGE" >/dev/null
-fi
-docker start multibasy-postgres >/dev/null
-tries=0
-until docker exec multibasy-postgres pg_isready -q -h 127.0.0.1 -U multibasy; do
-    tries=$((tries + 1))
-    [ "$tries" -lt 60 ] || fail "the database did not start; see: docker logs multibasy-postgres"
-    sleep 1
-done
+# The secrets stay in the settings file; the compose file only names them.
+cat >"$DATA_DIR/docker-compose.yml" <<EOF
+name: supabase-multitenant
 
-say "Starting the proxy..."
-remove multibasy-traefik
-set -- --providers.file.directory=/dynamic --providers.file.watch=true \
-    --entrypoints.http.address=:80 --entrypoints.https.address=:443 \
-    --certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json \
-    --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=http
-[ -z "${ACME_EMAIL:-}" ] || set -- "$@" "--certificatesresolvers.letsencrypt.acme.email=$ACME_EMAIL"
-docker run -d --name multibasy-traefik --restart unless-stopped --network "$NETWORK" \
-    -p 80:80 -p 443:443 \
-    -v "$DATA_DIR/traefik/dynamic:/dynamic:ro" -v "$DATA_DIR/traefik/acme:/acme" \
-    "$TRAEFIK_IMAGE" "$@" >/dev/null
+networks:
+  default:
+    name: $NETWORK
+
+services:
+  traefik:
+    container_name: supabase-multitenant-traefik
+    image: traefik:v3.6
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - $DATA_DIR/traefik/dynamic:/dynamic:ro
+      - $DATA_DIR/traefik/acme:/acme
+    command:
+      - --providers.file.directory=/dynamic
+      - --providers.file.watch=true
+      - --entrypoints.http.address=:80
+      - --entrypoints.https.address=:443
+      - --certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=http
+$email_flag
+
+  postgres:
+    container_name: supabase-multitenant-postgres
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: supabase_multitenant
+      POSTGRES_DB: supabase_multitenant
+      POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}
+    volumes:
+      - $DATA_DIR/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U supabase_multitenant -h 127.0.0.1"]
+      interval: 3s
+      retries: 30
+
+  panel:
+    container_name: supabase-multitenant-panel
+    image: webboxes/supabase-multitenant:local
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      SUPABASE_MULTITENANT_MODE: production
+      DATABASE_URL: postgresql://supabase_multitenant:\${POSTGRES_PASSWORD}@postgres:5432/supabase_multitenant
+      NEXTAUTH_SECRET: \${SESSION_SECRET}
+      SHARED_GATEWAY_BASIC_AUTH: \${GATEWAY_BASIC_AUTH}
+      DATA_PATH: $DATA_DIR
+      AUTH_URL: \${PANEL_URL}
+      NEXTAUTH_URL: \${PANEL_URL}
+      APP_URL: \${PANEL_URL}
+      AUTH_TRUST_HOST: "true"
+      SMBT_PROJECT_DOMAIN: \${PROJECT_DOMAIN}
+      TRAEFIK_DYNAMIC_PATH: $DATA_DIR/traefik/dynamic
+    volumes:
+      - $DATA_DIR:$DATA_DIR
+      - /var/run/docker.sock:/var/run/docker.sock
+EOF
+
+say "Starting the database, the proxy and the panel..."
+compose() { docker compose --env-file "$ENV_FILE" -f "$DATA_DIR/docker-compose.yml" "$@"; }
+compose up -d --quiet-pull
 
 say "Starting the gateway for Supabase projects..."
 gateway=$DATA_DIR/shared/gateway/envoy
@@ -161,22 +203,10 @@ if ! docker inspect smbt-shared-gateway >/dev/null 2>&1; then
 fi
 docker start smbt-shared-gateway >/dev/null
 
-say "Starting the panel..."
-remove multibasy-panel
-export DATABASE_URL="postgresql://multibasy:$POSTGRES_PASSWORD@multibasy-postgres:5432/multibasy"
-export NEXTAUTH_SECRET="$SESSION_SECRET" SHARED_GATEWAY_BASIC_AUTH="$GATEWAY_BASIC_AUTH"
-docker run -d --name multibasy-panel --restart unless-stopped --network "$NETWORK" --network-alias panel \
-    -e DATABASE_URL -e NEXTAUTH_SECRET -e SHARED_GATEWAY_BASIC_AUTH \
-    -e SUPABASE_MULTITENANT_MODE=production -e DATA_PATH="$DATA_DIR" \
-    -e AUTH_URL="$PANEL_URL" -e NEXTAUTH_URL="$PANEL_URL" -e APP_URL="$PANEL_URL" -e AUTH_TRUST_HOST=true \
-    -e SMBT_PROJECT_DOMAIN="$PROJECT_DOMAIN" -e TRAEFIK_DYNAMIC_PATH="$DATA_DIR/traefik/dynamic" \
-    -v "$DATA_DIR:$DATA_DIR" -v /var/run/docker.sock:/var/run/docker.sock \
-    "$IMAGE" >/dev/null
-
 tries=0
-until docker exec multibasy-panel curl -fsS -o /dev/null http://127.0.0.1:3000/api/health 2>/dev/null; do
+until docker exec supabase-multitenant-panel curl -fsS -o /dev/null http://127.0.0.1:3000/api/health 2>/dev/null; do
     tries=$((tries + 1))
-    [ "$tries" -lt 120 ] || fail "the panel did not start; see: docker logs multibasy-panel"
+    [ "$tries" -lt 120 ] || fail "the panel did not start; see: docker logs supabase-multitenant-panel"
     sleep 1
 done
 
@@ -186,7 +216,7 @@ tries=0
 until ! command -v curl >/dev/null ||
     [ "$(curl -sk -o /dev/null -w '%{http_code}' --resolve "$host:443:127.0.0.1" "https://$host/api/health")" = 200 ]; do
     tries=$((tries + 1))
-    [ "$tries" -lt 60 ] || fail "the panel does not answer through the proxy; see: docker logs multibasy-traefik"
+    [ "$tries" -lt 60 ] || fail "the panel does not answer through the proxy; see: docker logs supabase-multitenant-traefik"
     sleep 1
 done
 
