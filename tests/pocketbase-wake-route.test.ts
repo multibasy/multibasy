@@ -32,6 +32,13 @@ describe('POST /api/internal/pocketbase-wake', () => {
     expect((await post({ name: 'p-pb' }, { 'x-multibasy-router': 'the-real-secret' })).status).toBe(401)
   })
 
+  it('refuses a request carrying any forwarded-for header, even with the right secret - it did not come straight from the proxy', async () => {
+    const headers = { 'x-multibasy-router': 'the-real-secret', 'x-forwarded-for': '1.2.3.4' }
+    const res = await post({ name: 'p-pb' }, headers)
+    expect(res.status).toBe(401)
+    expect(wake.decideWake).not.toHaveBeenCalled()
+  })
+
   it('a missing or wrong-shaped body is a 400, never reaching decideWake', async () => {
     const headers = { 'x-multibasy-router': 'the-real-secret' }
     const res = await post({}, headers)

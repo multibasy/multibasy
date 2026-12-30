@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import { chmod, chown, mkdir, readFile } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import path from 'node:path'
 
 import catalogue from '../../../../engines/pocketbase/versions.json'
@@ -93,6 +94,25 @@ export async function connectNetwork(network: string, container: string): Promis
   }
 }
 
+export const PANEL_NETWORK_ALIAS = 'panel'
+
+/**
+ * The panel's own default `http://panel:3000/...` wake URL only resolves once the panel's own
+ * container has joined the proxy's `front` network under this alias - nothing at Coolify,
+ * Traefik or the host needs to change for that. Docker names a container's hostname after its own
+ * short id by default, so the running panel process can be identified by its own `os.hostname()`.
+ * A panel not running in Docker (local dev, or a container this did not create) simply has no
+ * container by that name to join - not an error, just the case PANEL_WAKE_URL is the override for.
+ * Repeated every time the router is ensured, which already runs at panel start (via reconcile())
+ * and after every redeploy, so a new panel container is joined again each time it replaces the old.
+ */
+export async function joinPanelToFront(front: string): Promise<void> {
+  const result = await run('docker', ['network', 'connect', '--alias', PANEL_NETWORK_ALIAS, front, hostname()])
+  if (result.code !== 0 && !/already exists|already attached/i.test(result.stderr)) {
+    console.error(`[pocketbase] panel could not join ${front}: ${result.stderr.trim()}`)
+  }
+}
+
 const currentImage = async (container: string) =>
   (await run('docker', ['inspect', '-f', '{{.Config.Image}}', container])).stdout.trim()
 
@@ -109,6 +129,7 @@ export function ensureRouter(platform: Platform, projectSlugs: string[]): Promis
     const [proxy, controller] = [`${platform.prefix}-proxy`, `${platform.prefix}-controller`]
     if (!(await exists('network', front))) await cli(['network', 'create', front])
     if (!(await exists('network', internal))) await cli(['network', 'create', '--internal', internal])
+    await joinPanelToFront(front)
 
     if ((await currentImage(controller)) !== image) {
       // The full-server guard (specs/018): the controller has no database access, so the memory
@@ -128,15 +149,15 @@ export function ensureRouter(platform: Platform, projectSlugs: string[]): Promis
     if (fresh) {
       await run('docker', ['rm', '-f', proxy])
       const user = proxyUser()
-      // PANEL_WAKE_URL: only an ASLEEP project's wake ever calls it (specs/018); unset, the proxy
-      // safely refuses those wakes with 503 rather than guess at network reachability. Setting it
-      // needs the panel's own container reachable from the proxy's network, which is an
-      // infrastructure decision for this install, not assumed here.
-      const panelWakeUrl = process.env.PANEL_WAKE_URL?.trim()
+      // PANEL_WAKE_URL: only an ASLEEP project's wake ever calls it (specs/018). The panel joins
+      // this same `front` network under a fixed alias above, so the proxy reaches it there by
+      // default without any setting; PANEL_WAKE_URL stays only as an override, for a panel that
+      // runs outside Docker.
+      const panelWakeUrl = process.env.PANEL_WAKE_URL?.trim() || `http://${PANEL_NETWORK_ALIAS}:3000/api/internal/pocketbase-wake`
       await cli(['create', '--name', proxy, '--restart', 'unless-stopped', '--network', front,
         '-p', `${platform.bind.address}:${platform.bind.port}:8090`, '--user', `${user.uid}:${user.gid}`,
         '--memory', '128m', ...HARDENED, '-v', `${routes}:/routes:ro`, '-v', `${status}:/status`,
-        '-e', 'STATUS_FILE=/status/status.json', ...(panelWakeUrl ? ['-e', `PANEL_WAKE_URL=${panelWakeUrl}`] : []), image])
+        '-e', 'STATUS_FILE=/status/status.json', '-e', `PANEL_WAKE_URL=${panelWakeUrl}`, image])
       await connectNetwork(internal, proxy)
     }
     for (const slug of projectSlugs) {
