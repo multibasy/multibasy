@@ -6,6 +6,7 @@ import { signIn } from 'next-auth/react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { Button } from '@/components/ui/button'
+import { GoogleButton } from '@/components/google-button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -22,6 +23,11 @@ export default function RegisterPage() {
   const [error, setError] = useState('')
   // The token of an invitation link; without it only the first account can be created.
   const [invite, setInvite] = useState('')
+  const [google, setGoogle] = useState(false)
+  // Strangers may register: by Google, and by address when the panel can mail a link.
+  const [open, setOpen] = useState(false)
+  const [emailSignup, setEmailSignup] = useState(false)
+  const [mailed, setMailed] = useState(false)
   const router = useRouter()
 
   // Check registration status on page load
@@ -34,6 +40,10 @@ export default function RegisterPage() {
         const data = await response.json()
         setRegistrationOpen(data.registrationOpen)
         setStatusMessage(data.message)
+        setOpen(Boolean(data.openRegistration))
+        setEmailSignup(Boolean(data.emailSignup))
+        const providers = await fetch('/api/auth/providers').then((res) => res.json()).catch(() => ({}))
+        setGoogle(Boolean(providers?.google))
       } catch {
         // If check fails, allow registration attempt (API will validate)
         setRegistrationOpen(true)
@@ -75,8 +85,8 @@ export default function RegisterPage() {
       return
     }
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters long')
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long')
       setLoading(false)
       return
     }
@@ -90,7 +100,9 @@ export default function RegisterPage() {
         body: JSON.stringify({ name, email, password, invite: invite || undefined }),
       })
 
-      if (response.ok) {
+      if (response.status === 202) {
+        setMailed(true)
+      } else if (response.ok) {
         // Account created. Establish the Auth.js session, then continue.
         const result = await signIn('credentials', { email, password, redirect: false })
         if (result?.error) {
@@ -126,7 +138,7 @@ export default function RegisterPage() {
   }
 
   // Show registration closed message
-  if (!registrationOpen && !invite) {
+  if (!registrationOpen && !invite && !open) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
         <Card className="w-full max-w-md">
@@ -165,6 +177,9 @@ export default function RegisterPage() {
     )
   }
 
+  // The first account and an invited one set a password here; so does a stranger when we can mail them.
+  const passwordForm = registrationOpen || Boolean(invite) || emailSignup
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-background">
       <Card className="w-full max-w-md">
@@ -178,14 +193,32 @@ export default function RegisterPage() {
               className="object-contain"
             />
           </div>
-          <CardTitle className="text-2xl text-center">{invite ? 'Create your account' : 'Create Admin Account'}</CardTitle>
+          <CardTitle className="text-2xl text-center">{registrationOpen && !invite ? 'Create Admin Account' : 'Create your account'}</CardTitle>
           <CardDescription className="text-center">
             {invite
               ? 'Use the address your invitation was sent to.'
-              : statusMessage || 'Set up your MultiBasy administrator account'}
+              : registrationOpen ? statusMessage || 'Set up your MultiBasy administrator account' : null}
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {google && !registrationOpen && (
+            <>
+              <GoogleButton
+                onClick={() => void signIn('google', { redirectTo: invite ? `/invite/${encodeURIComponent(invite)}` : '/organizations' })}
+              />
+              {passwordForm && !mailed && (
+                <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+                  <span className="h-px flex-1 bg-border" /> or <span className="h-px flex-1 bg-border" />
+                </div>
+              )}
+            </>
+          )}
+          {mailed && (
+            <p className="text-center text-sm text-muted-foreground" role="status">
+              We sent a link to {email}. Open it and enter your password to confirm the account.
+            </p>
+          )}
+          {passwordForm && !mailed && (
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
               <div className="text-red-500 text-sm text-center">{error}</div>
@@ -234,9 +267,10 @@ export default function RegisterPage() {
               />
             </div>
             <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? 'Creating account...' : invite ? 'Create account' : 'Create Admin Account'}
+              {loading ? 'Creating account...' : registrationOpen && !invite ? 'Create Admin Account' : 'Create account'}
             </Button>
           </form>
+          )}
           <div className="mt-4 text-center text-sm">
             Already have an account?{' '}
             <Link href="/auth/login" className="text-primary hover:underline">

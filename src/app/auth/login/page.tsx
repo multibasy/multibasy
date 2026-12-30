@@ -4,8 +4,9 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { signIn } from 'next-auth/react'
 import Link from 'next/link'
-import { BookOpen, Chrome, Eye, EyeOff, Github } from 'lucide-react'
+import { BookOpen, Eye, EyeOff, Github } from 'lucide-react'
 import { BrandLogo } from '@/components/brand'
+import { GoogleButton } from '@/components/google-button'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { DEFAULT_LANDING, requestedPath } from '@/lib/landing'
 
@@ -56,6 +57,25 @@ export default function LoginPage() {
     checkSetupStatus()
   }, [router])
 
+  // A signed-in account that is still waiting has no access anywhere; show it where it stands.
+  useEffect(() => {
+    void fetch('/api/auth/session')
+      .then((res) => res.json())
+      .then((session) => {
+        if (session?.user?.waiting) router.replace('/auth/waiting')
+      })
+      .catch(() => undefined)
+  }, [router])
+
+  // Strangers may register when the panel owner has opened registration.
+  const [openRegistration, setOpenRegistration] = useState(false)
+  useEffect(() => {
+    void fetch('/api/auth/registration-status')
+      .then((res) => res.json())
+      .then((data) => setOpenRegistration(Boolean(data.openRegistration)))
+      .catch(() => undefined)
+  }, [])
+
   // Which OAuth providers this deployment actually has, and any refusal to explain.
   useEffect(() => {
     let cancelled = false
@@ -89,8 +109,11 @@ export default function LoginPage() {
     setError('')
     try {
       const result = await signIn('credentials', { email, password, redirect: false })
+      const session = result?.error ? null : await fetch('/api/auth/session').then((res) => res.json()).catch(() => null)
       if (result?.error) {
         setError('Invalid email or password')
+      } else if (session?.user?.waiting) {
+        router.push('/auth/waiting')
       } else {
         const params = new URLSearchParams(window.location.search)
         const next = params.get('next')
@@ -135,13 +158,10 @@ export default function LoginPage() {
 
   // Only advertise what this deployment actually has configured, so nobody is
   // offered a button that cannot work.
-  const oauth: Array<{ id: string; icon: typeof Github; label: string }> = []
-  if (providers.includes('google')) {
-    oauth.push({ id: 'google', icon: Chrome, label: 'Continue with Google' })
-  }
-  if (providers.includes('github')) {
-    oauth.push({ id: 'github', icon: Github, label: 'Continue with GitHub' })
-  }
+  const google = providers.includes('google')
+  const github = providers.includes('github')
+  const hasProvider = google || github
+  const after = () => requestedPath(new URLSearchParams(window.location.search).get('next')) ?? DEFAULT_LANDING
 
   return (
     <div className="grid min-h-screen bg-background lg:grid-cols-2">
@@ -151,19 +171,19 @@ export default function LoginPage() {
           <h1 className="text-2xl font-semibold text-foreground">Welcome back</h1>
           <p className="mt-1 text-sm text-muted-foreground">Sign in to your account</p>
 
-          {oauth.length > 0 && (
+          {hasProvider && (
             <>
               <div className="mt-8 space-y-2.5">
-                {oauth.map((p) => (
+                {google && <GoogleButton onClick={() => void signIn('google', { redirectTo: after() })} />}
+                {github && (
                   <button
-                    key={p.id}
                     type="button"
-                    onClick={() => void signIn(p.id)}
-                    className="flex w-full items-center justify-center gap-2 rounded-md border border-border bg-surface py-2.5 text-sm text-foreground transition-colors hover:bg-accent"
+                    onClick={() => void signIn('github', { redirectTo: after() })}
+                    className="flex h-10 w-full items-center justify-center gap-2 rounded-md border border-border bg-surface text-sm text-foreground transition-colors hover:bg-accent"
                   >
-                    <p.icon className="h-4 w-4" /> {p.label}
+                    <Github className="h-4 w-4" /> Continue with GitHub
                   </button>
-                ))}
+                )}
               </div>
 
               <div className="my-6 flex items-center gap-3 text-xs text-muted-foreground">
@@ -173,7 +193,7 @@ export default function LoginPage() {
             </>
           )}
 
-          <form className={oauth.length ? 'space-y-4' : 'mt-8 space-y-4'} onSubmit={handleSubmit}>
+          <form className={hasProvider ? 'space-y-4' : 'mt-8 space-y-4'} onSubmit={handleSubmit}>
             {oauthError ? (
               <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-sm text-amber-300">
                 {oauthError}
@@ -239,6 +259,10 @@ export default function LoginPage() {
             {firstRun ? (
               <Link href="/auth/register" className="text-foreground underline underline-offset-4">
                 Create the first admin
+              </Link>
+            ) : openRegistration ? (
+              <Link href="/auth/register" className="text-foreground underline underline-offset-4">
+                Create an account
               </Link>
             ) : (
               'Need an account? Ask an organization admin for an invitation.'

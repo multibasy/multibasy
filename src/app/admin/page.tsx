@@ -1,6 +1,7 @@
 import { notFound, redirect } from 'next/navigation'
 
 import { AppTopbar } from '@/components/app-topbar'
+import { RegistrationSettings } from '@/components/registration-settings'
 import { getSessionUser } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { isSystemAdmin } from '@/lib/system-admin'
@@ -92,6 +93,9 @@ export default async function AdminPage() {
       <AppTopbar crumbs={[{ label: 'System administration' }]} user={user} />
 
       <main className="mx-auto max-w-6xl space-y-10 px-6 py-8">
+        {/* Only the panel owner decides who may register. */}
+        {record.role === 'owner' && <RegistrationSettings />}
+
         <section>
           <h1 className="text-xl font-semibold">Platform</h1>
           <p className="mt-1 text-sm text-muted-foreground">

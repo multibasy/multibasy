@@ -3,7 +3,8 @@ import { NextRequest } from 'next/server'
 
 const db = vi.hoisted(() => ({
   user: { count: vi.fn(), findUnique: vi.fn(), create: vi.fn() },
-  invitation: { findUnique: vi.fn() },
+  panelSettings: { findMany: vi.fn(async () => []) },
+  invitation: { findUnique: vi.fn(), findMany: vi.fn(async () => [{ invitedById: 'admin' }]), count: vi.fn(async () => 1) },
 }))
 vi.mock('@/lib/db', () => ({ prisma: db }))
 vi.mock('@/lib/auth', () => ({ hashPassword: async () => 'hashed' }))

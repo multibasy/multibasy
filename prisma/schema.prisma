@@ -25,6 +25,10 @@ model User {
   password      String? // bcryptjs hash; null for OAuth-only users
   role          String    @default("member") // owner | admin | member
   disabled      Boolean   @default(false)
+  // approved | pending (waits for the panel owner) | declined | unconfirmed (typed an address, not proven)
+  approval      String    @default("approved")
+  // Set for people who registered themselves in the "anyone" mode; null means no limit.
+  projectLimit  Int?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 

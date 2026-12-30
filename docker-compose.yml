@@ -61,6 +61,11 @@ services:
       SUPABASE_CORE_REPO_URL: ${SUPABASE_CORE_REPO_URL:-https://github.com/supabase/supabase}
       # Optional: one real SMTP account for every project's auth mail. All five of
       # HOST/PORT/USER/PASS/FROM must be set or it is ignored (see src/lib/platform-smtp.ts).
+      # Optional: "Continue with Google" and "Continue with GitHub". No keys, no button.
+      AUTH_GOOGLE_ID: ${AUTH_GOOGLE_ID:-}
+      AUTH_GOOGLE_SECRET: ${AUTH_GOOGLE_SECRET:-}
+      AUTH_GITHUB_ID: ${AUTH_GITHUB_ID:-}
+      AUTH_GITHUB_SECRET: ${AUTH_GITHUB_SECRET:-}
       PLATFORM_SMTP_HOST: ${PLATFORM_SMTP_HOST:-}
       PLATFORM_SMTP_PORT: ${PLATFORM_SMTP_PORT:-}
       PLATFORM_SMTP_USER: ${PLATFORM_SMTP_USER:-}

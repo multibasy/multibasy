@@ -3,7 +3,37 @@
 Three ways in: **email + password**, **Google**, and **GitHub**. The last two are
 optional and appear on the sign-in screen only when they are configured.
 
-## The rule that governs all of them: this panel is invite-only
+## Who may register
+
+The panel owner chooses it under **System administration → Who may register**:
+
+| Setting | A stranger who signs up |
+|---|---|
+| Invited only (default) | is refused |
+| Anyone, after approval | gets an account that waits until the owner approves it |
+| Anyone | gets an account and an organization, with a project limit (default 2) |
+
+A stranger's address has to be proven first: Google has to report it verified, or, for email and
+password, the link the panel mails has to be opened and the same password given there. Email
+registration for strangers is therefore offered only when the panel can send mail
+(`PLATFORM_SMTP_*`). When a provider proves the address of an account somebody else typed in, that
+account's password, links and tokens are removed. A waiting or declined account has no access to
+pages, API or Studio. An invitation from somebody who registered themselves does not lift the limit
+or the wait.
+
+GitHub does not report verification, so a stranger cannot register with it yet
+([specs/017](../specs/017-panel-sign-in/spec.md)).
+
+### Testing it
+
+`tests/signin-walk.mjs` runs every case against a panel with an empty database, with
+`tests/signin-stand-in.mjs` in place of Google and the mail server. Start the panel with
+`AUTH_GOOGLE_ISSUER=http://127.0.0.1:3112`, any `AUTH_GOOGLE_ID=stand-in-client`,
+`PLATFORM_SMTP_HOST=127.0.0.1`, `PLATFORM_SMTP_PORT=3113` and `DOCKER_HOST=tcp://127.0.0.1:1`
+(so it cannot touch containers), then run the script with `PANEL` and `PSQL` set, as its first
+lines show. Never set `AUTH_GOOGLE_ISSUER` on a real panel.
+
+## While it is "invited only"
 
 Registration is closed after the first (bootstrapping) account. New people arrive
 by invitation:

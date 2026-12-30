@@ -122,6 +122,31 @@ export async function sendInvitationMail(input: {
   })
 }
 
+export async function sendSignupMail(input: {
+  to: string
+  confirmUrl: string
+  env?: Record<string, string | undefined>
+}): Promise<SentMail> {
+  const text = [
+    'Someone registered this address on MultiBasy.',
+    '',
+    `Confirm it here, with the password you chose: ${input.confirmUrl}`,
+    '',
+    'The link works for one day. If this was not you, ignore this message.',
+  ].join('\n')
+  return sendPanelMail({
+    to: input.to,
+    subject: 'Confirm your MultiBasy account',
+    text,
+    html: wrap(`
+      <p>Someone registered this address on MultiBasy.</p>
+      <p><a href="${escapeHtml(input.confirmUrl)}">Confirm your account</a> with the password you chose.</p>
+      <p class="muted">The link works for one day. If this was not you, ignore this message.</p>
+    `),
+    env: input.env,
+  })
+}
+
 export async function sendPasswordResetMail(input: {
   to: string
   resetUrl: string

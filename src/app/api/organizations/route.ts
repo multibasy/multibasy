@@ -1,3 +1,4 @@
+import { slugify } from '@/lib/slug'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
@@ -8,15 +9,6 @@ import { getSessionUser } from '@/lib/auth'
  * GET  /api/organizations  -> organizations the caller belongs to (with counts)
  * POST /api/organizations  -> create an organization; caller becomes owner
  */
-
-function slugify(input: string): string {
-  return input
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48)
-}
 
 export async function GET() {
   try {

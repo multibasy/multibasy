@@ -7,7 +7,17 @@ import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/db'
 import { evaluateOAuthSignIn, isOAuthProviderConfigured } from '@/lib/oauth'
 import { revokeByPanelSession } from '@/lib/studio-session'
+import {
+  accountStart,
+  giveOwnOrganization,
+  hasPendingInvitation,
+  hasTrustedInvitation,
+  readRegistration,
+  takeOverUnproven,
+} from '@/lib/registration'
+import type { Adapter, AdapterAccount, AdapterUser } from 'next-auth/adapters'
 import { SESSION_COOKIE_NAME } from '@/lib/session-cookie'
+import { normalizeEmail } from '@/lib/invitations'
 
 /**
  * Auth.js (next-auth v5) — see docs/adr/0001-authjs.md
@@ -34,13 +44,14 @@ const providers: NextAuthConfig['providers'] = [
       password: { label: 'Password', type: 'password' },
     },
     async authorize(credentials) {
-      const email = String(credentials?.email ?? '').toLowerCase().trim()
+      const email = normalizeEmail(String(credentials?.email ?? ''))
       const password = String(credentials?.password ?? '')
       if (!email || !password) return null
 
       const user = await prisma.user.findUnique({ where: { email } })
       if (!user || !user.password) return null
-      if (user.disabled) return null
+      // An address somebody only typed gives nothing until the mailed link is opened.
+      if (user.disabled || user.approval === 'unconfirmed') return null
 
       const ok = await bcrypt.compare(password, user.password)
       if (!ok) return null
@@ -63,6 +74,17 @@ if (isOAuthProviderConfigured('google')) {
     Google({
       clientId: process.env.AUTH_GOOGLE_ID,
       clientSecret: process.env.AUTH_GOOGLE_SECRET,
+      // Only for test runs against a stand-in; unset means Google.
+      ...(process.env.AUTH_GOOGLE_ISSUER ? { issuer: process.env.AUTH_GOOGLE_ISSUER } : {}),
+      // One address is one account, however the provider capitalises it.
+      profile(profile) {
+        return {
+          id: profile.sub,
+          name: profile.name,
+          email: normalizeEmail(profile.email),
+          image: profile.picture,
+        }
+      },
       // Linking an OAuth identity to an existing account by matching email is
       // only enabled because the signIn callback below refuses any address the
       // provider has not verified (and, for providers that report nothing, any
@@ -84,6 +106,36 @@ if (isOAuthProviderConfigured('github')) {
 }
 
 /**
+ * The Prisma adapter, with a new account starting as the registration setting says. Set at
+ * creation, so there is no moment in which a stranger's account is approved by default.
+ */
+export function registrationAdapter(base: Adapter): Adapter {
+  const duplicate = (error: unknown) => (error as { code?: string }).code === 'P2002'
+  return {
+    ...base,
+    async createUser(data: AdapterUser) {
+      const email = normalizeEmail(data.email)
+      try {
+        return await base.createUser!({ ...data, email, ...(await accountStart(email)) } as AdapterUser)
+      } catch (error) {
+        // The same person, twice at once: the other request made the account.
+        const existing = duplicate(error) ? await base.getUserByEmail!(email) : null
+        if (!existing) throw error
+        return existing
+      }
+    },
+    getUserByEmail: (email: string) => base.getUserByEmail!(normalizeEmail(email)),
+    async linkAccount(account: AdapterAccount) {
+      try {
+        await base.linkAccount!(account)
+      } catch (error) {
+        if (!duplicate(error)) throw error
+      }
+    },
+  }
+}
+
+/**
  * Where to send someone the gate refused.
  *
  * Auth.js only lets the callback answer with a URL or a plain false, so the
@@ -98,7 +150,7 @@ function oauthDeniedRedirect(code: string): string | false {
 }
 
 export const authConfig: NextAuthConfig = {
-  adapter: PrismaAdapter(prisma),
+  adapter: registrationAdapter(PrismaAdapter(prisma)),
   secret,
   trustHost: true,
   session: { strategy: 'jwt', maxAge: 24 * 60 * 60 },
@@ -120,6 +172,15 @@ export const authConfig: NextAuthConfig = {
     },
   },
   events: {
+    async linkAccount({ user, account }) {
+      // The gate let Google in only with a verified address.
+      if (account.provider !== 'google' || !user.id) return
+      const found = await prisma.user.update({
+        where: { id: user.id },
+        data: { emailVerified: new Date() },
+      })
+      if (found.approval === 'approved' && found.projectLimit !== null) await giveOwnOrganization(found)
+    },
     signOut(message) {
       const sid = 'token' in message ? message.token?.sid : undefined
       if (typeof sid === 'string') revokeByPanelSession(sid)
@@ -149,33 +210,39 @@ export const authConfig: NextAuthConfig = {
       const emailVerified =
         typeof raw.email_verified === 'boolean' ? raw.email_verified : null
 
-      const normalized = email?.trim().toLowerCase() ?? ''
+      const normalized = email ? normalizeEmail(email) : ''
 
-      let existingUser = false
-      let knownAddressVerified = false
-      if (normalized) {
-        const found = await prisma.user.findUnique({
-          where: { email: normalized },
-          select: { id: true, emailVerified: true },
-        })
-        existingUser = Boolean(found)
-        knownAddressVerified = Boolean(found?.emailVerified)
-      }
+      // After the first link the provider's identity is what counts: a changed address at the
+      // provider neither opens another account nor locks this one out.
+      const linked = account?.providerAccountId
+        ? await prisma.account.findUnique({
+            where: { provider_providerAccountId: { provider, providerAccountId: account.providerAccountId } },
+            select: { userId: true },
+          })
+        : null
 
-      const pendingInvitation =
-        normalized.length > 0 &&
-        (await prisma.invitation.count({
-          where: { email: normalized, status: 'pending', expiresAt: { gt: new Date() } },
-        })) > 0
+      const found = linked
+        ? await prisma.user.findUnique({ where: { id: linked.userId }, select: { id: true, emailVerified: true, approval: true } })
+        : normalized
+          ? await prisma.user.findUnique({ where: { email: normalized }, select: { id: true, emailVerified: true, approval: true } })
+          : null
+      // Somebody typed this address and never proved it: that is not an account of this person.
+      const unproven = found?.approval === 'unconfirmed'
 
       const verdict = evaluateOAuthSignIn({
         provider,
         email,
         emailVerified,
-        existingUser,
-        knownAddressVerified,
-        pendingInvitation,
+        existingUser: Boolean(found) && !unproven,
+        knownAddressVerified: !unproven && Boolean(found?.emailVerified),
+        pendingInvitation: normalized.length > 0 && (await hasPendingInvitation(normalized)),
+        registration: (await readRegistration()).mode,
       })
+
+      if (verdict.allow && unproven) {
+        if (emailVerified !== true) return oauthDeniedRedirect('provider_unverified')
+        await takeOverUnproven(found.id, false)
+      }
 
       if (verdict.allow) {
         console.log(`[auth] oauth allowed: ${provider} ${normalized} (${verdict.reason})`)
@@ -196,9 +263,15 @@ export const authConfig: NextAuthConfig = {
       if (token.sub) {
         const dbUser = await prisma.user.findUnique({
           where: { id: token.sub },
-          select: { role: true, disabled: true, name: true },
+          select: { role: true, disabled: true, name: true, email: true, approval: true, emailVerified: true },
         })
-        if (!dbUser || dbUser.disabled) return null
+        if (!dbUser || dbUser.disabled || dbUser.approval === 'unconfirmed') return null
+        // Invited while waiting: the invitation is the approval. A declined account stays declined.
+        if (dbUser.approval === 'pending' && dbUser.emailVerified && (await hasTrustedInvitation(dbUser.email))) {
+          await prisma.user.update({ where: { id: token.sub }, data: { approval: 'approved' } })
+          dbUser.approval = 'approved'
+        }
+        token.approval = dbUser.approval
         token.role = dbUser.role
         token.name = dbUser.name
       }
@@ -206,7 +279,10 @@ export const authConfig: NextAuthConfig = {
     },
     async session({ session, token }) {
       if (session.user) {
-        session.user.id = (token.id as string) ?? token.sub ?? ''
+        // Every page, route and Studio asks for the id, so a waiting account is nobody to all of them.
+        const waiting = typeof token.approval === 'string' && token.approval !== 'approved'
+        session.user.id = waiting ? '' : ((token.id as string) ?? token.sub ?? '')
+        session.user.waiting = waiting ? (token.approval as string) : undefined
         session.user.role = (token.role as string) ?? 'member'
         session.user.sessionId = token.sid as string | undefined
       }

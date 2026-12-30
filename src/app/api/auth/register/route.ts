@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { hashPassword } from '@/lib/auth'
 import { findByToken, isRedeemable, normalizeEmail } from '@/lib/invitations'
+import { MIN_PASSWORD_LENGTH } from '@/lib/password-reset'
+import { accountStart } from '@/lib/registration'
+import { emailSignupOffered, startEmailSignup } from '@/lib/signup'
 
 /**
  * Registration.
@@ -26,6 +29,16 @@ export async function POST(request: NextRequest) {
       const invitation = typeof invite === 'string' ? await findByToken(invite) : null
       // One answer for every failure, so it says nothing about who has been invited.
       if (!invitation || !isRedeemable(invitation) || normalizeEmail(invitation.email) !== normalizedEmail) {
+        if (!invite && (await emailSignupOffered())) {
+          if (String(password).length < MIN_PASSWORD_LENGTH) {
+            return NextResponse.json({ error: `Use at least ${MIN_PASSWORD_LENGTH} characters.` }, { status: 400 })
+          }
+          const origin = (process.env.AUTH_URL || request.nextUrl.origin).replace(/\/+$/, '')
+          const sent = await startEmailSignup({ email: normalizedEmail, password: String(password), name: name || null, origin })
+          return sent === 'busy'
+            ? NextResponse.json({ error: 'Too many registrations just now. Try again later.' }, { status: 429 })
+            : NextResponse.json({ confirm: true }, { status: 202 })
+        }
         return NextResponse.json(
           {
             error: 'Registration is invite-only.',
@@ -39,7 +52,10 @@ export async function POST(request: NextRequest) {
     const existingUser = await prisma.user.findUnique({
       where: { email: normalizedEmail },
     })
-    if (existingUser) {
+    // Somebody typed this address before and never proved it; the invited person takes it.
+    if (existingUser?.approval === 'unconfirmed') {
+      await prisma.user.delete({ where: { id: existingUser.id } })
+    } else if (existingUser) {
       return NextResponse.json({ error: 'User already exists' }, { status: 400 })
     }
 
@@ -54,6 +70,7 @@ export async function POST(request: NextRequest) {
         name: name || null,
         role: userCount === 0 ? 'owner' : 'member',
         emailVerified: new Date(),
+        ...(userCount === 0 ? {} : await accountStart(normalizedEmail)),
       },
     })
 

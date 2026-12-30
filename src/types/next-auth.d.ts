@@ -7,6 +7,8 @@ declare module 'next-auth' {
       role: string
       /** Id of this panel sign-in. */
       sessionId?: string
+      /** Set instead of an id while the account has no access: pending or declined. */
+      waiting?: string
     } & DefaultSession['user']
   }
 

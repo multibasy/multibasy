@@ -11,6 +11,7 @@ import {
 } from '@/lib/access'
 import { getSession, unauthorized } from '@/lib/api-auth'
 import { liveStates } from '@/lib/engines/live'
+import { withProjectLock } from '@/lib/project-lock'
 
 /**
  * Projects.
@@ -67,9 +68,24 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const session = await getSession(request)
+  if (!session) return unauthorized()
+
+  const account = await prisma.user.findUnique({ where: { id: session.user.id }, select: { projectLimit: true } })
+  const limit = account?.projectLimit
+  if (limit === null || limit === undefined) return create(request, session)
+
+  // One at a time for this account, so two clicks cannot both fit under the limit.
+  return withProjectLock(`limit:${session.user.id}`, async () => {
+    if ((await prisma.project.count({ where: { ownerId: session.user.id } })) >= limit) {
+      return NextResponse.json({ error: `Your account can have ${limit} projects. Ask the panel owner for more.` }, { status: 403 })
+    }
+    return create(request, session)
+  })
+}
+
+async function create(request: NextRequest, session: NonNullable<Awaited<ReturnType<typeof getSession>>>) {
   try {
-    const session = await getSession(request)
-    if (!session) return unauthorized()
 
     const { name, description = '', organizationId, region, databasePassword, security, engine: engineId, deploy } = await request.json()
 

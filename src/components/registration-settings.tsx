@@ -1,0 +1,129 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+
+type Mode = 'invited' | 'approval' | 'open'
+
+interface Data {
+  mode: Mode
+  projectLimit: number
+  providers: string[]
+  emailSignup: boolean
+  waiting: Array<{ id: string; email: string; name: string | null; approval: string; createdAt: string }>
+}
+
+const MODES: Array<{ id: Mode; title: string; note: string }> = [
+  { id: 'invited', title: 'Invited only', note: 'Strangers are refused.' },
+  { id: 'approval', title: 'Anyone, after approval', note: 'An account waits, with no access, until you approve it here.' },
+  {
+    id: 'open',
+    title: 'Anyone',
+    note: 'No waiting. Projects run on this server: keep outside users away until its firewall rules are in place.',
+  },
+]
+
+export function RegistrationSettings() {
+  const [data, setData] = useState<Data | null>(null)
+  const [mode, setMode] = useState<Mode>('invited')
+  const [limit, setLimit] = useState(2)
+  const [message, setMessage] = useState('')
+
+  const load = useCallback(async () => {
+    const res = await fetch('/api/admin/registration')
+    if (!res.ok) return
+    const next = (await res.json()) as Data
+    setData(next)
+    setMode(next.mode)
+    setLimit(next.projectLimit)
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const send = async (url: string, method: string, body: object, done: string) => {
+    setMessage('')
+    const res = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    setMessage(res.ok ? done : ((await res.json().catch(() => null))?.error ?? 'That did not work.'))
+    await load()
+  }
+
+  if (!data) return null
+
+  return (
+    <section className="rounded-lg border border-border bg-surface p-5">
+      <h2 className="text-sm font-semibold text-foreground">Who may register</h2>
+      <div className="mt-3 space-y-2">
+        {MODES.map((m) => (
+          <label key={m.id} className="flex cursor-pointer items-start gap-2.5 text-sm">
+            <input type="radio" name="registration" checked={mode === m.id} onChange={() => setMode(m.id)} className="mt-1" />
+            <span>
+              <span className="text-foreground">{m.title}</span>
+              <span className="block text-xs text-muted-foreground">{m.note}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {mode === 'open' && (
+        <label className="mt-3 flex items-center gap-2 text-sm text-foreground">
+          Projects per new account
+          <input
+            type="number"
+            min={0}
+            max={100}
+            value={limit}
+            onChange={(e) => setLimit(Number(e.target.value))}
+            className="w-20 rounded-md border border-input bg-background px-2 py-1"
+          />
+        </label>
+      )}
+      {mode !== 'invited' && data.providers.length === 0 && !data.emailSignup && (
+        <p className="mt-3 text-xs text-amber-500">
+          No stranger can register yet: this panel has no Google or GitHub keys and cannot send mail.
+        </p>
+      )}
+      <div className="mt-4 flex items-center gap-3">
+        <button
+          onClick={() => void send('/api/admin/registration', 'PUT', { mode, projectLimit: limit }, 'Saved.')}
+          className="rounded-md bg-brand px-3 py-1.5 text-sm font-medium text-brand-foreground"
+        >
+          Save
+        </button>
+        <span className="text-xs text-muted-foreground" role="status">{message}</span>
+      </div>
+
+      {data.waiting.length > 0 && (
+        <>
+          <h3 className="mt-6 text-sm font-semibold text-foreground">Waiting accounts</h3>
+          <ul className="mt-2 divide-y divide-border">
+            {data.waiting.map((u) => (
+              <li key={u.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                <span className="text-foreground">
+                  {u.email}
+                  {u.name ? <span className="text-muted-foreground"> · {u.name}</span> : null}
+                  {u.approval === 'declined' ? <span className="text-muted-foreground"> · declined</span> : null}
+                </span>
+                <span className="flex gap-2">
+                  <button
+                    onClick={() => void send(`/api/admin/accounts/${u.id}`, 'POST', { action: 'approve' }, 'Approved.')}
+                    className="rounded-md border border-border px-2.5 py-1 text-xs"
+                  >
+                    Approve
+                  </button>
+                  {u.approval === 'pending' && (
+                    <button
+                      onClick={() => void send(`/api/admin/accounts/${u.id}`, 'POST', { action: 'decline' }, 'Declined.')}
+                      className="rounded-md border border-border px-2.5 py-1 text-xs"
+                    >
+                      Decline
+                    </button>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  )
+}

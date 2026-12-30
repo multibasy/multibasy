@@ -38,6 +38,8 @@ export interface OAuthGateInput {
   knownAddressVerified?: boolean
   /** Is there a pending, unexpired invitation for this address? */
   pendingInvitation: boolean
+  /** Who may register (lib/registration.ts). Only an address the provider verified can use it. */
+  registration?: 'invited' | 'approval' | 'open'
 }
 
 export type OAuthDenyCode =
@@ -47,7 +49,7 @@ export type OAuthDenyCode =
   | 'provider_unverified'
 
 export type OAuthGateResult =
-  | { allow: true; reason: 'existing-account' | 'invited' }
+  | { allow: true; reason: 'existing-account' | 'invited' | 'registered' }
   | { allow: false; code: OAuthDenyCode; reason: string }
 
 /**
@@ -85,8 +87,11 @@ export function evaluateOAuthSignIn(input: OAuthGateInput): OAuthGateResult {
   const known = input.existingUser || input.pendingInvitation
 
   if (input.emailVerified === true) {
-    // Provider vouched for it. It still has to be an address we already know,
-    // otherwise this would be open self-registration.
+    // Provider vouched for it. An address we do not know gets in only when the panel owner
+    // has opened registration.
+    if (!known && input.registration && input.registration !== 'invited') {
+      return { allow: true, reason: 'registered' }
+    }
     return known
       ? { allow: true, reason: input.existingUser ? 'existing-account' : 'invited' }
       : {

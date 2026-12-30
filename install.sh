@@ -14,6 +14,8 @@
 #   INTERNAL_ADDRESS an unused private address for project gateways, if 10.0.2.1 is taken.
 #   BACKUP_VAULT_REPOSITORY, BACKUP_VAULT_KEY, AWS_*, B2_*
 #                    where the encrypted vault is kept, when not under /data.
+#   AUTH_GOOGLE_ID, AUTH_GOOGLE_SECRET, AUTH_GITHUB_ID, AUTH_GITHUB_SECRET
+#                    optional "Continue with ..." sign-in; may be added to install.env later.
 #   SUPABASE=no      skip downloading what Supabase projects are made from (PocketBase only).
 set -eu
 
@@ -66,7 +68,7 @@ if [ "$FIRST_RUN" = yes ]; then
             say "PANEL_URL=$panel_url"
             say "PROJECT_DOMAIN=$project_domain"
             say "INTERNAL_ADDRESS=$WANTED_ADDRESS"
-            env | grep -E '^(BACKUP_VAULT_REPOSITORY|BACKUP_VAULT_KEY|AWS_[A-Z_]+|B2_[A-Z_]+)=' || true
+            env | grep -E '^(BACKUP_VAULT_REPOSITORY|BACKUP_VAULT_KEY|AWS_[A-Z_]+|B2_[A-Z_]+|AUTH_(GOOGLE|GITHUB)_(ID|SECRET))=' || true
             say "ACME_EMAIL=${ACME_EMAIL:-}"
             say "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
             say "SESSION_SECRET=$(openssl rand -hex 32)"
@@ -106,7 +108,7 @@ email_flag=
 [ -z "${ACME_EMAIL:-}" ] || email_flag="      - --certificatesresolvers.letsencrypt.acme.email=$ACME_EMAIL"
 
 # Settings of the backup vault that are present in the settings file, named for the panel.
-vault_environment=$(sed -nE 's/^(BACKUP_VAULT_REPOSITORY|BACKUP_VAULT_KEY|AWS_[A-Z_]+|B2_[A-Z_]+)=.*/      \1: ${\1}/p' "$ENV_FILE")
+vault_environment=$(sed -nE 's/^(BACKUP_VAULT_REPOSITORY|BACKUP_VAULT_KEY|AWS_[A-Z_]+|B2_[A-Z_]+|AUTH_(GOOGLE|GITHUB)_(ID|SECRET))=.*/      \1: ${\1}/p' "$ENV_FILE")
 
 # The secrets stay in the settings file; the compose file only names them.
 cat >"$DATA_DIR/docker-compose.yml" <<EOF
