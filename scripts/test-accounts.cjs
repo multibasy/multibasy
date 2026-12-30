@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- CommonJS: it runs inside the panel container */
 /**
  * Accounts for trying the panel by hand, one per role (docs/testing-roles.md). Runs inside the panel
  * container, started by test-accounts.sh.
