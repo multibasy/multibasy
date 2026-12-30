@@ -15,6 +15,7 @@
  */
 
 /** In-container listener port of slot 0. Slot N listens on `8100 + N`. */
+import { routerTls } from './router-tls'
 import { parentDomainOf } from './parent-domain'
 
 export const TENANT_LISTENER_PORT_BASE = 8100
@@ -215,7 +216,7 @@ export function buildTenantRouterConfig(input: {
       entryPoints: [https]
       service: ${slug}-api
       rule: Host(\`${apiHost}\`) && ${apiPaths}
-      tls: { certResolver: letsencrypt }
+      tls: ${routerTls(apiHost)}
     ${slug}-studio-http:
       entryPoints: [http]
       service: ${slug}-panel
@@ -226,7 +227,7 @@ export function buildTenantRouterConfig(input: {
       service: ${slug}-panel
       rule: Host(\`${studioHost}\`)
       middlewares: [${studioHeader}]
-      tls: { certResolver: letsencrypt }${apiCustom}${studioCustom}
+      tls: ${routerTls(studioHost)}${apiCustom}${studioCustom}
   middlewares:
     ${redirect}: { redirectScheme: { scheme: https, permanent: true } }
     # A header, not addPrefix: the panel normalises the trailing slash and the browser would loop.

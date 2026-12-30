@@ -44,6 +44,8 @@ services:
       DATA_PATH: /data
       # Domain new projects are created under; empty means the parent of the panel's own host.
       SMBT_PROJECT_DOMAIN: ${SMBT_PROJECT_DOMAIN:-}
+      # Set when the proxy holds a certificate for *.<this domain>: project hosts then ask for none.
+      WILDCARD_CERT_DOMAIN: ${WILDCARD_CERT_DOMAIN:-}
       # Studio sign-in of the shared gateway: base64 of user:password.
       SHARED_GATEWAY_BASIC_AUTH: ${SHARED_GATEWAY_BASIC_AUTH:-}
       # The encrypted platform backup. Repository: any restic repository (local path, sftp:, s3:,
