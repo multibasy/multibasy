@@ -5,6 +5,18 @@
  * roles, no automatic RLS. A project that keeps all defaults needs no extra SQL.
  */
 
+/**
+ * Which engine the New Project dialog opens with (specs/018, item 4): PocketBase for a
+ * self-registered account - one small container, ready in seconds, the cheaper of the two to run
+ * many of - rather than Supabase's heavier stack, which stays the default for everybody else.
+ * Falls back to the first available engine (today: Supabase) if the preferred one is not offered,
+ * rather than default to nothing.
+ */
+export function pickDefaultEngine(engines: Array<{ id: string }>, preferredId: string | null): string | undefined {
+  if (preferredId && engines.some((engine) => engine.id === preferredId)) return preferredId
+  return engines[0]?.id
+}
+
 export interface SecurityOptions {
   dataApi?: boolean
   exposeNewTables?: boolean
