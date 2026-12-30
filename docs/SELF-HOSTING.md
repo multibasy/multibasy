@@ -15,7 +15,7 @@ sudo multibasy/install.sh
 
 ## Settings
 
-Give them before the command on the first run, for example `sudo PANEL_DOMAIN=panel.example.com PROJECT_DOMAIN=example.com multibasy/install.sh`. They are kept in `/data/install.env`.
+Give them before the command on the first run, for example `sudo PANEL_DOMAIN=panel.example.com PROJECT_DOMAIN=example.com multibasy/install.sh`. They are kept in `/data/install.env`; a value you add or change there goes in single quotes.
 
 | Setting | Meaning |
 |---|---|

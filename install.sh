@@ -43,11 +43,14 @@ SOURCE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 [ "$(id -u)" = 0 ] || fail "run as root (sudo)"
 [ "$(uname -s)" = Linux ] || fail "only Linux is supported"
 command -v openssl >/dev/null || fail "openssl is needed"
+command -v ip >/dev/null || fail "ip is needed (package iproute2)"
 
 if ! command -v docker >/dev/null; then
     command -v curl >/dev/null || fail "curl is needed to install Docker"
     say "Installing Docker (get.docker.com)..."
-    curl -fsSL https://get.docker.com | sh
+    script=$(mktemp)
+    curl -fsSL https://get.docker.com -o "$script" && sh "$script" || fail "could not install Docker"
+    rm -f "$script"
 fi
 docker info >/dev/null 2>&1 || fail "Docker is not running"
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is needed"
@@ -67,6 +70,7 @@ if [ "$FIRST_RUN" = yes ]; then
     project_domain=${PROJECT_DOMAIN:-$address.sslip.io}
     # HTTPS only: the panel's sign-in does not work over plain HTTP, and should not.
     panel_url=https://${PANEL_DOMAIN:-panel.$project_domain}
+    case ${ACME_EMAIL:-} in *\'*) fail "ACME_EMAIL must not contain a single quote" ;; esac
     given=$(env | sed -nE "s/^($PASSTHROUGH)=.*/\\1/p")
     for name in $given; do
         eval "value=\$$name"
@@ -83,12 +87,13 @@ if [ "$FIRST_RUN" = yes ]; then
                 eval "value=\$$name"
                 say "$name='$value'"
             done
-            say "ACME_EMAIL=${ACME_EMAIL:-}"
+            say "ACME_EMAIL='${ACME_EMAIL:-}'"
             say "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
             say "SESSION_SECRET=$(openssl rand -hex 32)"
             # base64 of user:password, the sign-in of every Supabase project's Studio gateway
             say "GATEWAY_BASIC_AUTH=$(printf 'studio:%s' "$(openssl rand -hex 18)" | base64 | tr -d '\n')"
-        } >"$ENV_FILE"
+        } >"$ENV_FILE.tmp"
+        mv "$ENV_FILE.tmp" "$ENV_FILE"
     )
 fi
 # shellcheck disable=SC1090
@@ -106,9 +111,11 @@ chmod 700 "$DATA_DIR/shared/gateway/admin" "$DATA_DIR/traefik/acme"
 
 if [ "${SUPABASE:-yes}" != no ] && [ ! -d "$DATA_DIR/core/docker" ]; then
     say "Downloading Supabase (about 500 MB)..."
-    rmdir "$DATA_DIR/core" 2>/dev/null || true
+    # What an interrupted download left is removed; the folder appears only when it is complete.
+    rm -rf "$DATA_DIR/core" "$DATA_DIR/core.tmp"
     docker run --rm -v "$DATA_DIR:$DATA_DIR" --entrypoint git "$IMAGE" \
-        clone -q --depth 1 https://github.com/supabase/supabase "$DATA_DIR/core" ||
+        clone -q --depth 1 https://github.com/supabase/supabase "$DATA_DIR/core.tmp" &&
+        mv "$DATA_DIR/core.tmp" "$DATA_DIR/core" ||
         fail "could not download Supabase; run the installer again"
 fi
 
@@ -159,7 +166,7 @@ $email_flag
       POSTGRES_DB: supabase_multitenant
       POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}
     volumes:
-      - $DATA_DIR/postgres:/var/lib/postgresql/data
+      - \${POSTGRES_DIR:-$DATA_DIR/postgres}:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U supabase_multitenant -h 127.0.0.1"]
       interval: 3s
@@ -192,31 +199,56 @@ $passthrough_environment
       - /var/run/docker.sock:/var/run/docker.sock
 EOF
 
-# The first version of this script named the containers and the database differently. Take them over.
-if docker inspect multibasy-postgres >/dev/null 2>&1; then
-    say "Taking over the database of an earlier installation..."
-    docker rm -f multibasy-panel multibasy-traefik >/dev/null 2>&1 || true
-    docker start multibasy-postgres >/dev/null
-    tries=0
-    until docker exec multibasy-postgres pg_isready -q -h 127.0.0.1 -U multibasy; do
-        tries=$((tries + 1))
-        [ "$tries" -lt 60 ] || fail "the old database did not start; see: docker logs multibasy-postgres"
-        sleep 1
-    done
-    in_old_database() {
-        docker exec -i multibasy-postgres psql -qAt -v ON_ERROR_STOP=1 -U "$1" -d postgres
-    }
-    if [ -n "$(echo "select 1 from pg_database where datname = 'multibasy'" | in_old_database multibasy)" ]; then
-        echo "select 1 from pg_roles where rolname = 'supabase_multitenant'" | in_old_database multibasy | grep -q 1 ||
-            echo "create role supabase_multitenant superuser login password '$POSTGRES_PASSWORD'" | in_old_database multibasy
-        echo 'alter database multibasy rename to supabase_multitenant' | in_old_database supabase_multitenant
-    fi
-    docker stop multibasy-postgres >/dev/null
-    docker rm multibasy-postgres >/dev/null
-fi
-
 say "Starting the database, the proxy and the panel..."
 compose() { docker compose --env-file "$ENV_FILE" -f "$DATA_DIR/docker-compose.yml" "$@"; }
+
+# The first version of this script named the containers and the database differently. Its database
+# is copied, never changed: it stays in $DATA_DIR/postgres until the copy runs and matches.
+put_back() {
+    docker rm -f supabase-multitenant-postgres >/dev/null 2>&1
+    docker start multibasy-postgres multibasy-traefik multibasy-panel >/dev/null 2>&1
+    fail "$1; the earlier installation was left as it was, run the installer again"
+}
+wait_ready() {
+    tries=0
+    until docker exec "$1" pg_isready -q -h 127.0.0.1 -U "$2"; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 60 ] || return 1
+        sleep 1
+    done
+}
+row_counts() {
+    echo "select format('select %L, count(*) from %I.%I', schemaname || '.' || tablename, schemaname, tablename)
+          from pg_tables where schemaname not in ('pg_catalog', 'information_schema')
+          order by schemaname, tablename \\gexec" |
+        docker exec -i "$1" psql -qAt -v ON_ERROR_STOP=1 -U "$2" -d "$2"
+}
+if docker inspect multibasy-postgres >/dev/null 2>&1; then
+    # POSTGRES_DIR is written only once the copy has been checked.
+    if [ -z "${POSTGRES_DIR:-}" ]; then
+        say "Copying the database of an earlier installation (the original stays in $DATA_DIR/postgres)..."
+        export POSTGRES_DIR="$DATA_DIR/postgres-2"
+        docker rm -f supabase-multitenant-postgres >/dev/null 2>&1 || true
+        rm -rf "$POSTGRES_DIR"
+        docker stop multibasy-panel multibasy-traefik >/dev/null 2>&1 || true
+        docker start multibasy-postgres >/dev/null && wait_ready multibasy-postgres multibasy ||
+            put_back "the old database did not start"
+        (umask 077 && docker exec multibasy-postgres pg_dump -U multibasy --no-owner --no-privileges multibasy >"$DATA_DIR/takeover.sql") ||
+            put_back "could not read the old database"
+        compose up -d --quiet-pull postgres && wait_ready supabase-multitenant-postgres supabase_multitenant ||
+            put_back "the new database did not start"
+        docker exec -i supabase-multitenant-postgres psql -q -v ON_ERROR_STOP=1 -U supabase_multitenant -d supabase_multitenant <"$DATA_DIR/takeover.sql" >/dev/null ||
+            put_back "could not copy the database"
+        before=$(row_counts multibasy-postgres multibasy) || put_back "could not count the old rows"
+        after=$(row_counts supabase-multitenant-postgres supabase_multitenant) || put_back "could not count the new rows"
+        [ -n "$before" ] && [ "$before" = "$after" ] || put_back "the copy does not match the original"
+        docker stop multibasy-postgres >/dev/null
+        printf "POSTGRES_DIR='%s'\n" "$POSTGRES_DIR" >>"$ENV_FILE"
+        rm -f "$DATA_DIR/takeover.sql"
+    fi
+    docker rm -f multibasy-panel multibasy-traefik multibasy-postgres >/dev/null 2>&1 || true
+fi
+
 compose up -d --quiet-pull
 
 say "Starting the gateway for Supabase projects..."
@@ -245,12 +277,19 @@ EOF
     say 'resources: []' >"$gateway/lds.yaml"
     chmod 644 "$gateway"/*.yaml
 fi
+# One that was made but never started (its ports were taken) would block every later run.
+if [ "$(docker inspect -f '{{.State.Status}}' smbt-shared-gateway 2>/dev/null)" = created ]; then
+    docker rm smbt-shared-gateway >/dev/null
+fi
 if ! docker inspect smbt-shared-gateway >/dev/null 2>&1; then
     # All twenty project ports are published now: they cannot be added to a running container.
     docker run -d --name smbt-shared-gateway --restart unless-stopped --user 0:0 --network "$NETWORK" \
         -p "$INTERNAL_ADDRESS:11130-11149:8100-8119" \
         -v "$gateway:/etc/envoy:ro" -v "$DATA_DIR/shared/gateway/admin:/run/envoy-admin" \
-        "$ENVOY_IMAGE" --config-path /etc/envoy/envoy.yaml --log-level warn >/dev/null
+        "$ENVOY_IMAGE" --config-path /etc/envoy/envoy.yaml --log-level warn >/dev/null || {
+        docker rm -f smbt-shared-gateway >/dev/null 2>&1
+        fail "could not start the gateway; is something using $INTERNAL_ADDRESS ports 11130-11149?"
+    }
 fi
 docker start smbt-shared-gateway >/dev/null
 

@@ -28,8 +28,8 @@ GitHub does not report verification, so a stranger cannot register with it yet
 
 `tests/signin-walk.mjs` runs every case against a panel with an empty database, with
 `tests/signin-stand-in.mjs` in place of Google and the mail server. Start the panel with
-`AUTH_GOOGLE_ISSUER=http://127.0.0.1:3112`, any `AUTH_GOOGLE_ID=stand-in-client`,
-`PLATFORM_SMTP_HOST=127.0.0.1`, `PLATFORM_SMTP_PORT=3113` and `DOCKER_HOST=tcp://127.0.0.1:1`
+`AUTH_GOOGLE_ISSUER=http://127.0.0.1:3112`, `AUTH_GOOGLE_ID=stand-in-client` and any `AUTH_GOOGLE_SECRET`,
+`PLATFORM_SMTP_HOST=127.0.0.1`, `PLATFORM_SMTP_PORT=3113`, any `PLATFORM_SMTP_USER` and `_PASS`, `PLATFORM_SMTP_FROM=panel@example.com` and `DOCKER_HOST=tcp://127.0.0.1:1`
 (so it cannot touch containers), then run the script with `PANEL` and `PSQL` set, as its first
 lines show. Never set `AUTH_GOOGLE_ISSUER` on a real panel.
 
@@ -114,8 +114,8 @@ it cannot be used to discover which addresses exist.
 
 **While no mail transport is configured** the API returns the link instead of
 emailing it, and the screen labels it "shown once". That trades away enumeration
-resistance - a link coming back reveals the address exists. Setting `SMTP_HOST`
-(or `RESEND_API_KEY`) flips the response to `delivery: "email"` and stops returning
+resistance - a link coming back reveals the address exists. Setting `PLATFORM_SMTP_HOST`, `_PORT`,
+`_USER`, `_PASS` and `_FROM` flips the response to `delivery: "email"` and stops returning
 links, with no other change.
 
 ## Known limitation

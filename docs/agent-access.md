@@ -52,6 +52,7 @@ you never have to parse a human-readable table (and never mistake its header row
 ## Verifying the platform after a change
 
 ```bash
+export PANEL_URL=https://panel.example.com PLATFORM_TOKEN_FILE=/path/to/your/token-file
 python3 scripts/e2e-platform.py            # add --keep to leave the project for inspection
 ```
 
@@ -59,7 +60,7 @@ That is the whole lifecycle with nothing but a superadmin token: create an organ
 project inside it, deploy, create a table and write rows through SQL, read and write through the
 REST API with the anon and service_role keys, create an end user and sign that user in for a real
 access token, take a database backup, then delete the project and the organization - asserting every
-step (21 of them), and cleaning up after itself if one fails. Run it after every deploy; it is the
+step, and cleaning up after itself if one fails. Run it after every deploy; it is the
 difference between "the tests pass" and "the platform works".
 
 `GET /credentials` returns the API URL with `anon`/`service_role` keys, the Studio URL, and the
@@ -71,10 +72,9 @@ endpoint means most work does not need it:
 docker run --rm --network <slug>_default postgres:16-alpine psql "postgresql://postgres:…@db:13120/supabase_multitenant"
 ```
 
-Every SQL statement and user creation is written to the audit log with the token, the project and
-the account behind it. An unreviewable path to arbitrary SQL is not a feature.
+Every SQL statement and user creation is written to the audit log with the project and the account
+behind it, and whether a session or a token was used. An unreviewable path to arbitrary SQL is not a feature.
 
-## Known gap
+## Tokens in the panel
 
-There is no panel page for tokens yet: mint the first one with a browser session against
-`POST /api/tokens`, then use that token for everything else. A page under Settings is the next step.
+System administrators create, list and revoke tokens under Account, Access tokens. A new token is shown once.

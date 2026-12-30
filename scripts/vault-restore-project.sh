@@ -1,7 +1,7 @@
 #!/bin/sh
 # Rebuild one project from a restored vault snapshot.
 #
-#   restic -r <repository> restore latest --target /restore
+#   restic -r <repository> restore latest --tag platform --target /restore
 #   scripts/vault-restore-project.sh /restore <slug> <new project dir> [name]
 #
 # Run as root, where `docker compose`, GNU tar and the directory paths are the Docker host's (the

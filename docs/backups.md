@@ -19,10 +19,10 @@ Every artifact records its size and a sha256 in the panel database (`project_bac
 
 ### Dump scope
 
-The default scope is the **application schema only** (`public`). Platform-managed schemas
-(`auth`, `storage`, `realtime`, …) are opt-in via the `schemas` option, because dumping them
-into a fresh project clashes with the roles and objects that project's own init scripts
-create. For a full platform move, request them explicitly - see #92 (auth migration).
+By default a dump holds the `public`, `auth` and `storage` schemas (`src/lib/backup.ts`). A restore
+replays `public`, and only the data of users and identities (`auth`) and of buckets and objects
+(`storage`): the project's own init scripts create those tables. Other schemas are opt-in through the
+`schemas` option.
 
 ## Retention
 
@@ -141,7 +141,7 @@ Run one now: `POST /api/system/backups/run` with `{"vault": true}` (panel owner)
 
 ### Rebuilding
 
-    restic -r <repository> restore latest --target /restore
+    restic -r <repository> restore latest --tag platform --target /restore
     scripts/vault-restore-project.sh /restore <slug> /data/projects/<slug>
 
 The panel: create the database named in `vault-staging/panel/panel.env`, then
@@ -213,7 +213,7 @@ A copy of a scratch project was built from the vault alone and run next to the o
 
 ## Not covered yet
 
-- **Off-host copy.** The repository is a setting, but no outside target is chosen yet.
+- **Off-host copy.** The repository is a setting; it has been tried against a test S3 server, not with a real provider.
 - **Point-in-time recovery after a database restart** is handled by code but not yet exercised.
-- **A whole-platform rebuild on a second machine**, including the gateway and routes.
-- **Alerts** for a failed or missing backup.
+- **A whole-platform rebuild on a second machine** has a script, which has not been run on a second machine.
+- **Alerts** for a failed or missing backup are a script you schedule yourself (`scripts/alerts/alert-check.py`), not part of the panel.

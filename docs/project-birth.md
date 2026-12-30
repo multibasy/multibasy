@@ -116,7 +116,7 @@ The panel and the proxy are separate containers, so the panel must write where t
 looks:
 
 ```
-TRAEFIK_DYNAMIC_PATH=/data/coolify/proxy/dynamic
+TRAEFIK_DYNAMIC_PATH=/data/traefik/dynamic
 ```
 
 (that directory is the proxy's mounted `/traefik/dynamic`; both containers bind the same

@@ -1,9 +1,7 @@
 # 015 PocketBase engine
 
-**Status**: image, proxy and controller (`engines/pocketbase`) and the engine behind the contract
-(`src/lib/engines/pocketbase`) built and run against real Docker. `available` stays false until the
-panel routes by engine and a person has done it in a browser. Not proven: the router with TLS, a
-server reboot, the panel running in a container, outside access to the proxy port.
+**Status**: offered in the panel (`available: true`), run in containers on a test machine, including a
+server reboot. Not proven: certificates on a public address with the installer, a custom domain.
 
 ## Engine behaviour
 
@@ -27,7 +25,7 @@ Projects are separated from each other, but outgoing connections from a project 
 restricted beyond Docker's defaults. The same applies to code run by other engines, so one fix
 should cover all of them.
 
-**Until it is fixed**: only organization admins may upload hooks, and the page says so.
+**Until it is fixed**: hooks cannot be uploaded from the panel.
 
 **Independent test**: from a hook in a throwaway project, try to connect to the host and to a
 private network address.

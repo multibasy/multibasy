@@ -111,7 +111,7 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 | Compute size per project | Missing | fixed caps at creation; upgrade route changes them, no page |
 | Version upgrade | Partly | route with automatic rollback (spec 014), no page |
 | Custom domains | Not checked | page exists; needs a real domain |
-| Audit log | Partly | recorded and served by API, [#159](https://github.com/multibasy/multibasy/issues/159) |
+| Audit log | Partly | recorded, shown in the panel and served by API, [#159](https://github.com/multibasy/multibasy/issues/159) |
 | Panel sign-in: MFA, SAML | Missing | password, Google, GitHub |
 | Management API (`api.supabase.com` compatible) | Missing | our `/api/platform` has its own shape |
 | MCP server | Partly | Studio's `/api/mcp` lists tools inside the project network; no way in from outside |
@@ -138,10 +138,3 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 `specs/014-switch-readiness/spec.md` section 6. Proven with invented data only. Still open there: no export
 bundle with a manifest (#90), sign-in providers and the JWT secret are not carried (#92), a signed URL on
 a moved file not run (#93), edge functions not carried (#94), no row event on a moved table (#96).
-
-## Found on a fresh install (test VM, 2026-12-29), open
-
-- Nothing creates the shared gateway on a new machine, and Envoy crash-loops without a config, so the
-  first project cannot be routed until both are done by hand (`docs/project-birth.md` §9).
-- `docker-compose.yml` does not pass `SHARED_GATEWAY_BASIC_AUTH` to the panel.
-- "Manage Project" lists `localhost` addresses and shows the database password in clear.
