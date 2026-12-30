@@ -97,7 +97,7 @@ export function ThirdPartyAuthSettings({ projectId }: { projectId: string }) {
         {error && <p className="text-sm text-red-500">{error}</p>}
         {!active && (
           <p className="text-sm text-amber-500">
-            Starting: connections opened before the change must close first, which takes up to 10 minutes. Outside tokens are refused until then.
+            Starting: connections opened before the change must close first, which takes about 15 minutes. Outside tokens are refused until then.
           </p>
         )}
         {issuers?.map((issuer) => (
