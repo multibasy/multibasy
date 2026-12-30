@@ -1,3 +1,5 @@
+import { isPersonalToken } from '@/lib/access-tokens'
+import { pocketbaseCall } from '@/lib/platform-token'
 import { NextRequest, NextResponse } from 'next/server'
 import { apiTokenErrorResponse, requirePlatformAccess } from '@/lib/api-tokens'
 import { prisma } from '@/lib/db'
@@ -5,6 +7,12 @@ import { stopProject } from '@/lib/engines/lifecycle'
 
 /** Token twin of the session route: pause a project (slug or id), data and volumes untouched. */
 export async function POST(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  if (isPersonalToken(request)) {
+    return pocketbaseCall(request, (await ctx.params).id, '/api/platform/projects/{id}/pause', 'project:deploy', async (project) => {
+      const result = await stopProject(project.id)
+      return result.success ? { success: true, status: 'paused' } : Response.json({ error: result.error }, { status: 500 })
+    })
+  }
   try {
     const actor = await requirePlatformAccess(request, 'admin')
     const { id } = await ctx.params

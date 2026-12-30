@@ -84,6 +84,7 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 |---|---|---|
 | Database changes, broadcast, presence | Works | all three received by supabase-js |
 | Private channels (authorization), limits settings | Not checked | |
+| Connections kept through a settings change | **Partly** | when a project's part of the shared gateway changes (custom domain, third-party provider, ref address), its open connections are closed about 10 minutes later; clients reconnect. A change that touches every project's part, such as switching ref addresses on, does so for all. Creating or removing a project leaves the others alone (CI, shipped Envoy). Cloud does not close them. Ways out, not built: route tables served apart from the listener (Envoy RDS), so that a changed route replaces no listener, though a changed filter still would; a longer drain time, which only delays it |
 
 ## Edge Functions
 

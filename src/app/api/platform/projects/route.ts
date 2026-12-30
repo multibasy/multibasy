@@ -1,3 +1,5 @@
+import { isPersonalToken } from '@/lib/access-tokens'
+import { pocketbaseList } from '@/lib/platform-token'
 import { createWith, requestedEngine } from '@/lib/engines/requests'
 import { NextRequest, NextResponse } from 'next/server'
 
@@ -8,6 +10,7 @@ import { liveStates } from '@/lib/engines/live'
 
 /** Every project on the platform, and creation of one — for a token, not a browser. */
 export async function GET(request: NextRequest) {
+  if (isPersonalToken(request)) return pocketbaseList(request)
   try {
     await requirePlatformAccess(request, 'read')
     const projects = await prisma.project.findMany({

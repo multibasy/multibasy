@@ -1,3 +1,5 @@
+import { isPersonalToken } from '@/lib/access-tokens'
+import { pocketbaseCall } from '@/lib/platform-token'
 import { NextRequest, NextResponse } from 'next/server'
 
 import { apiTokenErrorResponse, requirePlatformAccess } from '@/lib/api-tokens'
@@ -6,6 +8,11 @@ import { removeProject } from '@/lib/engines/lifecycle'
 
 /** One project: read it, or remove it and everything it owns. */
 export async function GET(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  if (isPersonalToken(request)) {
+    return pocketbaseCall(request, (await ctx.params).id, '/api/platform/projects/{id}', 'project:read', async ({ id, name, slug, status, engine, organizationId, createdAt }) => ({
+      project: { id, name, slug, status, engine, organizationId, createdAt },
+    }))
+  }
   try {
     await requirePlatformAccess(request, 'read')
     const { id } = await ctx.params

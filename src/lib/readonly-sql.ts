@@ -148,13 +148,18 @@ export async function readOnlyQuery(
 ): Promise<Record<string, unknown>[]> {
   const limits = { ...LIMITS, ...options.limits }
   const port = options.port ?? 5432
+  return inSlot(container, limits, () => queryOnce(container, database, sql, port, limits, options.signal))
+}
+
+/** So many at once on one database and in all; past that, refused rather than queued. */
+async function inSlot<T>(container: string, limits: typeof LIMITS, work: () => Promise<T>): Promise<T> {
   if (total >= limits.inAll || (running.get(container) ?? 0) >= limits.perDatabase) {
     throw new ReadOnlyLimit('Too many queries at once; try again shortly', 429)
   }
   total += 1
   running.set(container, (running.get(container) ?? 0) + 1)
   try {
-    return await queryOnce(container, database, sql, port, limits, options.signal)
+    return await work()
   } finally {
     total -= 1
     const left = (running.get(container) ?? 1) - 1
@@ -233,6 +238,39 @@ async function queryOnce(
       await run('docker', ['rm', '-f', name], { timeout: limits.cleanupMs }).catch(() => undefined)
     }
   }
+}
+
+/**
+ * TypeScript types of a database: one run of postgres-meta in the database's network, signed in as
+ * the read-only role, under the same limits as a query.
+ */
+export async function generateTypes(
+  container: string,
+  image: string,
+  database: string,
+  schemas: string[],
+  options: { port?: number; signal?: AbortSignal } = {}
+): Promise<string> {
+  return inSlot(container, LIMITS, async () => {
+    const name = `mb-rosql-${randomBytes(8).toString('hex')}`
+    try {
+      const { stdout } = await run(
+        'docker',
+        [
+          'run', '--rm', '--name', name, '--label', BRIDGE_LABEL, '--network', `container:${container}`,
+          '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--memory', '512m', '--pids-limit', '64',
+          '-e', 'PG_META_GENERATE_TYPES=typescript', '-e', `PG_META_GENERATE_TYPES_INCLUDED_SCHEMAS=${schemas.join(',')}`,
+          '-e', 'PG_META_DB_HOST=127.0.0.1', '-e', `PG_META_DB_PORT=${options.port ?? 5432}`,
+          '-e', `PG_META_DB_NAME=${database}`, '-e', `PG_META_DB_USER=${READ_ONLY_ROLE}`, image,
+        ],
+        { timeout: 60_000, maxBuffer: LIMITS.bytes, signal: options.signal }
+      )
+      return stdout
+    } catch (error) {
+      await run('docker', ['rm', '-f', name], { timeout: LIMITS.cleanupMs }).catch(() => undefined)
+      throw error
+    }
+  })
 }
 
 /** At panel start: bridges a stopped panel left behind. */
