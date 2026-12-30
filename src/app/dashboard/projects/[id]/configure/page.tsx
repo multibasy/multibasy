@@ -395,6 +395,14 @@ export default function ConfigureProjectPage({ params }: ConfigureProjectPagePro
     setError('')
     setSuccess('')
 
+    // The form starts with placeholder values. Until the project's own have loaded, sending it would
+    // replace the project's addresses, passwords and keys with them.
+    if (!saved.current) {
+      setError("This project's settings have not loaded yet. Reload the page and try again.")
+      setLoading(false)
+      return false
+    }
+
     try {
       const response = await fetch(`/api/projects/${projectId}/env`, {
         method: 'POST',
@@ -402,11 +410,8 @@ export default function ConfigureProjectPage({ params }: ConfigureProjectPagePro
           'Content-Type': 'application/json',
         },
         // Only what was changed on this form, so a tab opened earlier does not undo later changes.
-        // A project with nothing stored yet gets the whole form.
         body: JSON.stringify(
-          saved.current
-            ? Object.fromEntries(Object.entries(envVars).filter(([key, value]) => value !== saved.current?.[key]))
-            : envVars
+          Object.fromEntries(Object.entries(envVars).filter(([key, value]) => value !== saved.current?.[key]))
         ),
       })
 

@@ -1,4 +1,5 @@
 import { exec } from 'node:child_process'
+import { request } from 'node:https'
 import { promisify } from 'node:util'
 
 import { prisma } from './db'
@@ -143,6 +144,27 @@ export function blockReasonFor(stages: ProgressStage[], status: string): string 
   }
 }
 
+/**
+ * The status a project's auth health answers with, 0 when nothing does. The certificate is not
+ * judged here (nothing secret is sent): whether a browser accepts it is shown on its own
+ * (lib/project-address.ts), and must not hold a running project back.
+ */
+function statusOf(host: string): Promise<number> {
+  return new Promise((resolve) => {
+    const req = request(
+      { host, path: '/auth/v1/health', servername: host, rejectUnauthorized: false, timeout: 8000 },
+      (res) => {
+        res.resume()
+        resolve(res.statusCode ?? 0)
+      }
+    )
+    req.on('timeout', () => req.destroy())
+    req.on('error', () => resolve(0))
+    req.on('close', () => resolve(0))
+    req.end()
+  })
+}
+
 /** Collect the live progress of one project. */
 export async function projectProgress(slug: string): Promise<ProjectProgress | null> {
   const project = await prisma.project.findUnique({ where: { slug }, include: { envVars: true } })
@@ -179,19 +201,8 @@ export async function projectProgress(slug: string): Promise<ProjectProgress | n
   let answering = false
   const apiHost = env.GW_API_HOST
   if (apiHost) {
-    try {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 8000)
-      const res = await fetch(`https://${apiHost}/auth/v1/health`, {
-        signal: controller.signal,
-        redirect: 'manual',
-      })
-      clearTimeout(timer)
-      // 401 is the healthy answer for a tenant without a session: the request reached its auth.
-      answering = [200, 401].includes(res.status)
-    } catch {
-      answering = false
-    }
+    // 401 is the healthy answer for a tenant without a session: the request reached its auth.
+    answering = [200, 401].includes(await statusOf(apiHost))
   }
 
   const stages = stagesFor({ shape, onGateway, answering, expectedCount: expectedServices.length })
