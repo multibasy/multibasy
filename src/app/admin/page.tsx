@@ -1,6 +1,7 @@
 import { notFound, redirect } from 'next/navigation'
 
 import { AppTopbar } from '@/components/app-topbar'
+import { MasterDatabaseCard } from '@/components/master-database-card'
 import { RetentionSettings } from '@/components/retention-settings'
 import { RegistrationSettings } from '@/components/registration-settings'
 import { getSessionUser } from '@/lib/auth'
@@ -94,6 +95,8 @@ export default async function AdminPage() {
       <AppTopbar crumbs={[{ label: 'System administration' }]} user={user} />
 
       <main className="mx-auto max-w-6xl space-y-10 px-6 py-8">
+        <MasterDatabaseCard owner={record.role === 'owner'} />
+
         {/* Only the panel owner decides who may register. */}
         {record.role === 'owner' && <RegistrationSettings />}
         {record.role === 'owner' && <RetentionSettings />}
