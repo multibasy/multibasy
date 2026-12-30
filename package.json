@@ -1,6 +1,6 @@
 {
   "name": "multibasy",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A self-hosted panel that makes Supabase and PocketBase projects on your own server.",
   "license": "MIT",
   "private": true,

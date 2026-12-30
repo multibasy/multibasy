@@ -1,9 +1,11 @@
 import { exec } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
 import { getProjectsBasePath } from './paths'
+import { lstatOrNull, pathBelow, UnsafePathError } from './safe-path'
 
 const execAsync = promisify(exec)
 
@@ -48,6 +50,16 @@ export function functionsDir(slug: string): string {
   return path.join(getProjectsBasePath(), slug, 'docker', 'volumes', 'functions')
 }
 
+/** A path below a project's functions folder: see `pathBelow`. */
+export async function functionPath(slug: string, relative: string, options: { folders?: boolean } = {}): Promise<string> {
+  try {
+    return await pathBelow(functionsDir(slug), relative, options)
+  } catch (error) {
+    if (error instanceof UnsafePathError) throw new EdgeFunctionError(error.message, error.status)
+    throw error
+  }
+}
+
 export interface EdgeFunctionInfo {
   name: string
   updatedAt: string
@@ -60,7 +72,7 @@ export interface DeployedFunction extends EdgeFunctionInfo {
 }
 
 export async function listFunctions(slug: string): Promise<EdgeFunctionInfo[]> {
-  const dir = functionsDir(slug)
+  const dir = await functionPath(slug, '')
   let entries: import('node:fs').Dirent[]
   try {
     entries = await fs.readdir(dir, { withFileTypes: true })
@@ -71,9 +83,9 @@ export async function listFunctions(slug: string): Promise<EdgeFunctionInfo[]> {
   const out: EdgeFunctionInfo[] = []
   for (const entry of entries) {
     if (!entry.isDirectory() || RESERVED.has(entry.name) || !FUNCTION_NAME.test(entry.name)) continue
-    const index = path.join(dir, entry.name, 'index.ts')
     try {
-      const stat = await fs.stat(index)
+      const stat = await fs.lstat(path.join(dir, entry.name, 'index.ts'))
+      if (!stat.isFile()) continue
       out.push({ name: entry.name, updatedAt: stat.mtime.toISOString(), sizeBytes: stat.size })
     } catch {
       // A folder without index.ts is not a deployable function.
@@ -84,8 +96,9 @@ export async function listFunctions(slug: string): Promise<EdgeFunctionInfo[]> {
 
 export async function readFunctionSource(slug: string, name: string): Promise<string> {
   assertFunctionName(name)
+  const file = await functionPath(slug, `${name}/index.ts`)
   try {
-    return await fs.readFile(path.join(functionsDir(slug), name, 'index.ts'), 'utf8')
+    return await fs.readFile(file, 'utf8')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new EdgeFunctionError(`Function "${name}" does not exist`, 404)
@@ -103,17 +116,13 @@ export async function deployFunction(slug: string, name: string, source: unknown
   if (Buffer.byteLength(source, 'utf8') > MAX_SOURCE_BYTES) {
     throw new EdgeFunctionError(`Function source is larger than ${MAX_SOURCE_BYTES / 1024} KiB`)
   }
-  const dir = path.join(functionsDir(slug), name)
-  await fs.mkdir(dir, { recursive: true })
-  const target = path.join(dir, 'index.ts')
-  const replaced = await fs
-    .access(target)
-    .then(() => true)
-    .catch(() => false)
-  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
-  await fs.writeFile(tmp, source, { mode: 0o644 })
+  const target = await functionPath(slug, `${name}/index.ts`, { folders: true })
+  const replaced = (await lstatOrNull(target)) !== null
+  // Never written through what is there: a new name (`wx`), then renamed over.
+  const tmp = `${target}.tmp-${randomBytes(8).toString('hex')}`
+  await fs.writeFile(tmp, source, { mode: 0o644, flag: 'wx' })
   await fs.rename(tmp, target)
-  const stat = await fs.stat(target)
+  const stat = await fs.lstat(target)
   return { name, updatedAt: stat.mtime.toISOString(), sizeBytes: stat.size, replaced }
 }
 
@@ -150,10 +159,8 @@ export async function restartFunctionsRuntime(slug: string): Promise<boolean> {
 
 export async function deleteFunction(slug: string, name: string): Promise<void> {
   assertFunctionName(name)
-  const dir = path.join(functionsDir(slug), name)
-  try {
-    await fs.access(path.join(dir, 'index.ts'))
-  } catch {
+  const dir = await functionPath(slug, name)
+  if (!(await lstatOrNull(await functionPath(slug, `${name}/index.ts`)))) {
     throw new EdgeFunctionError(`Function "${name}" does not exist`, 404)
   }
   await fs.rm(dir, { recursive: true, force: true })

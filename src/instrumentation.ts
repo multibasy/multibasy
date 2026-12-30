@@ -50,6 +50,13 @@ export async function register(): Promise<void> {
     }
 
     try {
+      const { mountAllFunctionsReadOnly } = await import('./lib/functions-mount')
+      void mountAllFunctionsReadOnly().catch((error) => console.error(`[instrumentation] functions folders were not checked: ${error instanceof Error ? error.message : error}`))
+    } catch (error) {
+      console.error(`[instrumentation] functions folder check did not start: ${error instanceof Error ? error.message : error}`)
+    }
+
+    try {
       const { reconcile } = await import('./lib/engines/pocketbase')
       void Promise.resolve(reconcile()).catch((error) => console.error(`[instrumentation] PocketBase projects were not reconciled: ${error instanceof Error ? error.message : error}`))
     } catch (error) {
