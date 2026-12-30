@@ -139,7 +139,7 @@ export const pocketbaseEngine: Engine = {
   id: 'pocketbase',
   label: 'PocketBase',
   description: 'One small container per project, ready in seconds, asleep when idle.',
-  available: false,
+  available: true,
   capabilities: new Set(['realtime', 'storage', 'sleep']),
   settingsSections: [],
 
@@ -239,7 +239,9 @@ export const pocketbaseEngine: Engine = {
         await docker.createContainer(project.slug, next)
         await docker.startAndWait(project.slug)
       } catch (error) {
-        console.error(`[pocketbase] ${project.slug} did not come up on ${target}, returning to ${from}:`, error)
+        // The container is about to be removed, so what it said is kept here.
+        const said = await dockerLines(['logs', '--tail', '40', containerName(project.slug)]).catch(() => [])
+        console.error(`[pocketbase] ${project.slug} did not come up on ${target}, returning to ${from}:`, error, said.join('\n'))
         await docker.removeContainer(project.slug)
         await docker.unpackVolume(project.slug, previous, copy.filePath)
         await docker.createContainer(project.slug, previous)

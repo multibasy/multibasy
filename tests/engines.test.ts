@@ -12,7 +12,7 @@ describe('engines', () => {
     expect(can({ engine: 'supabase' }, 'sql')).toBe(true)
     expect(can({ engine: 'pocketbase' }, 'sql')).toBe(false)
     expect(can({ engine: 'pocketbase' }, 'sleep')).toBe(true)
-    expect(listEngines().filter((e) => e.available).map((e) => e.id)).toEqual(['supabase'])
+    expect(listEngines().filter((e) => e.available).map((e) => e.id)).toEqual(['supabase', 'pocketbase'])
   })
 
   it('refuses a name it does not know', () => {
