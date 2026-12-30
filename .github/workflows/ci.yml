@@ -153,6 +153,34 @@ jobs:
         env:
           PG_TEST: "1"
 
+  account-capacity:
+    name: Account capacity limits against a real database
+    runs-on: ubuntu-latest
+    if: "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}"
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:ci-only@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npx prisma db push
+      - name: Run it
+        run: npx vitest run tests/account-capacity-real-db.test.ts
+        env:
+          ACCOUNT_CAPACITY_INTEGRATION: "1"
+
   official-clients:
     name: Official CLI and MCP server against the panel
     runs-on: ubuntu-latest

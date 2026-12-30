@@ -3,7 +3,6 @@
  * progress and the error. Held in memory: after a panel restart a row still marked `provisioning`
  * is reported as interrupted.
  */
-import { prisma } from './db'
 import { deployProject } from './project'
 
 interface Job {
@@ -16,15 +15,16 @@ const jobs = new Map<string, Job>()
 export async function startDeploy(projectId: string): Promise<void> {
   if (jobs.get(projectId)?.running) return
   jobs.set(projectId, { running: true, error: null })
-  await prisma.project.update({ where: { id: projectId }, data: { status: 'provisioning' } })
+  // guardedStart (inside deployProject) owns every status transition for this row: it claims
+  // `provisioning`, then settles the row to `active`, back to a dormant status, or `failed`,
+  // according to whether anything actually landed running (specs/018). This job only remembers
+  // the message a refusal or failure carries, for deployState to show; it writes no status itself.
   void deployProject(projectId)
     .then((result) => (result.success ? null : (result.error ?? 'The deploy failed.')))
     .catch((error) => (error instanceof Error ? error.message : String(error)))
-    .then(async (error) => {
+    .then((error) => {
       if (error === null) return void jobs.delete(projectId)
       jobs.set(projectId, { running: false, error })
-      // updateMany: the project may have been deleted meanwhile.
-      await prisma.project.updateMany({ where: { id: projectId }, data: { status: 'failed' } })
     })
     .catch((error) => console.error(`[deploy] ${projectId}: ${error instanceof Error ? error.message : error}`))
 }

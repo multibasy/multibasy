@@ -12,6 +12,8 @@ import { prisma } from '@/lib/db'
 import { hostInUse } from '@/lib/host-claims'
 import { getBackupsBasePath, getMode, getTraefikDynamicPath } from '@/lib/paths'
 import { withProjectLock } from '@/lib/project-lock'
+import { withinTotalLimit } from '@/lib/account-capacity'
+import { guardedStart } from '@/lib/start-guard'
 import { run } from '@/lib/shell'
 import { parentDomainOf } from '@/lib/parent-domain'
 import type { Engine, EngineProject } from '../types'
@@ -152,39 +154,65 @@ export const pocketbaseEngine: Engine = {
     const owner = await prisma.user.findUniqueOrThrow({ where: { id: input.ownerId }, select: { email: true } })
     const image = await docker.ensureImage(docker.DEFAULT_VERSION)
     // Two projects of one name must not share an address: the later one gets `name-2`.
-    const { project, label } = await withProjectLock('new-project', async () => {
-      const taken = (await prisma.project.findMany({ select: { slug: true } })).map((p) => p.slug.replace(/-\d+$/, ''))
-      const label = await freeLabel(input.name, taken, async (candidate) =>
-        hostInUse(`${candidate}.${baseDomain()}`, { id: '', slug: '' })
-      )
-      const project = await prisma.project.create({
-        data: {
-          name: input.name, slug: `${label}-${Date.now()}`, description: input.description, ownerId: input.ownerId,
-          organizationId: input.organizationId, engine: 'pocketbase', engineVersion: docker.DEFAULT_VERSION,
-          // The host is claimed with the row, so nothing else can take it while the project is made.
-          envVars: { create: { key: HOST_KEY, value: `${label}.${baseDomain()}` } },
-        },
-      })
-      return { project, label }
-    })
+    const madeRow = await withinTotalLimit(input.ownerId, () =>
+      withProjectLock('new-project', async () => {
+        const taken = (await prisma.project.findMany({ select: { slug: true } })).map((p) => p.slug.replace(/-\d+$/, ''))
+        const label = await freeLabel(input.name, taken, async (candidate) =>
+          hostInUse(`${candidate}.${baseDomain()}`, { id: '', slug: '' })
+        )
+        const project = await prisma.project.create({
+          data: {
+            name: input.name, slug: `${label}-${Date.now()}`, description: input.description, ownerId: input.ownerId,
+            organizationId: input.organizationId, engine: 'pocketbase', engineVersion: docker.DEFAULT_VERSION,
+            // Not active, or even provisioning, until its own first start claims a slot for it.
+            status: 'stopped',
+            // The host is claimed with the row, so nothing else can take it while the project is made.
+            envVars: { create: { key: HOST_KEY, value: `${label}.${baseDomain()}` } },
+          },
+        })
+        return { project, label }
+      }),
+    )
+    if (!madeRow.ok) throw new Error(madeRow.error)
+    const { project, label } = madeRow.result
     const host = `${label}.${baseDomain()}`
     const password = randomBytes(18).toString('base64url')
     const url = publicUrl(host, platform())
+    let startError: string | null = null
     try {
-      await docker.createStorage(project.slug)
-      await docker.bootstrap(project.slug, image, { accounts: [{ email: owner.email, password }], appName: input.name, appURL: url })
-      await docker.createContainer(project.slug, image)
-      await docker.startAndWait(project.slug)
-      await syncRoutes()
-      await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
-      await syncRouterFile(project, host)
+      const started = await guardedStart(
+        input.ownerId,
+        'pocketbase',
+        project.id,
+        async () => {
+          await docker.createStorage(project.slug)
+          await docker.bootstrap(project.slug, image, { accounts: [{ email: owner.email, password }], appName: input.name, appURL: url })
+          await docker.createContainer(project.slug, image)
+          await docker.startAndWait(project.slug)
+          await syncRoutes()
+          await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
+          await syncRouterFile(project, host)
+        },
+        async () => Boolean((await docker.containerState(project.slug))?.running),
+      )
+      if (!started.ok) startError = started.error
     } catch (error) {
+      startError = error instanceof Error ? error.message : String(error)
+    } finally {
+      // guardedStart only settles the row's status once `work` is done - after routesFile was
+      // last written from the row's status (specs/018), so the route it just wrote may still say
+      // paused even where the containers are in fact up (guardedStart marks it active anyway, on
+      // a failure that still landed). Refresh it either way, not only on the success path, or a
+      // database whose containers came up despite a later failure stays unreachable regardless.
+      await syncRoutes().catch((e) => console.error(`[pocketbase] route resync for ${project.slug}:`, e))
+    }
+    if (startError !== null) {
       // Nothing half-made is left behind.
       await docker.destroy(project.slug, platform()).catch((e) => console.error(`[pocketbase] cleanup of ${project.slug}:`, e))
       await rm(routerFile(project.slug), { force: true })
       await prisma.project.delete({ where: { id: project.id } }).catch(() => undefined)
       await syncRoutes()
-      throw error
+      throw new Error(startError)
     }
     return {
       project: { id: project.id, slug: project.slug, name: project.name },
@@ -197,10 +225,25 @@ export const pocketbaseEngine: Engine = {
   },
 
   async start(project) {
-    await prisma.project.update({ where: { id: project.id }, data: { status: 'active' } })
-    await syncRoutes()
-    await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
-    await docker.startAndWait(project.slug)
+    try {
+      const started = await guardedStart(
+        project.ownerId,
+        'pocketbase',
+        project.id,
+        async () => {
+          await syncRoutes()
+          await docker.ensureRouter(platform(), (await rows()).map((row) => row.slug))
+          await docker.startAndWait(project.slug)
+        },
+        async () => Boolean((await docker.containerState(project.slug))?.running),
+      )
+      if (!started.ok) throw new Error(started.error)
+    } finally {
+      // Same reason as create(): the route written during work() may still say paused, even where
+      // guardedStart settled the row active anyway because the containers came up despite a later
+      // failure. Resync either way, not only when the call as a whole came back ok.
+      await syncRoutes().catch((e) => console.error(`[pocketbase] route resync for ${project.slug}:`, e))
+    }
   },
 
   async stop(project) {

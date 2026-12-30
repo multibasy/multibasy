@@ -7,6 +7,8 @@ import { apiTokenErrorResponse, requirePlatformAccess } from '@/lib/api-tokens'
 import { prisma } from '@/lib/db'
 import { createProject } from '@/lib/project'
 import { liveStates } from '@/lib/engines/live'
+import { previewActiveSlot } from '@/lib/account-capacity'
+import { previewCapacity } from '@/lib/server-capacity'
 
 /** Every project on the platform, and creation of one — for a token, not a browser. */
 export async function GET(request: NextRequest) {
@@ -61,6 +63,14 @@ export async function POST(request: NextRequest) {
     const engine = requestedEngine(body.engine)
     if (engine === undefined) return NextResponse.json({ error: 'That kind of project cannot be created here' }, { status: 400 })
     if (engine) {
+      // Advisory only: the real check is inside engine.create's own guardedStart. PocketBase
+      // starts its container as part of create, so this is where a full server or an account
+      // already at its active limit must be caught, not left as a dead row.
+      const activePreview = await previewActiveSlot(actor.userId)
+      if (!activePreview.ok) return NextResponse.json({ error: activePreview.error }, { status: activePreview.status })
+      const capacityPreview = await previewCapacity(engine.id)
+      if (!capacityPreview.ok) return NextResponse.json({ error: capacityPreview.error }, { status: capacityPreview.status })
+
       const made = await createWith(engine, { name, ownerId: actor.userId, organizationId, description: body.description })
       await prisma.auditLog
         .create({
@@ -83,9 +93,10 @@ export async function POST(request: NextRequest) {
       enabledServices: body.enabledServices,
     })
     if (!created?.success || !created.project) {
+      const status = (created as { status?: 403 | 503 | 409 } | undefined)?.status ?? 500
       return NextResponse.json(
-        { error: 'Project creation failed', detail: created?.error ?? null },
-        { status: 500 }
+        { error: status === 500 ? 'Project creation failed' : created?.error, detail: created?.error ?? null },
+        { status }
       )
     }
     const project = created.project

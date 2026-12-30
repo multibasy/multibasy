@@ -1,4 +1,6 @@
 import { withProjectLock } from '@/lib/project-lock'
+import { guardedStart } from '@/lib/start-guard'
+import { withinTotalLimit } from '@/lib/account-capacity'
 import { promises as fs } from 'fs'
 import * as path from 'path'
 import { exec } from 'child_process'
@@ -226,21 +228,29 @@ export async function createProject(
     // Generate unique slug
     const timestamp = Date.now()
     // Two projects of one name must not share an address: the later one gets `name-2`.
-    const project = await withProjectLock('new-project', async () => {
-      const existing = await prisma.project.findMany({ select: { slug: true } })
-      const label = await freeAddressName(name.toLowerCase().replace(/[^a-z0-9]/g, '-'), existing.map((p) => p.slug))
-      const slug = `${label}-${timestamp}`
-      return prisma.project.create({
-        data: {
-          name,
-          slug,
-          description,
-          ownerId: userId,
-          organizationId: options.organizationId ?? null,
-          region: options.region ?? null,
-        },
-      })
-    })
+    const madeRow = await withinTotalLimit(userId, () =>
+      withProjectLock('new-project', async () => {
+        const existing = await prisma.project.findMany({ select: { slug: true } })
+        const label = await freeAddressName(name.toLowerCase().replace(/[^a-z0-9]/g, '-'), existing.map((p) => p.slug))
+        const slug = `${label}-${timestamp}`
+        return prisma.project.create({
+          data: {
+            name,
+            slug,
+            description,
+            ownerId: userId,
+            organizationId: options.organizationId ?? null,
+            region: options.region ?? null,
+            // Not active, or even provisioning, until its own first start claims a slot for it
+            // (guardedStart) — a row made ahead of deploying must not look like it is already
+            // running, to itself or to the account's active-slot count.
+            status: 'stopped',
+          },
+        })
+      }),
+    )
+    if (!madeRow.ok) return { success: false, error: madeRow.error, status: madeRow.status }
+    const project = madeRow.result
     const slug = project.slug
 
     // Create project directory
@@ -1014,8 +1024,50 @@ export function updateFunctionSecrets(...args: Parameters<typeof updateFunctionS
   return withProjectLock(args[0], () => updateFunctionSecretsLocked(...args)) as ReturnType<typeof updateFunctionSecretsLocked>
 }
 
+// The full-server guard and the account's active-slot limit both apply for as long as the real
+// start takes, not just until this call returns — deployProject is also run from a background job
+// (deploy-jobs.ts) that the caller does not wait for. The project itself is always excluded from
+// its own active count: a brand-new row is made `stopped` (see createProject), so this is what
+// actually claims its first slot, and a redeploy of an already-active database must not be
+// refused for counting itself.
+/** Whether the project's db container is actually up right now, independent of the row's own status. */
+async function dbContainerRunning(slug: string): Promise<boolean> {
+  try {
+    const { stdout } = await execAsync(`docker inspect -f "{{.State.Running}}" ${slug}-db`)
+    return stdout.trim() === 'true'
+  } catch {
+    return false
+  }
+}
+
+async function guardedProjectStart<T extends { success: boolean; error?: string }>(
+  projectId: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const project = await prisma.project.findUnique({ where: { id: projectId }, select: { ownerId: true, slug: true } })
+  if (!project) return { success: false, error: 'Project not found' } as T
+  try {
+    const guard = await guardedStart(
+      project.ownerId,
+      'supabase',
+      projectId,
+      async () => {
+        const result = await work()
+        // `work`'s own failure is a value, not a throw — guardedStart's after-the-fact check
+        // (is it actually running?) needs a throw to run at all, so this is where that happens.
+        if (!result.success) throw new Error(result.error ?? 'The start did not succeed')
+        return result
+      },
+      () => dbContainerRunning(project.slug),
+    )
+    return guard.ok ? guard.result : ({ success: false, error: guard.error, status: guard.status } as unknown as T)
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) } as T
+  }
+}
+
 export function deployProject(...args: Parameters<typeof deployProjectLocked>): ReturnType<typeof deployProjectLocked> {
-  return withProjectLock(args[0], () => deployProjectLocked(...args)) as ReturnType<typeof deployProjectLocked>
+  return guardedProjectStart(args[0], () => withProjectLock(args[0], () => deployProjectLocked(...args))) as ReturnType<typeof deployProjectLocked>
 }
 
 export function pauseProject(...args: Parameters<typeof pauseProjectLocked>): ReturnType<typeof pauseProjectLocked> {
@@ -1023,7 +1075,7 @@ export function pauseProject(...args: Parameters<typeof pauseProjectLocked>): Re
 }
 
 export function resumeProject(...args: Parameters<typeof resumeProjectLocked>): ReturnType<typeof resumeProjectLocked> {
-  return withProjectLock(args[0], () => resumeProjectLocked(...args)) as ReturnType<typeof resumeProjectLocked>
+  return guardedProjectStart(args[0], () => withProjectLock(args[0], () => resumeProjectLocked(...args))) as ReturnType<typeof resumeProjectLocked>
 }
 
 export function deleteProject(...args: Parameters<typeof deleteProjectLocked>): ReturnType<typeof deleteProjectLocked> {

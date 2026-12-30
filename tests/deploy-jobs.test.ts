@@ -1,8 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const db = vi.hoisted(() => ({ project: { update: vi.fn(), updateMany: vi.fn() } }))
 const deploy = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/db', () => ({ prisma: db }))
 vi.mock('@/lib/project', () => ({ deployProject: deploy }))
 
 import { deployState, startDeploy } from '@/lib/deploy-jobs'
@@ -18,7 +16,8 @@ describe('a background deploy', () => {
     expect(deployState('p1', 'provisioning')).toEqual({ running: true, error: null })
     await settled()
     expect(deployState('p1', 'failed')).toEqual({ running: false, error: 'image not found' })
-    expect(db.project.updateMany).toHaveBeenCalledWith({ where: { id: 'p1' }, data: { status: 'failed' } })
+    // guardedStart, inside deployProject, owns the row's status now - this job only remembers
+    // the message, and writes no status of its own (specs/018, second review round).
 
     await startDeploy('p1')
     await settled()

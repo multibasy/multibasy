@@ -92,8 +92,25 @@ describe.skipIf(!wanted)('PocketBase engine on real Docker', async () => {
     await engine.stop(await row())
     expect(await engine.status(await row())).toBe('paused')
     expect((await call(host, '/api/health')).status).toBe(503)
+
+    // A resume that fails: the row goes back to paused, not stuck on provisioning, and the
+    // container stays down - so the slot it would have claimed is freed, not held (specs/018).
+    fault.starts = 1
+    await expect(engine.start(await row())).rejects.toThrow('made to fail')
+    expect((await row()).status).toBe('paused')
+    expect((await run('docker', ['inspect', '-f', '{{.State.Running}}', `${slug}-pb`])).stdout.trim()).toBe('false')
+
     await engine.start(await row())
     expect(await engine.status(await row())).toBe('running')
+
+    // A redeploy refused by the full-server guard touches nothing: the row stays active, and the
+    // database everyone is already using keeps running right through the refusal.
+    const { writeCapacityFloors } = await import('../src/lib/server-capacity')
+    await writeCapacityFloors({ memoryFloorGb: 999_999, diskFloorGb: 0 })
+    await expect(engine.start(await row())).rejects.toThrow(/memory/i)
+    expect((await row()).status).toBe('active')
+    expect((await call(host, '/api/health')).status).toBe(200)
+    await writeCapacityFloors({ memoryFloorGb: 6, diskFloorGb: 100 })
 
     const { backupId } = await engine.backup(await row())
     token = await signIn()
