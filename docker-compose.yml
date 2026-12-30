@@ -110,7 +110,7 @@ services:
       start_period: 20s
     volumes:
       - secrets-imgproxy:/secrets:ro
-      - master_files:/var/lib/storage
+      - /data/system/storage:/var/lib/storage
     entrypoint: ["/bin/sh", "/secrets/run.sh"]
     command: ["imgproxy"]
 
@@ -131,7 +131,7 @@ services:
       start_period: 20s
     volumes:
       - secrets-storage:/secrets:ro
-      - master_files:/var/lib/storage
+      - /data/system/storage:/var/lib/storage
     entrypoint: ["/bin/sh", "/secrets/run.sh"]
     command: ["docker-entrypoint.sh", "node", "dist/start/server.js"]
 
@@ -298,7 +298,6 @@ volumes:
   postgres_data:
   master_data:
   master_config:
-  master_files:
   secrets-db:
   secrets-gateway:
   secrets-auth:

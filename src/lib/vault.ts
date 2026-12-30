@@ -17,6 +17,8 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import { prisma } from './db'
+import { masterStudioUrl } from './master'
+import { masterContainer } from './master-containers'
 import { getBackupsBasePath, getCoreBasePath, getProjectsBasePath } from './paths'
 import { must, run } from './shell'
 
@@ -98,12 +100,12 @@ async function vaultKey(keyFile: string): Promise<string> {
   return (await fs.readFile(keyFile, 'utf8')).trim()
 }
 
-async function dumpProjectDatabase(slug: string, directory: string): Promise<void> {
-  const container = `${slug}-db`
+/** A physical copy of a Supabase database, and the keys that decrypt what it keeps encrypted. */
+async function dumpDatabase(container: string, label: string, directory: string): Promise<void> {
   await fs.mkdir(directory, { recursive: true, mode: 0o700 })
   // A physical copy is a replication connection. The rule is local-only; the file lives in the
   // container layer, so it is re-added after a recreate. A reload, never a restart.
-  await must(`replication rule for ${slug}`, 'docker', [
+  await must(`replication rule for ${label}`, 'docker', [
     'exec',
     container,
     'sh',
@@ -113,21 +115,38 @@ async function dumpProjectDatabase(slug: string, directory: string): Promise<voi
       'psql -U supabase_admin -d postgres -qc "select pg_reload_conf()" >/dev/null && sleep 1; }',
   ])
   await must(
-    `database copy of ${slug}`,
+    `database copy of ${label}`,
     'docker',
     ['exec', container, 'pg_basebackup', '-U', 'supabase_admin', '-D', '-', '-Ft', '-X', 'fetch', '-c', 'fast'],
     { stdoutFile: path.join(directory, 'base.tar') }
   )
   await must(
-    `database keys of ${slug}`,
+    `database keys of ${label}`,
     'docker',
     ['exec', container, 'tar', '-C', '/etc/postgresql-custom', '-cf', '-', '.'],
     { stdoutFile: path.join(directory, 'db-config.tar') }
   )
 }
 
-async function dumpPanel(directory: string): Promise<void> {
-  await fs.mkdir(directory, { recursive: true, mode: 0o700 })
+/**
+ * The master database: the whole cluster as a physical copy, the panel's own schema and the roles
+ * as dumps beside it, and the stack's secrets. Taken inside its container, whose tools match it.
+ */
+async function dumpMaster(directory: string): Promise<void> {
+  const container = await masterContainer('db')
+  await dumpDatabase(container, 'the master database', directory)
+  await must('panel database dump', 'docker', ['exec', container, 'pg_dump', '-U', 'supabase_admin', '-d', 'postgres', '-Fc', '-n', 'multibasy'], {
+    stdoutFile: path.join(directory, 'panel.dump'),
+  })
+  await must('panel roles dump', 'docker', ['exec', container, 'pg_dumpall', '-U', 'supabase_admin', '--roles-only'], {
+    stdoutFile: path.join(directory, 'roles.sql'),
+  })
+  const secrets = path.join(path.dirname(getBackupsBasePath()), 'system', 'secrets.json')
+  await fs.copyFile(secrets, path.join(directory, 'system-secrets.json'))
+}
+
+/** The panel database of an installation without the master stack, over the network. */
+async function dumpPlainDatabase(directory: string): Promise<void> {
   const url = new URL(process.env.DATABASE_URL ?? '')
   await must(
     'panel database dump',
@@ -148,6 +167,11 @@ async function dumpPanel(directory: string): Promise<void> {
       stdoutFile: path.join(directory, 'roles.sql'),
     }
   )
+}
+
+async function dumpPanel(directory: string): Promise<void> {
+  await fs.mkdir(directory, { recursive: true, mode: 0o700 })
+  await (masterStudioUrl() ? dumpMaster(directory) : dumpPlainDatabase(directory))
   const secrets = PANEL_SECRET_NAMES.filter((name) => process.env[name]).map(
     (name) => `${name}=${process.env[name]}`
   )
@@ -263,7 +287,7 @@ async function snapshot(projects: { slug: string }[]): Promise<VaultRun> {
       }
       running.push(slug)
       try {
-        await dumpProjectDatabase(slug, path.join(paths.staging, 'projects', slug))
+        await dumpDatabase(`${slug}-db`, slug, path.join(paths.staging, 'projects', slug))
         copied.push(slug)
       } catch (error) {
         failed.push({ slug, error: error instanceof Error ? error.message : String(error) })
@@ -279,6 +303,11 @@ async function snapshot(projects: { slug: string }[]): Promise<VaultRun> {
     const core = path.join(getCoreBasePath(), 'docker')
     const extra: string[] = await fs.access(core).then(() => [core], () => [])
     extra.push(...(await newestArchives()))
+    if (masterStudioUrl()) {
+      // The master's Storage files; absent until something was uploaded.
+      const files = path.join(paths.data, 'system', 'storage')
+      if (await fs.stat(files).catch(() => null)) extra.push(files)
+    }
     const output = await must(
       'snapshot',
       'restic',

@@ -32,8 +32,9 @@ describe('the master database in the system view', () => {
   })
 
   // It has no row in `projects`, so the routes that delete, pause, rename or idle projects cannot
-  // reach it. This keeps it that way: the code that knows of it only shows it and opens its Studio.
-  it('is known only to code that shows it or opens its Studio', () => {
+  // reach it. This keeps it that way: the code that knows of it only shows it, opens its Studio and
+  // copies it to the vault.
+  it('is known only to code that shows it, opens its Studio or backs it up', () => {
     const known = sources('src').filter((file) => /from '(@\/lib|\.)\/master(-health)?'/.test(readFileSync(file, 'utf8')))
     expect(known.sort()).toEqual([
       'src/app/api/studio-auth/finish/route.ts',
@@ -42,6 +43,7 @@ describe('the master database in the system view', () => {
       'src/components/master-database-card.tsx',
       'src/lib/studio-access.ts',
       'src/lib/traefik.ts',
+      'src/lib/vault.ts',
     ])
   })
 })

@@ -146,7 +146,7 @@ passthrough_environment=$(sed -nE "s/^($PASSTHROUGH)=.*/      \\1: \\\${\\1}/p" 
 # script defines its own, and compose would ask for that block's variables even unused.
 awk '/^  panel:/ { skip = 1 } /^[a-z]/ { skip = 0 } !skip' "$SOURCE_DIR/docker-compose.yml" >"$DATA_DIR/master-compose.yml"
 MASTER_SERVICES='db auth rest imgproxy storage meta realtime functions studio system-gateway'
-MASTER_VOLUMES='master_data master_config master_files secrets-db secrets-gateway secrets-auth secrets-rest secrets-realtime secrets-storage secrets-imgproxy secrets-functions secrets-meta secrets-studio secrets-panel'
+MASTER_VOLUMES='master_data master_config secrets-db secrets-gateway secrets-auth secrets-rest secrets-realtime secrets-storage secrets-imgproxy secrets-functions secrets-meta secrets-studio secrets-panel'
 master_services=$(for name in $MASTER_SERVICES; do
     printf '\n  %s:\n    extends: { file: master-compose.yml, service: %s }\n' "$name" "$name"
 done)
