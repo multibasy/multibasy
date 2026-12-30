@@ -12,7 +12,7 @@ on:
 
 env:
   REGISTRY: docker.io
-  IMAGE_NAME: webboxes/supabase-multitenant
+  IMAGE_NAME: webboxes/multibasy
 
 jobs:
   validate:
