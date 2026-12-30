@@ -7,6 +7,7 @@
  *
  * A control table in `public` shows that each way in does answer, so that "nothing" means refused.
  * The control table is made and removed again; one row is written to the panel's settings and removed.
+ * GraphQL is switched on for the run if it is off, so that the check holds when somebody enables it.
  */
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -72,6 +73,8 @@ async function main() {
   const prisma = new PrismaClient()
   const marker = `closed-check-${randomUUID()}`
 
+  const [{ had }] = await sql(`select exists(select 1 from pg_extension where extname = 'pg_graphql') as had`)
+  if (!had) await sql('create extension pg_graphql')
   await sql(`drop table if exists public.closed_control; create table public.closed_control (id serial primary key, note text);
     grant select on public.closed_control to anon, authenticated, service_role;
     alter publication supabase_realtime add table public.closed_control; notify pgrst, 'reload schema';`)
@@ -108,6 +111,7 @@ async function main() {
   } finally {
     await prisma.panelSettings.deleteMany({ where: { key: { startsWith: marker } } })
     await sql('drop table if exists public.closed_control')
+    if (!had) await sql('drop extension pg_graphql')
     await prisma.$disconnect()
   }
   console.log(failed.length ? `FAILED: ${failed.length}` : 'closed: nothing of the panel is reachable with any key')
