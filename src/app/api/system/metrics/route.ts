@@ -29,44 +29,22 @@ interface SystemMetrics {
     hostname: string
 }
 
-// Get CPU usage percentage
+/** Busy share of all cores over a short moment. */
 async function getCpuUsage(): Promise<{ usage: number; cores: number }> {
-    const cores = os.cpus().length
-
-    try {
-        // Cross-platform CPU usage calculation
-        if (process.platform === 'linux' || process.platform === 'darwin') {
-            const { stdout } = await execAsync("top -l 1 -n 0 | grep 'CPU usage' || mpstat 1 1 | tail -1 | awk '{print 100 - $NF}'")
-
-            // macOS format: CPU usage: X% user, Y% sys, Z% idle
-            const match = stdout.match(/(\d+\.?\d*)% idle/) || stdout.match(/^(\d+\.?\d*)/)
-            if (match) {
-                const idle = parseFloat(match[1])
-                return { usage: Math.round(100 - idle), cores }
-            }
-        }
-
-        // Fallback: calculate from os module (less accurate but always works)
-        const cpus = os.cpus()
-        let totalIdle = 0
-        let totalTick = 0
-
-        for (const cpu of cpus) {
-            for (const type in cpu.times) {
-                totalTick += cpu.times[type as keyof typeof cpu.times]
-            }
-            totalIdle += cpu.times.idle
-        }
-
-        const idle = totalIdle / cpus.length
-        const total = totalTick / cpus.length
-        const usage = Math.round(100 - (idle / total) * 100)
-
-        return { usage: Math.max(0, Math.min(100, usage)), cores }
-    } catch {
-        // Return a simulated value if we can't get real data
-        return { usage: Math.floor(Math.random() * 30) + 10, cores }
-    }
+    const sample = () => os.cpus().map((cpu) => ({
+        idle: cpu.times.idle,
+        total: Object.values(cpu.times).reduce((sum, time) => sum + time, 0),
+    }))
+    const before = sample()
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    let idle = 0
+    let total = 0
+    sample().forEach((cpu, i) => {
+        idle += cpu.idle - before[i].idle
+        total += cpu.total - before[i].total
+    })
+    const usage = total > 0 ? Math.round(100 - (idle / total) * 100) : 0
+    return { usage: Math.max(0, Math.min(100, usage)), cores: before.length }
 }
 
 // Get memory usage
