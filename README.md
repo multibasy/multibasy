@@ -27,8 +27,8 @@ The script installs Docker if it is missing, builds the panel from your clone, g
 | Tested on | Ubuntu 24.04, 4 CPUs, 4 GB RAM |
 |---|---|
 | Install time | about 4 minutes, plus under a minute if Docker is missing |
-| Memory with one project of each kind | 1.5 GB |
-| Disk with one project of each kind | 14 GB including the system |
+| Memory of the platform itself, no projects | 0.9 to 1.3 GB |
+| Disk with one project of each kind | about 22 GB including the system (14 GB measured before 0.2.0, plus 8 GB of images) |
 
 Without a domain the panel is at `https://panel.<server address>.sslip.io`. For your own domain and other settings see [self-hosting](docs/SELF-HOSTING.md).
 

@@ -4,7 +4,7 @@ Install MultiBasy on your own Linux server with one script.
 
 ## What you need
 
-A Linux server with ports 80 and 443 free and reachable. We tested Ubuntu 24.04 with 4 CPUs and 4 GB RAM. Plan 20 GB of free disk or more.
+A Linux server with ports 80 and 443 free and reachable. We tested Ubuntu 24.04 with 4 CPUs and 4 GB RAM. Plan 30 GB of free disk or more.
 
 ## Install
 
@@ -43,6 +43,9 @@ Containers for the panel, its database, Traefik and the shared gateway. Everythi
 By default every copy stays on the server, so copy `/data`, including `/data/install.env`, to another machine. The panel can instead keep its encrypted vault elsewhere (`BACKUP_VAULT_REPOSITORY`); we have tried that only against a test S3 server. See [backups](backups.md).
 
 ## Upgrade
+
+From 0.1.x to 0.2.0 the panel moves its data into the master database by itself; read
+[master-database.md](master-database.md) first.
 
 ```bash
 cd multibasy && git pull && sudo ./install.sh
