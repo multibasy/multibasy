@@ -147,6 +147,22 @@ export async function sendSignupMail(input: {
   })
 }
 
+export async function sendWaitingAccountsMail(input: {
+  to: string
+  waiting: number
+  adminUrl: string
+  env?: Record<string, string | undefined>
+}): Promise<SentMail> {
+  const line = input.waiting === 1 ? '1 account is waiting for your approval.' : `${input.waiting} accounts are waiting for your approval.`
+  return sendPanelMail({
+    to: input.to,
+    subject: line,
+    text: [line, '', `Approve or decline: ${input.adminUrl}`].join('\n'),
+    html: wrap(`<p>${line}</p><p><a href="${escapeHtml(input.adminUrl)}">Approve or decline</a></p>`),
+    env: input.env,
+  })
+}
+
 export async function sendPasswordResetMail(input: {
   to: string
   resetUrl: string

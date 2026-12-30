@@ -14,6 +14,7 @@ import {
   hasTrustedInvitation,
   readRegistration,
   takeOverUnproven,
+  tellOwnerAboutWaiting,
 } from '@/lib/registration'
 import type { Adapter, AdapterAccount, AdapterUser } from 'next-auth/adapters'
 import { SESSION_COOKIE_NAME } from '@/lib/session-cookie'
@@ -172,6 +173,10 @@ export const authConfig: NextAuthConfig = {
     },
   },
   events: {
+    async createUser({ user }) {
+      const made = user.id ? await prisma.user.findUnique({ where: { id: user.id }, select: { approval: true } }) : null
+      if (made?.approval === 'pending') void tellOwnerAboutWaiting()
+    },
     async linkAccount({ user, account }) {
       // The gate let Google in only with a verified address.
       if (account.provider !== 'google' || !user.id) return

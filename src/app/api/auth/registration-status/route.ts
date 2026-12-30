@@ -21,7 +21,7 @@ export async function GET() {
             emailSignup: userCount > 0 && (await emailSignupOffered()),
             message: userCount === 0
                 ? 'Welcome! Create your admin account to get started.'
-                : 'Registration is closed. Contact an administrator to request access.',
+                : 'Open the invitation link you were sent, or ask an organization admin for one.',
         })
     } catch (error) {
         console.error('Registration status check error:', error)

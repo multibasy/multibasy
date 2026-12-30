@@ -99,7 +99,7 @@ export default async function AdminPage() {
         <section>
           <h1 className="text-xl font-semibold">Platform</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Everything below is unscoped — this is the only place that is true.
+            Everything below is unscoped: this is the only place that is true.
           </p>
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {stat('Accounts', users.length, `${users.filter((u) => u.disabled).length} disabled`)}

@@ -100,6 +100,7 @@ check('an invited person gets in with Google', Boolean(r.user?.id) && row('invit
 
 // --- anyone, after approval ---
 await setMode('approval')
+const toOwner = () => stand.mails.filter((m) => /waiting for your approval/.test(m)).length
 const waiting = client()
 r = await waiting.google(person('wait@test.example'))
 check('approval: the account exists and waits', r.user?.waiting === 'pending' && !r.user.id && row('wait@test.example').startsWith('pending'), JSON.stringify(r.user))
@@ -118,6 +119,8 @@ for (const [path, options] of [
 }
 r = await waiting.api('/api/studio-auth/start?slug=anything&state=x')
 check('waiting account: no Studio', r.status === 307, String(r.status))
+await new Promise((done) => setTimeout(done, 1500))
+check('the owner gets a mail about it', toOwner() === 1, String(toOwner()))
 const list = (await owner.api('/api/admin/registration')).body.waiting
 const id = list.find((u) => u.email === 'wait@test.example')?.id
 check('the owner sees the waiting account', Boolean(id))
@@ -151,6 +154,7 @@ check('two sign-ups at once make one account', count('twice@test.example') === 1
 
 sql(`update users set disabled=true where email='wait@test.example'`)
 r = await client().google(person('wait@test.example'))
+check('at most one such mail an hour', toOwner() === 1, String(toOwner()))
 check('a disabled account stays out', !r.user?.id && (await waiting.api('/api/projects')).status === 401)
 
 // --- address and password ---

@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 
 import { auth } from '@/auth'
 import { BrandLogo } from '@/components/brand'
-import { SignOutButton } from './sign-out-button'
+import { WaitingActions } from './sign-out-button'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Waiting for approval' }
@@ -22,10 +22,10 @@ export default async function WaitingPage() {
       <p className="mt-2 max-w-sm text-sm text-muted-foreground">
         {declined
           ? 'Ask the owner of this panel if you think this is a mistake.'
-          : 'The owner of this panel has to approve it. Sign in again after that.'}
+          : 'The owner of this panel has to approve it. This page moves on by itself once they do.'}
       </p>
       <p className="mt-1 text-sm text-muted-foreground">{session.user.email}</p>
-      <SignOutButton />
+      <WaitingActions waiting={!declined} />
     </div>
   )
 }

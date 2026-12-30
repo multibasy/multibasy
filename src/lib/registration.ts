@@ -1,4 +1,5 @@
 import { prisma } from './db'
+import { panelMailConfigured, sendWaitingAccountsMail } from './panel-mail'
 import { slugify } from './slug'
 import { revokeByUser } from './studio-session'
 
@@ -105,7 +106,30 @@ export async function takeOverUnproven(userId: string, keepPassword: boolean): P
     prisma.session.deleteMany({ where: { userId } }),
   ])
   revokeByUser(userId)
+  if (start.approval === 'pending') void tellOwnerAboutWaiting()
   if (start.approval === 'approved' && start.projectLimit !== null) await giveOwnOrganization({ id: userId, email: user.email })
+}
+
+const NOTIFIED_KEY = 'registrationNotifiedAt'
+
+/** A mail to the panel owner when somebody waits, at most one an hour. Never blocks a sign-up. */
+export async function tellOwnerAboutWaiting(): Promise<void> {
+  try {
+    if (!panelMailConfigured()) return
+    const last = await prisma.panelSettings.findMany({ where: { key: NOTIFIED_KEY } })
+    if (last[0] && Date.now() - Date.parse(last[0].value) < 60 * 60 * 1000) return
+    const [owner, waiting] = await Promise.all([
+      prisma.user.findFirst({ where: { role: 'owner', disabled: false }, select: { email: true } }),
+      prisma.user.count({ where: { approval: 'pending' } }),
+    ])
+    if (!owner || !waiting) return
+    const value = new Date().toISOString()
+    await prisma.panelSettings.upsert({ where: { key: NOTIFIED_KEY }, create: { key: NOTIFIED_KEY, value }, update: { value } })
+    const origin = (process.env.AUTH_URL ?? '').replace(/\/+$/, '')
+    await sendWaitingAccountsMail({ to: owner.email, waiting, adminUrl: `${origin}/admin` })
+  } catch (error) {
+    console.warn('Could not tell the panel owner about a waiting account:', error instanceof Error ? error.message : error)
+  }
 }
 
 export const signupIdentifier = (userId: string) => `signup:${userId}`

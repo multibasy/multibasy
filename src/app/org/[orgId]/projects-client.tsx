@@ -277,7 +277,7 @@ export function OrgProjects({
           <aside>
             <div>
               <p className="text-sm font-medium text-foreground">This organization</p>
-              <p className="text-xs text-muted-foreground">Live counts, no quotas — it runs on your own host</p>
+              <p className="text-xs text-muted-foreground">Live counts, no quotas: it runs on your own host</p>
             </div>
             <ul className="mt-5 space-y-3">
               {[

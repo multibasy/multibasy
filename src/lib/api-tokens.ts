@@ -106,6 +106,9 @@ export async function resolvePlatformActor(request: Request): Promise<PlatformAc
       ? await prisma.user.findUnique({ where: { id: record.createdById } })
       : null
     if (!creator) throw new ApiTokenError('The account that minted this token no longer exists', 403)
+    if (creator.disabled || creator.approval !== 'approved') {
+      throw new ApiTokenError('The account that minted this token is disabled', 403)
+    }
     // Re-read the role every time: a token must not outlive the authority that justified it.
     if (!isSystemAdmin(creator.role)) {
       throw new ApiTokenError('The account that minted this token is no longer a system administrator', 403)

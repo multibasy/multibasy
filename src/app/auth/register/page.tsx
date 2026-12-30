@@ -152,7 +152,7 @@ export default function RegisterPage() {
                 className="object-contain"
               />
             </div>
-            <CardTitle className="text-2xl text-center">Registration Closed</CardTitle>
+            <CardTitle className="text-2xl text-center">You need an invitation</CardTitle>
             <CardDescription className="text-center">
               {statusMessage}
             </CardDescription>
@@ -161,8 +161,7 @@ export default function RegisterPage() {
             <div className="space-y-4">
               <div className="text-center text-sm text-muted-foreground">
                 <p className="mb-4">
-                  New user registration is not available at this time.
-                  MultiBasy requires an administrator to create new accounts.
+                  New accounts here are by invitation only. If you already have an account, sign in.
                 </p>
               </div>
               <Link href="/auth/login" className="block">
