@@ -1,3 +1,5 @@
+import { MASTER_SLUG, masterStudioHost } from './master'
+import { routerTls } from './router-tls'
 import { promises as fs } from 'fs'
 import * as path from 'path'
 
@@ -385,6 +387,32 @@ export async function ensurePanelFileRoute(): Promise<string | null> {
         permanent: false
 `
     : ''
+  // The master database's Studio has a host of its own, like a project's; the panel guards it.
+  const studio = masterStudioHost()
+  const studioHeader = 'multibasy-system-studio-hdr'
+  const studioRouter = studio
+    ? `    ${name}-master-studio-http:
+      rule: Host(\`${studio}\`)
+      entryPoints: [http]
+      service: ${name}
+      middlewares: [${name}-redirect]
+      priority: 200
+    ${name}-master-studio:
+      rule: Host(\`${studio}\`)
+      entryPoints: [https]
+      service: ${name}
+      middlewares: [${studioHeader}]
+      tls: ${routerTls(studio)}
+      priority: 200
+`
+    : ''
+  const studioMiddleware = studio
+    ? `    ${studioHeader}:
+      headers:
+        customRequestHeaders:
+          X-Studio-Gateway: "/gateway/studio/${MASTER_SLUG}"
+`
+    : ''
   const config = `# Auto-generated: the panel's own host via the stable \`panel\` alias (#108)
 # Priority above the Docker-provider route so a recreated container needs no re-discovery.
 http:
@@ -402,8 +430,8 @@ http:
       tls:
         certResolver: letsencrypt
       priority: 200
-${aliasRouter}  middlewares:
-${aliasRedirect}    ${name}-redirect:
+${aliasRouter}${studioRouter}  middlewares:
+${aliasRedirect}${studioMiddleware}    ${name}-redirect:
       redirectScheme:
         scheme: https
         permanent: true

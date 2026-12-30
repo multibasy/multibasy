@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- 0.2.0: the panel keeps its data in a full Supabase of its own, see `docs/releases/0.2.0.md`.
+
 ### Added
 - **ADR-0003: shared infrastructure plane, per-tenant databases.** The platform is stood up
   **once** — one gateway, one pooler, one dashboard, one imgproxy — and a new project adds only a

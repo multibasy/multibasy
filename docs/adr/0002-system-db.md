@@ -1,55 +1,36 @@
-# ADR-0002 - System DB topology: `supabase-multitenant-system-main-db`
+# ADR-0002 - The master database is Supabase
 
-- **Status:** Proposed (needs owner sign-off - flagged in issue #69)
-- **Date:** 2026-09-10
-- **Issue:** #69
-
-## Context
-
-On first init, supabase-multitenant must create a **default system database** that manages
-the panel's own ADMIN, settings and users - *"a DB of all future DBs"*, containing metadata
-about every other database so the panel can render an admin overview.
-
-The panel already has a Postgres control-plane database accessed through Prisma
-(`users`, `sessions`, `projects`, `env_vars`, …). The question is how the new
-`supabase-multitenant-system-main-db` relates to it.
-
-## Options
-
-**A. The control-plane DB *is* the system DB.**
-Rename/brand the existing Prisma database `supabase-multitenant-system-main-db` and add a
-`managed_databases` registry table. Nothing new to run.
-
-**B. Provision a *separate* Supabase project** named `supabase-multitenant-system-main-db`
-through the panel's own project pipeline (dogfooding), and point the control plane at it.
-Most faithful to "it creates a default supabaseDB", but the panel would depend on a stack it
-manages (bootstrap ordering, and the panel cannot manage itself if that stack is down).
-
-**C. Control plane stays in the Prisma database; a registry table is *mirrored* into a
-provisioned system DB** so the system DB is a real, queryable Supabase for the admin
-overview - but the panel's own auth/settings never depend on it being up.
+- **Status:** Accepted (owner's decision, 2026-12-30). Replaces the proposal of 2026-09-10.
+- **Plan:** `specs/005-system-db-and-registry/`
 
 ## Decision
 
-**Phase 1 → A.** The Prisma control-plane database is branded
-`supabase-multitenant-system-main-db`, gains a `managed_databases` registry, and holds
-admin/settings/users. Credentials for it are generated on first init and stored in
-a private folder outside the repository (issue #26).
+The database that manages the platform (organizations, projects, users of all tenants, settings,
+audit) is Supabase itself. The owner's words: "the master DB must be supabase itself that manages
+the platform (holds orgs, projects, multitenant users, all data)".
 
-**Phase 2 → C** (after M5) when the admin overview wants live health/size per database.
+It is one system stack, `multibasy-system`, with all the services a Supabase project runs
+(database, gateway, Auth, REST, Storage, Realtime, functions, meta, Studio). The owner's word on
+2026-12-30: "full". It is started by the compose file or `install.sh` before the panel and is not a
+project made by the panel's project pipeline: the panel must never need to start or repair
+something it needs in order to start. The panel's Prisma uses its Postgres directly, so there is
+one source of truth and no mirror.
 
-**B is explicitly rejected**: a panel that cannot start unless a stack it manages is healthy
-is a self-hosting foot-gun (this exact class already bit us - the `coolify-db` DNS collision
-and the `/data` bind-mount bug).
+Full does not mean open: the panel's tables are in a schema that no API key can reach, and the
+stack's gateway has no public address.
+
+Stage 1 (0.2.0): the full stack is the master and sign-in stays Auth.js. Stage 2 (own spec): panel
+users move to Supabase Auth.
 
 ## Consequences
 
-- No bootstrap ordering hazard; the panel starts with only its own Postgres.
-- "System DB" is real for auth/settings/users immediately; "DB of all DBs" arrives with the
-  registry (M3) and the live mirror (M5).
-- Slight naming nuance to document: the system DB is our control plane, not a managed tenant.
+- The `postgres:16-alpine` database stays in 0.2.0, unchanged: the new panel copies it into the master
+  database itself, and runs on it if that fails. It goes away in a later release.
+- The row-level security files in `prisma/rls` were applied by hand to the first installation and
+  nothing uses them; they are not carried into the master database.
+- Every installation carries the full set of images and services, also one that only runs
+  PocketBase.
+- The master project cannot be deleted, paused, renamed or put to sleep from the panel. Its Studio
+  opens only for the platform owner.
 
-## Acceptance
-
-- Owner confirms A→C.
-- M3 implements the registry and first-init credential generation per this ADR.
+The earlier options (keep plain Postgres and mirror a registry) are superseded.

@@ -21,7 +21,8 @@ import {
   projectsDueForBackup,
 } from '@/lib/backup-scheduler'
 import { lastVaultRun, runVault, shipWal } from '@/lib/vault'
-import { ensureReceiver, pitrProjects, pruneWal } from '@/lib/wal'
+import { enablePitr, ensureReceiver, pitrProjects, pruneWal } from '@/lib/wal'
+import { MASTER_SLUG, masterStudioUrl } from '@/lib/master'
 
 let started = false
 let running = false
@@ -29,6 +30,10 @@ const lastFailed = new Map<string, number>()
 
 /** Keep the log streams of point-in-time projects alive and ship what they collected. */
 async function walPass(): Promise<void> {
+  // The master database always has point-in-time recovery: there is no switch to turn it off.
+  if (masterStudioUrl() && !(await pitrProjects()).includes(MASTER_SLUG)) {
+    await enablePitr(MASTER_SLUG).catch((error) => console.error(`[pitr] ${MASTER_SLUG}: ${error}`))
+  }
   const slugs = await pitrProjects()
   if (slugs.length === 0) return
   for (const slug of slugs) {

@@ -102,6 +102,19 @@ fi
 INTERNAL_ADDRESS=${INTERNAL_ADDRESS:-10.0.2.1}
 INTERNAL_SUBNET=${INTERNAL_ADDRESS%.*}.0/24
 
+# A release with another database image copies the master database aside before it starts. Without
+# room for that, stop here, where the installed release is still running and nothing was changed.
+last_image=$(cat "$DATA_DIR/system/upgrade/db-image" 2>/dev/null || true)
+if [ -n "$last_image" ] && [ "$last_image" != "$(cat "$SOURCE_DIR/system/db-image")" ]; then
+    volume=$(docker volume inspect -f '{{.Mountpoint}}' supabase-multitenant_master_data 2>/dev/null || true)
+    if [ -n "$volume" ]; then
+        need=$(du -sk "$volume" | awk '{ print $1 }')
+        free=$(df -Pk "$DATA_DIR/system" | awk 'NR == 2 { print $4 }')
+        [ "$free" -gt $((need * 2 + 1048576)) ] ||
+            fail "not enough free space to copy the database before this upgrade; the installed release keeps running, nothing was changed"
+    fi
+fi
+
 say "Building the panel from $SOURCE_DIR (a few minutes the first time)..."
 docker build -q -t "$IMAGE" "$SOURCE_DIR" >/dev/null
 
@@ -132,6 +145,17 @@ email_flag=
 # The optional settings present in the settings file, named for the panel.
 passthrough_environment=$(sed -nE "s/^($PASSTHROUGH)=.*/      \\1: \\\${\\1}/p" "$ENV_FILE")
 
+# The master database stack is the one in the repository's compose file, kept beside the generated
+# one so that compose commands go on working if the clone is removed. Its panel and old database
+# are left out: this script defines its own, and compose would ask for their variables even unused.
+awk '/^  [a-z]/ { skip = /^  (db|panel):/ } /^[a-z]/ { skip = 0 } !skip' "$SOURCE_DIR/docker-compose.yml" >"$DATA_DIR/master-compose.yml"
+MASTER_SERVICES='master-db auth rest imgproxy storage meta realtime functions studio system-gateway'
+MASTER_VOLUMES='master_data master_config secrets-db secrets-gateway secrets-auth secrets-rest secrets-realtime secrets-storage secrets-imgproxy secrets-functions secrets-meta secrets-studio secrets-panel'
+master_services=$(for name in $MASTER_SERVICES; do
+    printf '\n  %s:\n    extends: { file: master-compose.yml, service: %s }\n' "$name" "$name"
+done)
+master_volumes=$(for name in $MASTER_VOLUMES; do printf '  %s:\n' "$name"; done)
+
 # The secrets stay in the settings file; the compose file only names them.
 cat >"$DATA_DIR/docker-compose.yml" <<EOF
 name: supabase-multitenant
@@ -139,6 +163,10 @@ name: supabase-multitenant
 networks:
   default:
     name: $NETWORK
+  master:
+
+volumes:
+$master_volumes
 
 services:
   traefik:
@@ -158,6 +186,13 @@ services:
       - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=http
 $email_flag
 
+  system-init:
+    extends: { file: master-compose.yml, service: system-init }
+    image: $IMAGE
+    pull_policy: never
+$master_services
+
+  # The panel's database before 0.2.0: an upgrade copies it into the master database.
   postgres:
     container_name: supabase-multitenant-postgres
     image: postgres:16-alpine
@@ -178,6 +213,7 @@ $email_flag
     image: webboxes/supabase-multitenant:local
     pull_policy: never
     restart: unless-stopped
+    networks: [default, master]
     depends_on:
       postgres: { condition: service_healthy }
     environment:
@@ -198,6 +234,7 @@ $passthrough_environment
     volumes:
       - $DATA_DIR:$DATA_DIR
       - /var/run/docker.sock:/var/run/docker.sock
+      - secrets-panel:/secrets:ro
 EOF
 
 say "Starting the database, the proxy and the panel..."
@@ -315,7 +352,7 @@ say ""
 say "MultiBasy is running."
 say "  Panel:    $PANEL_URL"
 say "  Projects: <name>.$PROJECT_DOMAIN (ports 80 and 443 must be reachable)"
-say "  Settings and secrets: $ENV_FILE (back this file up)"
+say "  Settings and secrets: $ENV_FILE and $DATA_DIR/system/secrets.json (back both up)"
 say ""
 say "Open the panel now and register: the first account becomes the administrator."
 say "On a server without a public address the certificate cannot be issued, and the browser will warn."

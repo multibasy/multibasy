@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { recordAudit } from '@/lib/access'
 import { prisma } from '@/lib/db'
 import { canOpenStudio } from '@/lib/studio-access'
+import { MASTER_SLUG } from '@/lib/master'
 import {
   STUDIO_COOKIE,
   STUDIO_SESSION_TTL_MS,
@@ -25,17 +26,21 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const project = await prisma.project.findUnique({
-    where: { slug: grant.slug },
-    select: { id: true, organizationId: true },
-  })
-  await recordAudit({
-    action: 'project.studio.opened',
-    organizationId: project?.organizationId,
-    actorId: grant.userId,
-    targetType: 'project',
-    targetId: project?.id,
-  })
+  if (grant.slug === MASTER_SLUG) {
+    await recordAudit({ action: 'panel.master_studio_opened', actorId: grant.userId, targetType: 'panel' })
+  } else {
+    const project = await prisma.project.findUnique({
+      where: { slug: grant.slug },
+      select: { id: true, organizationId: true },
+    })
+    await recordAudit({
+      action: 'project.studio.opened',
+      organizationId: project?.organizationId,
+      actorId: grant.userId,
+      targetType: 'project',
+      targetId: project?.id,
+    })
+  }
 
   const response = new NextResponse(null, {
     status: 303,

@@ -1,11 +1,13 @@
 # MultiBasy — production deploy (Coolify dockercompose build-pack)
-# Control-plane panel + metadata Postgres. The panel mounts the host Docker
-# socket so, from its UI, you can create isolated Supabase stacks.
+# Control-plane panel and its master database, a full Supabase stack. The panel mounts the host
+# Docker socket so, from its UI, you can create isolated Supabase stacks.
 # Postgres is named 'db' (not 'postgres') to avoid any DNS alias collision.
 
 name: supabase-multitenant
 
 services:
+  # The panel's database before 0.2.0. An upgrade copies it into the master database and leaves it
+  # as it is, the way back; on a new installation it stays empty.
   db:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -21,16 +23,228 @@ services:
       timeout: 5s
       retries: 10
 
+  # The master database: a full Supabase stack that holds the panel's own data. It is part of this
+  # file, not a project: the panel never has to start or repair what it needs in order to start.
+  # See docs/adr/0002-system-db.md. No service here has a public address.
+  system-init:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: "no"
+    entrypoint: ["node", "/app/system/init.mjs"]
+    volumes:
+      - /data/system:/data/system
+      # Only looked at, to refuse new secrets where a database already exists.
+      - master_data:/master-db:ro
+      - secrets-db:/out/db
+      - secrets-gateway:/out/gateway
+      - secrets-auth:/out/auth
+      - secrets-rest:/out/rest
+      - secrets-realtime:/out/realtime
+      - secrets-storage:/out/storage
+      - secrets-imgproxy:/out/imgproxy
+      - secrets-functions:/out/functions
+      - secrets-meta:/out/meta
+      - secrets-studio:/out/studio
+      - secrets-panel:/out/panel
+
+  master-db:
+    networks: [master]
+    image: supabase/postgres:17.6.1.136
+    restart: unless-stopped
+    depends_on:
+      system-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/secrets/db-health.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    volumes:
+      - secrets-db:/secrets:ro
+      - master_data:/var/lib/postgresql/data
+      - master_config:/etc/postgresql-custom
+      # The copy made before a release changes the database image, see system/copy-before-upgrade.sh.
+      - /data/system/upgrade:/upgrade
+    # A clean stop, also with work in flight, so that what is on disk is complete.
+    stop_signal: SIGINT
+    stop_grace_period: 90s
+    entrypoint: ["/bin/sh", "/secrets/db.sh"]
+
+  auth:
+    networks: [master]
+    image: supabase/gotrue:v2.200.0
+    restart: unless-stopped
+    depends_on:
+      system-init:
+        condition: service_completed_successfully
+      master-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9999/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    volumes:
+      - secrets-auth:/secrets:ro
+    entrypoint: ["/bin/sh", "/secrets/run.sh"]
+    command: ["auth"]
+
+  rest:
+    networks: [master]
+    image: postgrest/postgrest:v14.18
+    restart: unless-stopped
+    depends_on:
+      system-init:
+        condition: service_completed_successfully
+      master-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "postgrest", "--ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    volumes:
+      - secrets-rest:/secrets:ro
+    environment:
+      PGRST_DB_URI: "@/secrets/db-uri"
+      PGRST_JWT_SECRET: "@/secrets/jwt-secret"
+      PGRST_DB_SCHEMAS: public,storage,graphql_public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_ADMIN_SERVER_PORT: 3001
+      PGRST_ADMIN_SERVER_HOST: localhost
+
+  imgproxy:
+    networks: [master]
+    image: ghcr.io/imgproxy/imgproxy:v4.0.25
+    restart: unless-stopped
+    depends_on:
+      system-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "imgproxy", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    volumes:
+      - secrets-imgproxy:/secrets:ro
+      - /data/system/storage:/var/lib/storage
+    entrypoint: ["/bin/sh", "/secrets/run.sh"]
+    command: ["imgproxy"]
+
+  storage:
+    networks: [master]
+    image: supabase/storage-api:v1.112.8
+    restart: unless-stopped
+    depends_on:
+      system-init:
+        condition: service_completed_successfully
+      master-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5000/status"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    volumes:
+      - secrets-storage:/secrets:ro
+      - /data/system/storage:/var/lib/storage
+    entrypoint: ["/bin/sh", "/secrets/run.sh"]
+    command: ["docker-entrypoint.sh", "node", "dist/start/server.js"]
+
+  meta:
+    networks: [master]
+    image: supabase/postgres-meta:v1.1.1
+    restart: unless-stopped
+    depends_on:
+      system-init:
+        condition: service_completed_successfully
+      master-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    volumes:
+      - secrets-meta:/secrets:ro
+    entrypoint: ["/bin/sh", "/secrets/run.sh"]
+    command: ["docker-entrypoint.sh", "node", "dist/server/server.js"]
+
+  realtime:
+    networks: [master]
+    image: supabase/realtime:v2.190.20
+    restart: unless-stopped
+    depends_on:
+      system-init:
+        condition: service_completed_successfully
+      master-db:
+        condition: service_healthy
+    volumes:
+      - secrets-realtime:/secrets:ro
+    entrypoint: ["/bin/sh", "/secrets/run.sh"]
+    command: ["/bin/sh", "/secrets/entrypoint.sh", "/app/bin/server"]
+
+  functions:
+    networks: [master]
+    image: supabase/edge-runtime:v1.82.0
+    restart: unless-stopped
+    depends_on:
+      system-init:
+        condition: service_completed_successfully
+      master-db:
+        condition: service_healthy
+    volumes:
+      - secrets-functions:/secrets:ro
+    # Nothing can be deployed to the master's functions: it serves one fixed answer.
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /tmp/main && echo 'Deno.serve(() => new Response(\"ok\"))' > /tmp/main/index.ts && exec /bin/sh /secrets/run.sh edge-runtime start --main-service /tmp/main"]
+
+  studio:
+    networks: [master]
+    image: supabase/studio:2026.12.21-sha-0ceff90
+    restart: unless-stopped
+    depends_on:
+      system-init:
+        condition: service_completed_successfully
+      master-db:
+        condition: service_healthy
+    volumes:
+      - secrets-studio:/secrets:ro
+    entrypoint: ["/bin/sh", "/secrets/run.sh"]
+    command: ["docker-entrypoint.sh", "node", "apps/studio/server.js"]
+    environment:
+      HOSTNAME: "0.0.0.0"
+
+  system-gateway:
+    networks: [master]
+    image: envoyproxy/envoy:v1.39.1
+    restart: unless-stopped
+    depends_on:
+      system-init:
+        condition: service_completed_successfully
+    volumes:
+      - secrets-gateway:/secrets:ro
+    command: ["envoy", "-c", "/secrets/envoy.json", "--log-level", "warning"]
+
   panel:
+    networks: [default, master]
     build:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    # Only the database it had before: nothing of the master stack can keep the panel from starting.
     depends_on:
       db:
         condition: service_healthy
     environment:
       SUPABASE_MULTITENANT_MODE: production
+      # The old database. Once its data is in the master one, see scripts/docker-entrypoint.sh.
       DATABASE_URL: postgresql://${SERVICE_USER_POSTGRES:-supabase_multitenant}:${SERVICE_PASSWORD_POSTGRES:?set a database password}@db:5432/supabase_multitenant
       # Must reference a Coolify-generated secret. `${NEXTAUTH_SECRET:-…}` registers a
       # variable whose value is this literal default, so the panel would sign sessions
@@ -75,6 +289,7 @@ services:
       PRIVACY_URL: ${PRIVACY_URL:-}
     volumes:
       - /data:/data
+      - secrets-panel:/secrets:ro
       - /var/run/docker.sock:/var/run/docker.sock
     # This file is the WebBoxes deployment through Coolify: replace the host names below with your
     # own, or use install.sh instead.
@@ -98,5 +313,22 @@ services:
       - traefik.http.routers.smt-panel-db-https.service=smt-panel
       - traefik.http.services.smt-panel.loadbalancer.server.port=3000
 
+networks:
+  master:
+
 volumes:
+  # The database of releases before 0.2.0, kept as the way back.
   postgres_data:
+  master_data:
+  master_config:
+  secrets-db:
+  secrets-gateway:
+  secrets-auth:
+  secrets-rest:
+  secrets-realtime:
+  secrets-storage:
+  secrets-imgproxy:
+  secrets-functions:
+  secrets-meta:
+  secrets-studio:
+  secrets-panel:
