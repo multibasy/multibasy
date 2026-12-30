@@ -45,7 +45,9 @@ saying counts as asking for the check, as on the hosted platform.
 **Logs** (full token): there is no log database. The server answers only the MCP server's own
 query per service (`postgres_logs`, `auth_logs`, `storage_logs`, `realtime_logs`, `function_logs`),
 with its limit (up to 1,000) and a window of up to 24 hours, from what that service printed. Any
-other SQL is refused and the refusal lists the queries that work. No request logs.
+other SQL is refused and the refusal lists the queries that work. No request logs. A project's
+Postgres prints only fatal messages, so `postgres_logs` is usually quiet; SQL errors come back to
+whoever sent the SQL.
 
 PocketBase projects are not part of `/v1`. The same token reaches them on `/api/platform`: list,
 state, logs (full), pause and resume (full), backups (list; full takes one).

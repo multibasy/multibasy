@@ -98,6 +98,8 @@ export async function lastLines(container: string, since: string, until: string,
   const keep = async (stream: NodeJS.ReadableStream) => {
     const lines: string[] = []
     for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
+      // An empty line the service printed says nothing: Docker's time and no text.
+      if (/^\S+Z\s*$/.test(line)) continue
       lines.push(line.slice(0, MAX_TEXT))
       if (lines.length > limit * 2) lines.splice(0, lines.length - limit)
     }

@@ -93,7 +93,7 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 | Invoke | **Partly** | the default function of a new project answers 401: it wants the new keys, which are empty |
 | Deploy and edit in the panel, secrets | Not checked | page exists |
 | Logs | Works | panel logs, per service (issue #151) |
-| Deploy with the official CLI | Missing | needs the Management API |
+| Deploy with the official CLI | **Partly** | `functions deploy --use-api` with `_shared` files, `secrets set/unset/list`; a new secret reaches the running function. Local bundling (no `--use-api`) is not taken; the token check is one setting per project (test VM, CLI 3.8.0, 2026-12-30) |
 | Schedules | Works | `pg_cron` + `pg_net` calling a function, set up with SQL or Studio → Cron |
 | Regional invocation | Not possible | one region |
 
@@ -102,7 +102,7 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 | Feature | State | What was run or seen |
 |---|---|---|
 | Organizations, members, roles, custom roles | Works | in the panel; role matrix in tests |
-| Access tokens | Works | platform API used for this run |
+| Access tokens | Works | for the platform API, and `sbp_` tokens for the official CLI and MCP server: one organization or project, read or full, with an end date ([access tokens](access-tokens.md)) |
 | Backups: daily, now, download, restore, import | Works | issue #127 acceptance run |
 | Point-in-time recovery | Works | from the Backups page: restore in place to a moment, both back and forward again; the replaced data directory is kept. Stored files are not restored, as on Cloud (test VM, 2026-12-30) |
 | Copy of backups outside the host | Postponed | owner, 2026-12-29 |
@@ -114,8 +114,8 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 | Custom domains | Not checked | page exists; needs a real domain |
 | Audit log | Partly | recorded, shown in the panel and served by API, [#159](https://github.com/multibasy/multibasy/issues/159) |
 | Panel sign-in: MFA, SAML | Missing | password, Google, GitHub |
-| Management API (`api.supabase.com` compatible) | Missing | our `/api/platform` has its own shape |
-| MCP server | Partly | Studio's `/api/mcp` lists tools inside the project network; no way in from outside |
+| Management API (`api.supabase.com` compatible) | **Partly** | what the CLI and MCP server need: lists, keys, types, `link`, SQL, migrations (MCP), functions, secrets, log queries (test VM, CLI 3.8.0, MCP 0.23.0, 2026-12-30). Not there: `db push`/`pull` (no database port), advisors, branches, request logs, creating or pausing projects |
+| MCP server | **Partly** | the official server works from outside with `--api-url` and an access token (test VM, 2026-12-30); advisor tools are not answered; Studio's `/api/mcp` stays inside the project network |
 | Branching | Missing | [#158](https://github.com/multibasy/multibasy/issues/158) |
 | Read replicas | Missing | on one server a replica shares the same disk and CPUs: no protection, little speed |
 | Billing, plans, multiple regions | Out of scope | self-hosted, one host |
