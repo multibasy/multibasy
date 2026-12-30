@@ -179,6 +179,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           status: displayStatus(project.status, runtime?.[project.slug]),
           region: project.region,
           domain: project.domain,
+          idleMinutes: project.idleMinutes,
           domainVerified: project.domainVerified,
           studioDomain: studioHost,
           createdAt: project.createdAt.toISOString(),

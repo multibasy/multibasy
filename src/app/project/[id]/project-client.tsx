@@ -2,6 +2,7 @@
 
 import { ProjectConnect } from '@/components/project-connect'
 import { ProjectDomain } from '@/components/project-domain'
+import { ProjectSleep } from '@/components/project-sleep'
 import type { Capability, Detail } from '@/lib/engines/types'
 import { RequestActivityChart } from '@/components/request-activity'
 import type { RequestActivity } from '@/lib/project-requests'
@@ -23,6 +24,7 @@ type Project = {
   status: string
   region: string | null
   domain: string | null
+  idleMinutes: number | null
   domainVerified: boolean | null
   studioDomain: string | null
   createdAt: string
@@ -614,6 +616,13 @@ export function ProjectClient({
         <ProjectPitr projectId={project.id} canSwitch={can('backup:create')} canRestore={can('backup:restore')} canDelete={can('backup:delete')} />
       )}
 
+      {section === 'backups' && !has('sql') && (
+        <p className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-300">
+          Backups of this kind of project stay on this server only: they are not copied to the encrypted
+          vault, and there is no schedule yet. Download the ones you cannot lose.
+        </p>
+      )}
+
       {section === 'backups' && (
         <section className="rounded-xl border border-border bg-card">
           <header className="flex items-center justify-between border-b border-border px-5 py-4">
@@ -784,7 +793,12 @@ export function ProjectClient({
           {has('sql') ? (
             <ProjectServices projectId={project.id} canDeploy={can('project:deploy')} />
           ) : (
-            can('project:update') && <ProjectDomain projectId={project.id} initial={project.domain} />
+            can('project:update') && (
+              <>
+                {has('sleep') && <ProjectSleep projectId={project.id} initial={project.idleMinutes} />}
+                <ProjectDomain projectId={project.id} initial={project.domain} />
+              </>
+            )
           )}
         </>
       )}

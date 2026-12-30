@@ -186,38 +186,43 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ error: 'This kind of project has no separate Studio domain' }, { status: 400 })
     }
 
-    if (domain) {
-      const taken = await prisma.project.findFirst({ where: { domain, id: { not: project.id } } })
-      if (taken) return NextResponse.json({ error: 'API domain is already in use' }, { status: 409 })
-    }
-    if (studioDomain) {
-      const taken = await prisma.project.findFirst({
-        where: { studioDomain, id: { not: project.id } },
-      })
-      if (taken) return NextResponse.json({ error: 'Studio domain is already in use' }, { status: 409 })
-    }
-
-    for (const value of [domain, studioDomain]) {
-      if (value && (await hostInUse(value, project))) {
-        return NextResponse.json({ error: `${value} is already in use` }, { status: 409 })
+    // Checked and written under the lock new project names are taken under, so no name is claimed twice.
+    const claimed = await withProjectLock('new-project', async () => {
+      if (domain) {
+        const taken = await prisma.project.findFirst({ where: { domain, id: { not: project.id } } })
+        if (taken) return NextResponse.json({ error: 'API domain is already in use' }, { status: 409 })
       }
-    }
+      if (studioDomain) {
+        const taken = await prisma.project.findFirst({
+          where: { studioDomain, id: { not: project.id } },
+        })
+        if (taken) return NextResponse.json({ error: 'Studio domain is already in use' }, { status: 409 })
+      }
 
-    const apiCheck = domain ? await verifyDomain(domain) : null
-    const studioCheck = studioDomain ? await verifyDomain(studioDomain) : null
+      for (const value of [domain, studioDomain]) {
+        if (value && (await hostInUse(value, project))) {
+          return NextResponse.json({ error: `${value} is already in use` }, { status: 409 })
+        }
+      }
 
-    const updated = await prisma.project.update({
-      where: { id: project.id },
-      data: {
-        ...(domain !== undefined
-          ? { domain, domainVerified: apiCheck?.status === 'verified' }
-          : {}),
-        ...(studioDomain !== undefined
-          ? { studioDomain, studioDomainVerified: studioCheck?.status === 'verified' }
-          : {}),
-      },
-      include: { envVars: true },
+      const apiCheck = domain ? await verifyDomain(domain) : null
+      const studioCheck = studioDomain ? await verifyDomain(studioDomain) : null
+
+      return { apiCheck, studioCheck, updated: await prisma.project.update({
+        where: { id: project.id },
+        data: {
+          ...(domain !== undefined
+            ? { domain, domainVerified: apiCheck?.status === 'verified' }
+            : {}),
+          ...(studioDomain !== undefined
+            ? { studioDomain, studioDomainVerified: studioCheck?.status === 'verified' }
+            : {}),
+        },
+        include: { envVars: true },
+      }) }
     })
+    if (claimed instanceof NextResponse) return claimed
+    const { apiCheck, studioCheck, updated } = claimed
 
     await publish(updated, domain !== undefined)
 

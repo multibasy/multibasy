@@ -27,7 +27,7 @@ export interface OrgAccess {
 }
 
 export interface ProjectAccess {
-  project: { id: string; slug: string; name: string; status: string; organizationId: string | null }
+  project: { id: string; slug: string; name: string; status: string; organizationId: string | null; engine?: string | null }
   access: OrgAccess
 }
 

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { removeProject } from '@/lib/engines/lifecycle'
 import { recordAudit, requireProjectPermission } from '@/lib/access'
 import { prisma } from '@/lib/db'
+import { can, engineOf } from '@/lib/engines'
+import { withProjectLock } from '@/lib/project-lock'
 
 interface RouteContext {
   params: Promise<{
@@ -72,7 +74,17 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       )
     }
 
-    const data: { name?: string; description?: string | null } = {}
+    const data: { name?: string; description?: string | null; idleMinutes?: number | null } = {}
+    if (body.idleMinutes !== undefined) {
+      const minutes = body.idleMinutes
+      if (!can(auth.project, 'sleep')) {
+        return NextResponse.json({ error: 'This kind of project does not sleep' }, { status: 400 })
+      }
+      if (minutes !== null && !(Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440)) {
+        return NextResponse.json({ error: 'Idle time is 0 (never) to 1440 minutes' }, { status: 400 })
+      }
+      data.idleMinutes = minutes
+    }
     if (typeof body.name === 'string') {
       const name = body.name.trim()
       if (name.length === 0) {
@@ -89,6 +101,9 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     }
 
     const updated = await prisma.project.update({ where: { id }, data })
+    if (data.idleMinutes !== undefined) {
+      await withProjectLock(id, () => engineOf(updated).settingsChanged(updated))
+    }
 
     await recordAudit({
       action: 'project.update',

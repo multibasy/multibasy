@@ -51,7 +51,7 @@ import { serializeEnvFile, validateFunctionSecrets } from './function-secrets'
 import { generateJwtSecret, mintProjectKeys } from './supabase-jwt'
 import { enableKeyLines, newApiKeys } from './api-keys'
 import { withCronDatabase } from './cron-database'
-import { freeName } from './host-claims'
+import { freeAddressName } from './host-claims'
 import { ensureAuthProviderEnv } from './auth-providers'
 import { NEW_PROJECT_AUTH_ENV, newProjectAuth } from './new-project-auth'
 import { projectDomainOf } from './project-domain'
@@ -225,7 +225,8 @@ export async function createProject(
     // Two projects of one name must not share an address: the later one gets `name-2`.
     const project = await withProjectLock('new-project', async () => {
       const existing = await prisma.project.findMany({ select: { slug: true } })
-      const slug = `${freeName(name.toLowerCase().replace(/[^a-z0-9]/g, '-'), existing.map((p) => p.slug))}-${timestamp}`
+      const label = await freeAddressName(name.toLowerCase().replace(/[^a-z0-9]/g, '-'), existing.map((p) => p.slug))
+      const slug = `${label}-${timestamp}`
       return prisma.project.create({
         data: {
           name,
