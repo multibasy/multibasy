@@ -43,6 +43,9 @@ export interface TenantSlot {
   publishedPort: number
 }
 
+/** Where a listener is published on the host. */
+export const publishedPortOf = (listenerPort: number) => listenerPort - TENANT_LISTENER_PORT_BASE + TENANT_PUBLISHED_PORT_BASE
+
 export class TenantSlotError extends Error {
   constructor(message: string) {
     super(message)
