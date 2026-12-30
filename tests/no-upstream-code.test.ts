@@ -2,20 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative, sep } from 'path'
 
-/**
- * A guard rail, not a formality.
- *
- * We hold a commercial licence for MK's Supabase Turbo kit and use it as a
- * *reference* only — its EULA forbids distributing its code, and this project is
- * open source. The rule is "take the behaviour, write our own expression".
- *
- * That rule is easy to state and easy to break by accident: a future session, an
- * over-eager paste, a "just this one helper". This test makes the boundary
- * mechanical. If any of these identifiers appear in our code, something was
- * copied rather than re-expressed, and the build fails.
- *
- * See docs/reference/mk-notes.md for the full protocol.
- */
+/** No code from third-party commercial kits: the build fails if their identifiers appear in ours. */
 
 const ROOT = process.cwd()
 
@@ -24,12 +11,8 @@ const SCAN_DIRS = ['src', 'prisma', 'tests']
 const SCAN_FILES = ['package.json', 'next.config.js', 'tailwind.config.js', 'tsconfig.json']
 
 /**
- * Identifiers that are only present if MK source was taken. These literals are the
- * detection mechanism itself -- a rule has to name what it detects -- so the real name survives
- * here and nowhere else.
- *
- * Deliberately specific: generic words like "role", "organization" or
- * "permission" are ours too and must not be flagged.
+ * Identifiers that are only present if such source was taken. Deliberately specific: generic words
+ * like "role", "organization" or "permission" are ours too and must not be flagged.
  */
 const FINGERPRINTS: Array<{ pattern: RegExp; why: string }> = [
   { pattern: /makerkit/i, why: 'MK naming' },

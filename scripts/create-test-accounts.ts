@@ -6,7 +6,8 @@
  * from accounts created through the UI — uuid ids, a `$2b$12$` bcrypt hash, no flag marking them as
  * fixtures — because a test account that behaves differently from a real one tests nothing.
  *
- * Run:  npx tsx scripts/create-test-accounts.ts
+ * Run:  TEST_ACCOUNTS_FILE=<file> npx tsx scripts/create-test-accounts.ts
+ * TEST_ACCOUNT_DOMAIN sets the e-mail domain of the accounts (default example.com).
  */
 import { randomBytes } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
@@ -21,9 +22,11 @@ function generatePassword(): string {
   return randomBytes(18).toString('base64url')
 }
 
+const DOMAIN = process.env.TEST_ACCOUNT_DOMAIN || 'example.com'
+
 const ACCOUNTS = [
-  { email: 'alice@webboxes.com', name: 'Alice (test)', memberRole: 'admin' },
-  { email: 'bob@webboxes.com', name: 'Bob (test)', memberRole: 'developer' },
+  { email: `alice@${DOMAIN}`, name: 'Alice (test)', memberRole: 'admin' },
+  { email: `bob@${DOMAIN}`, name: 'Bob (test)', memberRole: 'developer' },
 ]
 
 async function main() {

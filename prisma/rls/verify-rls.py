@@ -45,7 +45,7 @@ def resolve(email):
 
 
 A_EMAIL = 'owner@example.com'      # owns Atlas Labs, org202
-B_EMAIL = 'teammate@webboxes.com'       # owns Usecase Check, nothing else
+B_EMAIL = os.environ.get('RLS_TEAMMATE_EMAIL', 'teammate@example.com') # owns Usecase Check, nothing else
 A_ID, B_ID = resolve(A_EMAIL), resolve(B_EMAIL)
 
 print(f"  subject A: {A_EMAIL}  ({A_ID[:8]}…)")
