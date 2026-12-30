@@ -1,95 +1,125 @@
-# Plan: the master database on Supabase (release 0.2.0)
+# Plan: the master database is a full Supabase (release 0.2.0)
 
 Decision: `docs/adr/0002-system-db.md`. Nothing here is built yet.
 
-## Shape
+## Stage 1 (0.2.0): shape
 
-| Service | Image | Runs |
-|---|---|---|
-| `db` | `supabase/postgres`, the version projects use (17.6) | always |
-| `system-meta` | `supabase/postgres-meta` | only while Studio is open |
-| `system-studio` | `supabase/studio` | only while Studio is open |
+| Service | Why it is there |
+|---|---|
+| `system-init` | runs once: makes the stack's secrets and keys, then exits |
+| `db` (`supabase/postgres`, the version projects use) | holds the panel's data |
+| `system-gateway` | the one way in to the services below; no public address |
+| `system-auth`, `system-rest`, `system-realtime`, `system-storage`, `system-imgproxy`, `system-functions`, `system-meta`, `system-studio` | the full project, empty in stage 1 |
 
-No Kong, Auth, REST, Realtime, Storage, functions, pooler or analytics. With no REST service there
-is nothing an anon or service key could read the platform's tables through.
+- All of it is in the main compose file (and `install.sh`). The panel does not create or remove it.
+- **The panel waits for `db` only.** A Realtime or Studio that fails must not keep the panel down.
+- The master project is not a row in `projects`: no project route can delete, pause, rename or idle
+  it. The system view shows it as a fixed entry, with its health.
+- No analytics or log service, as projects have none either. The shared pooler is not needed for the
+  panel, which connects directly.
 
-- The panel connects as its own role, not a superuser, which owns the schema `multibasy`
-  (`?schema=multibasy` in `DATABASE_URL`). The code has no raw SQL that names `public`.
-- The three services are in the main compose file. The panel starts and stops the two Studio
-  services; it never creates or removes them.
-- The master database is not a row in `projects`, so no project route can delete, pause, rename or
-  idle it. The system view shows it as its own fixed entry.
-- Studio opens through the panel's gateway, for `users.role = owner` only, with the same audit entry
-  as a project's Studio.
-- To try once for real before building (T000): what Studio shows on its Auth, Storage and API
-  pages with no service behind them. Pages that only show errors are hidden.
-- To verify in the rehearsal: Studio's table and SQL editors need only `meta`. Its Auth, Storage and
+### Secrets
+
+`system-init` uses the generator projects use (`src/lib/fresh-secrets.ts`): database passwords, JWT
+secret, anon and service_role keys, signing keys, encryption keys, Studio password. Written once to
+`/data/system/.env`, mode 600, never printed, never the published example values. A second run
+changes nothing. A test refuses any value found in Supabase's example file.
+
+### Full, not open
+
+- The panel's tables are in schema `multibasy`, owned by the panel's own role, which is not a
+  superuser. `USAGE` and every table, sequence and function right are revoked from `PUBLIC`, `anon`,
+  `authenticated` and `service_role`, also as default privileges for later tables.
+- `multibasy` is not in the REST service's exposed schemas or search path, not in the
+  `supabase_realtime` publication, and so not in GraphQL.
+- Sign-up in the stack's Auth service is off. No storage bucket is public.
+- The gateway publishes no host name and no port outside the compose network. The platform owner
+  reaches Studio through the panel, with the same audit entry as a project's Studio.
+- **Test, run in CI against the real stack and again after every upgrade:** with the anon key, an
+  authenticated user's token and the service_role key, ask for panel tables through REST (also with
+  `Accept-Profile: multibasy`), through GraphQL (introspection and a query) and through Realtime
+  (subscribe, then insert a row). All nine get nothing. Also `has_schema_privilege` is false for the
+  three roles.
+
+Who can still read everything: whoever holds the master database password, Studio, `meta`, or can
+deploy a function to the master project (a function gets the database address). All of these are the
+platform owner or the host's administrator. Function deployment to the master project is off in
+stage 1.
 
 ## Backups, recovery, vault
 
-- The vault already takes a dump of the panel's database and its roles (`src/lib/vault.ts`). That
-  moves to the new service and dumps as `supabase_admin`.
-- Point-in-time recovery is not free: the log archive code works on project directories. It needs a
-  second kind of target for the master database.
-- Restore while the panel is down: a script on the host (`scripts/restore-master-db.sh`) that stops
-  the panel, restores a dump or a point in time into a new volume, checks the row counts and starts
-  the panel. It is tested with the panel broken on purpose.
+- The vault already dumps the panel's database and roles. It moves to the new service, dumps the
+  whole database (also `auth` and `storage`) as `supabase_admin`, and includes `/data/system`
+  (secrets and stored files).
+- Point-in-time recovery works on project directories today; the master needs a second target kind.
+- Restore while the panel is down: `scripts/restore-master-db.sh` on the host, tested with the panel
+  broken on purpose.
 
-## Sign-in: keep Auth.js
+## Memory and disk
 
-| | Keep Auth.js on the new database | Move to Supabase Auth at once |
-|---|---|---|
-| Work | connection change only | new sign-in, registration, approval, invitation and admin code; Auth service added |
-| Sessions | survive (signed with the same secret) | everybody signs in again |
-| Passwords | unchanged | bcrypt hashes can be imported; must be proven per account |
-| Google | unchanged | new redirect address; the owner edits the Google client |
-| Invitations, API tokens | unchanged | invitations rebuilt around Auth; API tokens stay ours |
-| Risk | low | high: the invite-only and approval rules are rewritten |
+Idle, measured on 2026-12-30 with `docker stats` on full projects (rehearsal VM and server):
 
-Recommendation: keep Auth.js in 0.2.0. Decide on Supabase Auth afterwards, when the database move
-has been live for a while.
-
-## Cost in memory and disk
-
-Measured with `docker stats` on the running server, 2026-12-30, idle:
-
-| | Memory |
+| Service | Memory, MiB |
 |---|---|
-| Today's panel database (`postgres:16-alpine`) | 50 MiB |
-| A project's `supabase/postgres` | 74 to 99 MiB |
-| Studio, while open | about 220 MiB |
-| postgres-meta, while open | about 115 MiB |
+| database | 75 to 99 |
+| Auth | 9 |
+| REST | 11 to 93 |
+| Storage and image proxy | 96 to 134 |
+| Realtime | 200 |
+| functions | 25 to 39 |
+| meta | 115 |
+| Studio | 210 to 223 |
+| **Together** | **about 740 to 910** |
 
-So about 25 to 50 MiB more all the time, and about 335 MiB while Studio is open. The "4 GB server,
-1.5 GB with one project of each kind" line becomes about 1.55 GB, to be measured again on a clean
-install before it is written down. Disk: about 1 GB more for a PocketBase-only installation (1.25 GB
-image instead of 0.3 GB); Studio and meta (about 1.65 GB) are pulled when first opened, and are
-already there on a server with a Supabase project.
+Today's panel database takes 43 to 50 MiB, so the master costs about **0.7 to 0.9 GB more**, all the
+time. "1.5 GB with one project of each kind on a 4 GB server" becomes about **2.3 GB**. By these
+idle figures 4 GB stays the smallest server, with much less room for building the panel, upgrades
+and restores; a 2 GB server is out. This is a sum of parts, not a measurement: T012 measures a clean
+4 GB installation, and the README changes only after that.
+
+Disk: the Supabase images are about 7 GB unpacked. An installation that already runs a Supabase
+project has them; one with only PocketBase grows by about that. Plan 30 GB rather than 20 GB free.
+
+Keeping Studio, meta and functions stopped until opened would save about 0.4 GB. The plan does not
+do that, because the owner asked for the full stack.
 
 ## Moving an existing installation
 
-One script, run on the host, repeatable until the last step:
+One script on the host, repeatable until the last step:
 
 1. Take a dump and a vault copy.
-2. Start the new database in a new volume; create the panel role and schema.
-3. Stop the panel (the only writer). Dump the old database again, restore into `multibasy`.
-4. Count every table on both sides and compare a checksum per table. Any difference: stop, start the
-   panel on the old database.
-5. Switch `DATABASE_URL`, start the panel, check sign-in, a project page and a backup.
+2. Start the new stack with a new volume; create the panel role and schema.
+3. Stop the panel (the only writer). Dump the old database again and restore it into `multibasy`.
+4. Count every table on both sides and compare a checksum per table. Any difference: stop and start
+   the panel on the old database.
+5. Point the panel at the new database, start it, check sign-in, a project page and a backup.
 
-The panel is closed from step 3 until the comparison of step 4 has passed and the checks of step 5
-are done: nothing can be written in between, so the two sides cannot differ and the window is
-minutes. Projects keep running and answering during that time; only the panel is away.
+The panel is closed from step 3 until the checks of step 5 are done, so the two sides cannot differ
+and the window is minutes. Projects keep running meanwhile. Way back, one step: the previous release
+on the old, untouched volume. What was changed in the panel after it reopened is lost on the way
+back, and the script says so. Rehearsed in the VM on invented data, with a failing check and the way
+back.
 
-Way back, one step: deploy the previous release, which uses the old volume, untouched. What was
-changed in the panel after it was opened again is lost on the way back, and the script says so.
+## Stage 2 (later, own spec): sign-in moves to Supabase Auth
 
-Rehearsed in the VM on a copy with invented data, including a failed check and the way back.
+To be settled there:
 
-## Risks
+- **Passwords:** bcrypt hashes are imported into `auth.users` with the same ids. Every account is
+  checked in the rehearsal; nobody is asked for a new password unless an import fails.
+- **Google:** the redirect address changes to the Auth service, which then needs a public address
+  (only its sign-in paths). The owner changes the Google client before the switch.
+- **Invitations and approval:** "invited only", "after approval", the waiting page, project limits
+  and disabling are rules in our code today. They must hold in Supabase Auth too, or strangers get
+  in. This is the largest part.
+- **Signed out:** everybody, once. API tokens are our own table and keep working.
+- **Way back:** Auth.js stays in the release for one version behind a switch; passwords set during
+  that time in Supabase Auth are copied back before switching off.
 
-- The Supabase image sets up its own roles; a role or password set wrongly stops the panel. The
-  healthcheck therefore logs in as the panel's role, not only `pg_isready`.
-- Postgres 16 to 17 is a dump and restore, never a reuse of the data directory.
-- The platform owner sees password hashes and project secrets in Studio. That is what "master"
-  means; nobody else may open it.
+## Risk (an estimate, not a promise)
+
+- **Stage 1: medium.** The data move is small and checkable. The likely trouble is in the start-up:
+  Supabase's own roles and passwords, ten services where there was one, and Coolify handling the
+  generated secrets. I expect to need more than one rehearsal. The way back is cheap.
+- **Stage 2: high.** It rewrites who may get in. A mistake is not a crash but an open door or a
+  locked-out owner, and tests do not show what nobody thought of. I would not start it until stage 1
+  has been live for some weeks, and it needs its own review of the registration rules.

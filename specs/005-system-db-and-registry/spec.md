@@ -4,7 +4,7 @@
 
 **Feature Directory**: `specs/005-system-db-and-registry/`
 **Created**: 2026-12-10
-**Status**: Decided 2026-12-30: the master database is Supabase (ADR-0002, Accepted). Plan and tasks are
+**Status**: Decided 2026-12-30: the master database is a full Supabase (ADR-0002, Accepted). Plan and tasks are
 in `plan.md` and `tasks.md`, target 0.2.0. Where the text below speaks of a mirrored registry or of
 "option A or C", the plan replaces it: the panel's database is the master database, and the
 `projects` table is the registry.
