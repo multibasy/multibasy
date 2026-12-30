@@ -18,6 +18,7 @@ import path from 'node:path'
 
 import { prisma } from './db'
 import { getBackupsBasePath, getCoreBasePath, getProjectsBasePath } from './paths'
+import { PINNED_SEARCH_PATH, PINNED_SEARCH_PATH_ENV } from './pinned-search-path'
 import { must, run } from './shell'
 
 /** Every copy of the last 15 days, the time the write-ahead log is kept: an earlier copy of a day is what a restore to earlier that day starts from. */
@@ -134,7 +135,9 @@ async function dumpPanel(directory: string): Promise<void> {
     'pg_dump',
     ['-Fc', '-h', url.hostname, '-p', url.port || '5432', '-U', decodeURIComponent(url.username), url.pathname.slice(1)],
     {
-      env: { ...process.env, PGPASSWORD: decodeURIComponent(url.password) },
+      // The same pin as everywhere else `supabase_admin` runs against a database, here over a
+      // direct connection rather than `docker exec`: PGOPTIONS reaches it the same way.
+      env: { ...process.env, PGPASSWORD: decodeURIComponent(url.password), ...PINNED_SEARCH_PATH_ENV },
       stdoutFile: path.join(directory, 'panel.dump'),
     }
   )

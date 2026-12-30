@@ -1,5 +1,6 @@
 import { runWithStdin } from './exec-stdin'
 import { tenantContainerName } from './gateway'
+import { PINNED_SEARCH_PATH } from './pinned-search-path'
 
 /**
  * The Supabase grants on schema `public`, for projects that were created without them.
@@ -32,7 +33,7 @@ export interface GrantsResult {
 /** Give a project the standard `public` grants if it is missing them. Never throws at the caller. */
 export async function ensurePublicSchemaGrants(slug: string): Promise<GrantsResult> {
   const container = tenantContainerName(slug, 'db')
-  const probe = ['exec', '-i', container, 'psql', '-U', 'supabase_admin', '-d', 'supabase_multitenant', '-tAc', GRANTS_PROBE]
+  const probe = ['exec', '-i', ...PINNED_SEARCH_PATH, container, 'psql', '-U', 'supabase_admin', '-d', 'supabase_multitenant', '-tAc', GRANTS_PROBE]
 
   try {
     // The probe carries its SQL in argv (`-tAc`), so stdin is empty on purpose: only statements
@@ -43,7 +44,7 @@ export async function ensurePublicSchemaGrants(slug: string): Promise<GrantsResu
 
     const fix = await runWithStdin(
       'docker',
-      ['exec', '-i', container, 'psql', '-U', 'supabase_admin', '-d', 'supabase_multitenant', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
+      ['exec', '-i', ...PINNED_SEARCH_PATH, container, 'psql', '-U', 'supabase_admin', '-d', 'supabase_multitenant', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
       PUBLIC_SCHEMA_GRANTS,
       { timeoutMs: 60_000 }
     )
@@ -68,7 +69,7 @@ export async function ensureDatabaseGrants(slug: string): Promise<void> {
   const container = tenantContainerName(slug, 'db')
   const result = await runWithStdin(
     'docker',
-    ['exec', '-i', container, 'psql', '-U', 'supabase_admin', '-d', 'supabase_multitenant', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
+    ['exec', '-i', ...PINNED_SEARCH_PATH, container, 'psql', '-U', 'supabase_admin', '-d', 'supabase_multitenant', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
     DATABASE_GRANTS,
     { timeoutMs: 30_000 }
   )

@@ -6,6 +6,7 @@ import { promisify } from 'util'
 import { prisma } from './db'
 import { getBackupsBasePath, getProjectVolumesPath } from './paths'
 import { unpackInto } from './safe-archive'
+import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { receiveDump, parseSha256, isGzipArchive } from './backup-upload'
 import { filterRestoreList, listingHasEndUsers, listingHasStorageObjects } from './backup-restore-list'
 
@@ -687,7 +688,7 @@ export async function restoreDatabaseBackup(
     // The dump carries no owners (--no-owner), and default privileges in public re-grant
     // anon/authenticated/service_role on what it creates.
     const handOver = await run('docker', [
-      'exec', container, 'psql', '-U', 'supabase_admin', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c', HAND_TO_POSTGRES,
+      'exec', ...PINNED_SEARCH_PATH, container, 'psql', '-U', 'supabase_admin', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c', HAND_TO_POSTGRES,
     ])
     if (handOver.code !== 0) throw new Error(`Could not prepare ${target.slug} for the restore: ${handOver.stderr.slice(-300)}`)
     const restore = await run('docker', [

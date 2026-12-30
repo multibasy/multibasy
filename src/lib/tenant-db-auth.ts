@@ -1,5 +1,6 @@
 import { exec } from 'node:child_process'
 import { promisify } from 'node:util'
+import { PINNED_SEARCH_PATH } from './pinned-search-path'
 
 import { runWithStdin } from './exec-stdin'
 import { tenantContainerName } from './gateway'
@@ -123,7 +124,7 @@ export async function ensureTenantPostgresPassword(
     // Repair as the superuser, with the statement on stdin so the password never reaches argv.
     const repair = await runWithStdin(
       'docker',
-      ['exec', '-i', db, 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
+      ['exec', '-i', ...PINNED_SEARCH_PATH, db, 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
       alterPostgresPasswordStatement(password, role),
       { timeoutMs }
     )

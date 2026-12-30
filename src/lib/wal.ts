@@ -11,6 +11,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import { getBackupsBasePath } from './paths'
+import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { must, run } from './shell'
 
 export const WAL_SLOT = 'smbt_wal'
@@ -91,7 +92,7 @@ async function record(slug: string, enabled: boolean): Promise<void> {
 
 const sql = (slug: string, statement: string) =>
   must(`${slug}: ${statement.slice(0, 40)}`, 'docker', [
-    'exec', `${slug}-db`, 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc', statement,
+    'exec', ...PINNED_SEARCH_PATH, `${slug}-db`, 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc', statement,
   ])
 
 export function receiverArgs(slug: string, image: string, directory: string): string[] {
