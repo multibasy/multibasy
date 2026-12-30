@@ -3,6 +3,7 @@
 import { ProjectConnect } from '@/components/project-connect'
 import { ProjectDomain } from '@/components/project-domain'
 import { AddressNotice, useProjectAddress } from '@/components/project-address'
+import { DeployNotice, useDeployment } from '@/components/deploy-progress'
 import { ProjectSleep } from '@/components/project-sleep'
 import type { Capability, Detail } from '@/lib/engines/types'
 import { RequestActivityChart } from '@/components/request-activity'
@@ -124,8 +125,16 @@ export function ProjectClient({
   const [confirmRotate, setConfirmRotate] = useState(false)
   const [section, setSection] = useState<Section>('overview')
   const address = useProjectAddress(project.id)
-  // A project is not shown as ready while a browser would refuse its address.
-  const status = project.status === 'active' && address && !address.ready ? 'preparing' : project.status
+  // Follow a database project that is being started; `active` alone does not mean it answers yet.
+  const [follow] = useState(
+    () => has('sql') && (project.status === 'provisioning' || project.status === 'failed' || Date.now() - Date.parse(project.createdAt) < 10 * 60_000)
+  )
+  const { deployment, retry } = useDeployment(project.id, follow, () => router.refresh())
+  const starting = follow && deployment !== null && !deployment.ready
+  // A project is not shown as ready while it is starting or a browser would refuse its address.
+  const status = starting
+    ? deployment.error ? 'failed' : 'provisioning'
+    : project.status === 'active' && address && !address.ready ? 'preparing' : project.status
 
   // The section lives in the URL, so a reload or a shared link lands in the same place.
   useEffect(() => {
@@ -355,7 +364,7 @@ export function ProjectClient({
               </a>
             </li>
           ))}
-          {has('studio') && studioHref && can('db:inspect') && (
+          {has('studio') && studioHref && !starting && can('db:inspect') && (
             <>
               <li className="w-full px-3 pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Studio
@@ -422,7 +431,8 @@ export function ProjectClient({
         </div>
       </div>
 
-      <AddressNotice address={address} />
+      <DeployNotice deployment={follow ? deployment : null} onRetry={can('project:deploy') ? () => void retry() : undefined} />
+      {!starting && <AddressNotice address={address} />}
       {error && (
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -599,7 +609,7 @@ export function ProjectClient({
               </div>
             )}
 
-            {studioHref && can('db:inspect') && (
+            {studioHref && !starting && can('db:inspect') && (
               <a
                 href={studioHref}
                 target="_blank"

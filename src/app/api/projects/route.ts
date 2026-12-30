@@ -2,6 +2,7 @@ import { createWith, requestedEngine } from '@/lib/engines/requests'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { createProject } from '@/lib/project'
+import { startDeploy } from '@/lib/deploy-jobs'
 import { databasePasswordError } from '@/lib/new-project-options'
 import {
   listAccessibleOrganizationIds,
@@ -70,7 +71,7 @@ export async function POST(request: NextRequest) {
     const session = await getSession(request)
     if (!session) return unauthorized()
 
-    const { name, description = '', organizationId, region, databasePassword, security, engine: engineId } = await request.json()
+    const { name, description = '', organizationId, region, databasePassword, security, engine: engineId, deploy } = await request.json()
 
     if (!name) {
       return NextResponse.json({ error: 'Project name is required' }, { status: 400 })
@@ -120,6 +121,13 @@ export async function POST(request: NextRequest) {
       targetId: (result.project as { id?: string } | undefined)?.id ?? null,
       metadata: { name, region: region ?? null },
     })
+
+    // The panel's New project asks for this; a caller that configures first deploys afterwards.
+    const made = (result.project as { id: string; status?: string } | undefined)
+    if (deploy && made) {
+      await startDeploy(made.id)
+      return NextResponse.json({ ...result, project: { ...made, status: 'provisioning' } })
+    }
 
     return NextResponse.json(result)
   } catch (error) {

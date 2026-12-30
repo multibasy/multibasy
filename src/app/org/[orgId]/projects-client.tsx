@@ -21,6 +21,7 @@ export type ProjectRow = { id: string; name: string; region: string; status: str
 function statusLabel(status: string) {
   if (status === 'paused') return 'Project is paused'
   if (status === 'provisioning') return 'Provisioning'
+  if (status === 'failed') return 'Deploy failed'
   if (status === 'stopped') return 'Stopped'
   if (status === 'missing') return 'Containers missing'
   if (status === 'down') return 'Not running'
@@ -92,7 +93,7 @@ export function OrgProjects({
           description: '',
           organizationId: org.id,
           engine: engineId,
-          ...(database ? { databasePassword: password || undefined, security } : {}),
+          ...(database ? { databasePassword: password || undefined, security, deploy: true } : {}),
         }),
       })
       const data = await res.json()
@@ -114,7 +115,9 @@ export function OrgProjects({
       setPassword('')
       setOpen(false)
       if (data.credentials?.length) setCreated({ id: data.project.id, name: data.project.name, credentials: data.credentials })
-      router.refresh()
+      // A database project takes minutes to start: its own page shows how far it is.
+      if (database) router.push(`/project/${data.project.id}`)
+      else router.refresh()
     } catch {
       setError('Failed to create project')
     } finally {
@@ -209,7 +212,7 @@ export function OrgProjects({
                       className={`h-1.5 w-1.5 rounded-full ${
                         p.status === 'active'
                           ? 'bg-brand'
-                          : p.status === 'missing' || p.status === 'down'
+                          : p.status === 'missing' || p.status === 'down' || p.status === 'failed'
                             ? 'bg-red-500'
                             : p.status === 'provisioning' || p.status === 'degraded'
                             ? 'bg-amber-400'
