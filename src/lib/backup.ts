@@ -5,6 +5,7 @@ import { exec, spawn } from 'child_process'
 import { promisify } from 'util'
 import { prisma } from './db'
 import { getBackupsBasePath, getProjectVolumesPath } from './paths'
+import { unpackInto } from './safe-archive'
 import { receiveDump, parseSha256, isGzipArchive } from './backup-upload'
 import { filterRestoreList, listingHasEndUsers, listingHasStorageObjects } from './backup-restore-list'
 
@@ -587,6 +588,30 @@ export async function importStorageBackup(
 // Restore
 // ---------------------------------------------------------------------------
 
+/** Tables, views, sequences, functions and types of `public` that are not an extension's. */
+export const HAND_TO_POSTGRES = `do $$
+declare item record;
+begin
+  for item in
+    select format('alter %s %s owner to postgres', case c.relkind when 'v' then 'view' when 'm' then 'materialized view' when 'S' then 'sequence' when 'f' then 'foreign table' else 'table' end, c.oid::regclass) as statement
+    from pg_class c
+    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'S', 'f') and c.relowner = 'supabase_admin'::regrole
+      and not exists (select 1 from pg_depend d where d.objid = c.oid and d.deptype in ('e', 'a', 'i'))
+    union all
+    select format('alter routine %s owner to postgres', p.oid::regprocedure)
+    from pg_proc p
+    where p.pronamespace = 'public'::regnamespace and p.proowner = 'supabase_admin'::regrole
+      and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
+    union all
+    select format('alter type %s owner to postgres', t.oid::regtype)
+    from pg_type t
+    where t.typnamespace = 'public'::regnamespace and t.typtype in ('e', 'd') and t.typowner = 'supabase_admin'::regrole
+      and not exists (select 1 from pg_depend d where d.objid = t.oid and d.deptype = 'e')
+  loop
+    execute item.statement;
+  end loop;
+end $$`
+
 /**
  * Restore a database backup into a project.
  *
@@ -656,11 +681,17 @@ export async function restoreDatabaseBackup(
       if (wipe.code !== 0) throw new Error(`Could not clear the storage rows of ${target.slug}: ${wipe.stderr.slice(-300)}`)
     }
 
-    // supabase_admin, not postgres: tables made through the SQL editor are owned by it, and
-    // --clean cannot ALTER a table its role does not own. The dump carries no owners (--no-owner),
-    // and default privileges in public re-grant anon/authenticated/service_role on what it creates.
+    // As `postgres`, which is what the SQL editor runs as and not a superuser: a dump may be an upload,
+    // and a superuser would let it run programs in the database's container. Tables an older Studio
+    // made belong to supabase_admin, so --clean could not replace them; they are handed over first.
+    // The dump carries no owners (--no-owner), and default privileges in public re-grant
+    // anon/authenticated/service_role on what it creates.
+    const handOver = await run('docker', [
+      'exec', container, 'psql', '-U', 'supabase_admin', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c', HAND_TO_POSTGRES,
+    ])
+    if (handOver.code !== 0) throw new Error(`Could not prepare ${target.slug} for the restore: ${handOver.stderr.slice(-300)}`)
     const restore = await run('docker', [
-      'exec', container, 'pg_restore', '-U', 'supabase_admin', '-d', database,
+      'exec', container, 'pg_restore', '-U', 'postgres', '-d', database,
       '--no-owner', '--no-acl', '--clean', '--if-exists', '--single-transaction',
       '-L', listInContainer, inContainer,
     ])
@@ -715,6 +746,8 @@ async function rebaseRestoredTenantDirectory(
     select: { value: true },
   })
   const bucket = bucketRow?.value?.trim() || 'stub'
+  // A setting of the project, used here as a folder name.
+  if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(bucket)) throw new Error(`Storage restore: "${bucket}" is not a bucket folder name`)
   const bucketRoot = path.join(volumePath, bucket)
 
   let entries: string[]
@@ -750,16 +783,18 @@ export async function restoreStorageBackup(
     throw new Error(`Backup is "${backup.status}" and cannot be restored.`)
   }
 
-  const volumePath = path.join(getProjectVolumesPath(target.slug), 'storage')
+  const volumes = getProjectVolumesPath(target.slug)
+  const volumePath = path.join(volumes, 'storage')
   await fs.mkdir(volumePath, { recursive: true })
-
-  const { code, stderr } = await run('tar', [...XATTRS, '-xzf', backup.filePath, '-C', volumePath])
-  if (code !== 0) throw new Error(`Storage restore failed for ${target.slug}: ${stderr.slice(-400)}`)
 
   // The archive preserves the SOURCE's tenant directory (`<bucket>/<source-slug>/...`), but the
   // target's storage service only looks under its own slug. Without this rebase the files are on
   // disk and every download still 500s with ENOENT — found by the #97 verification harness.
-  await rebaseRestoredTenantDirectory(volumePath, target)
+  await unpackInto(backup.filePath, volumePath, {
+    workIn: volumes,
+    tarArgs: [...XATTRS],
+    prepare: (folder) => rebaseRestoredTenantDirectory(folder, target),
+  })
 
   await prisma.projectBackup.update({
     where: { id: backup.id },

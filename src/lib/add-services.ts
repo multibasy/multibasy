@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
-import { ensureFunctionsEnvFile, ensureStudioAiEnv, namespaceContainerNames } from './compose'
+import { ensureFunctionsEnvFile, ensureFunctionsReadOnly, ensureStudioAiEnv, namespaceContainerNames } from './compose'
 import { getCoreBasePath } from './paths'
 import { withResourceLimits } from './resource-limits'
 import { PER_PROJECT_OPTIONAL, parseCompose, slimProjectCompose, type OptionalService } from './slim-compose'
@@ -25,7 +25,7 @@ export function projectComposeFromTemplate(
   options: { slug: string; gatewayPort: number; optional: OptionalService[] }
 ): string {
   let compose = namespaceContainerNames(template, options.slug)
-  compose = ensureFunctionsEnvFile(compose)
+  compose = ensureFunctionsReadOnly(ensureFunctionsEnvFile(compose))
   compose = ensureStudioAiEnv(compose)
   compose = compose.replace(/^name: supabase$/m, `name: ${options.slug}`)
   return slimProjectCompose(compose, {
