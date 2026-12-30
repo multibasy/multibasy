@@ -70,9 +70,9 @@ New projects run gotrue 2.200.0, on which the sign-in settings were proven; olde
 
 | Feature | State | What was run or seen |
 |---|---|---|
-| Buckets, upload, public and signed URLs, row rules | Works | upload and signed URL 200; rules proven in spec 014 |
+| Buckets, upload, public and signed URLs, row rules | Works | upload and signed URL 200; rules proven in spec 014. On for new projects, off under Services; older ones turn it on there |
 | Image transformations | Works | resized PNG returned |
-| Resumable upload (TUS) | Works | `tus-js-client`, 200 MB broken off at 84 MB and continued, checksum equal, test VM 2026-12-30, with the service key and the upload limit raised to 500 MB (default 50 MB, set on the project's Configure page). With a signed-in user under row rules: not run |
+| Resumable upload (TUS) | Works | `tus-js-client`, 200 MB broken off at 84 MB and continued, checksum equal, test VM 2026-12-30, with the service key and the upload limit raised to 500 MB (default 50 MB, set on the project's Configure page). Signed-in user under row rules: own folder allowed, another user's folder and no sign-in refused |
 | S3 protocol | Works | AWS SDK for JavaScript: create and list buckets, upload, 30 MB multipart, list, signed link, download, delete; another project's key and a wrong secret refused (403). One key pair per project; older projects turn it on in Configure (Storage restarts). Session-token (row rules) access: not run |
 | Object versioning, lifecycle rules | Not checked | |
 | Vector and analytics buckets (alpha on Cloud) | Missing | |

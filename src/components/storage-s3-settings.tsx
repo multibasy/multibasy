@@ -65,6 +65,18 @@ export function StorageS3Settings({ projectId }: { projectId: string }) {
     }
   }
 
+  // Both of these cut off every client that has the present pair.
+  const replace = () => {
+    if (confirm('Make a new S3 key pair? Connected clients stop working until they get the new one.')) {
+      void send({ method: 'POST' }, 'New key pair made. The old one no longer works.')
+    }
+  }
+  const remove = () => {
+    if (confirm('Remove the S3 key pair? Connected clients stop working.')) {
+      void send({ method: 'DELETE' }, 'The key pair no longer works.')
+    }
+  }
+
   if (!state && !message) return null
   if (state && !state.storage) {
     return (
@@ -114,10 +126,10 @@ export function StorageS3Settings({ projectId }: { projectId: string }) {
               <Button variant="outline" disabled={busy} onClick={() => void load(!revealed)}>
                 {revealed ? 'Hide' : 'Reveal'}
               </Button>
-              <Button variant="outline" disabled={busy} onClick={() => void send({ method: 'POST' }, 'New key pair made. The old one no longer works.')}>
+              <Button variant="outline" disabled={busy} onClick={replace}>
                 Replace
               </Button>
-              <Button variant="outline" disabled={busy} onClick={() => void send({ method: 'DELETE' }, 'The key pair no longer works.')}>
+              <Button variant="outline" disabled={busy} onClick={remove}>
                 Remove
               </Button>
             </div>
@@ -141,6 +153,10 @@ export function StorageS3Settings({ projectId }: { projectId: string }) {
                 Save
               </Button>
             </div>
+            <p className="text-xs text-muted-foreground">
+              A higher limit is also a question of disk: all projects share this server&apos;s disk, and there is no
+              storage quota per project.
+            </p>
           </div>
         )}
       </CardContent>

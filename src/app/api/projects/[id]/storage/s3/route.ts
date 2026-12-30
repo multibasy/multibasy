@@ -60,6 +60,8 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
 /** PUT `{ "fileSizeLimitMb": 500 }` sets the largest upload. */
 export async function PUT(request: NextRequest, { params }: RouteContext) {
   const { id } = await params
-  const { fileSizeLimitMb } = await request.json().catch(() => ({}))
+  // A body of `null` is valid JSON: it has no limit in it, like any other bad body.
+  const body = await request.json().catch(() => null)
+  const fileSizeLimitMb = (body as { fileSizeLimitMb?: unknown } | null)?.fileSizeLimitMb
   return write(request, id, 'project.upload_limit_set', () => setFileSizeLimit(id, fileSizeLimitMb))
 }

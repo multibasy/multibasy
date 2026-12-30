@@ -198,7 +198,7 @@ export async function createProject(
     databasePassword?: string
     security?: SecurityOptions
     /**
-     * Optional services (storage, realtime, functions) to keep from the start.
+     * Optional services (storage, realtime, functions) to keep from the start. Left out: storage.
      *
      * A project's compose is slimmed at creation (ADR-0003 phase 2): any of these not asked for
      * here is physically removed from the file and there is currently no path to add a removed
@@ -210,7 +210,8 @@ export async function createProject(
   } = {},
 ) {
   try {
-    const requestedRaw = [...new Set(options.enabledServices ?? [])]
+    // Storage is on unless the caller names another set, as on Cloud: about 175 MB at idle with the image service.
+    const requestedRaw = [...new Set(options.enabledServices ?? ['storage'])]
     const unknownOptional = requestedRaw.filter((s) => !PER_PROJECT_OPTIONAL.includes(s as OptionalService))
     if (unknownOptional.length > 0) {
       return {
