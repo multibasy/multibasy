@@ -28,7 +28,7 @@ const WORKS_TODAY = [
 const NOT_YET = [
   'Partly there: Edge Functions, logs explorer, usage reports, pause and resume, the shared pooler, resumable uploads, audit log, MCP server, key rotation and signing keys.',
   'Not there yet: passkeys, SAML SSO, an OAuth 2.1 server, third-party auth, branching, read replicas, a direct Postgres port from outside, a Management API, S3 protocol, and multiple regions.',
-  'PocketBase is new: server reboot and custom domain are not proven yet. One PocketBase version (0.44.0) is offered, with no upgrade button in the panel.',
+  'PocketBase is new: a custom domain is not proven yet. One PocketBase version (0.44.0) is offered, with no upgrade button in the panel.',
 ]
 
 const INSTALL_FACTS: { label: string; value: string }[] = [
@@ -104,7 +104,7 @@ export function Home() {
               </a>
             </div>
             <p className="mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-dim">
-              In development: the Supabase engine works today; PocketBase is new. Not proven yet: server reboot and custom domain; one PocketBase version is offered.
+              In development: the Supabase engine works today; PocketBase is new. Not proven yet: a custom domain; one PocketBase version is offered.
             </p>
           </div>
 
@@ -193,7 +193,7 @@ export function Home() {
                 ))}
               </ul>
               <p className="mt-5 rounded-lg border border-line bg-surface-850 px-4 py-3 text-xs leading-relaxed text-muted">
-                Not proven yet: server reboot and custom domain. One PocketBase version is offered (0.44.0), with no upgrade button in the panel.
+                Not proven yet: a custom domain. One PocketBase version is offered (0.44.0), with no upgrade button in the panel.
               </p>
             </div>
           </div>
