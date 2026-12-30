@@ -6,6 +6,8 @@ import { promisify } from 'util'
 import { prisma } from './db'
 import { getBackupsBasePath, getProjectVolumesPath } from './paths'
 import { unpackInto } from './safe-archive'
+import { startServices, stopServices } from './service-groups'
+import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { receiveDump, parseSha256, isGzipArchive } from './backup-upload'
 import { filterRestoreList, listingHasEndUsers, listingHasStorageObjects } from './backup-restore-list'
 
@@ -687,7 +689,7 @@ export async function restoreDatabaseBackup(
     // The dump carries no owners (--no-owner), and default privileges in public re-grant
     // anon/authenticated/service_role on what it creates.
     const handOver = await run('docker', [
-      'exec', container, 'psql', '-U', 'supabase_admin', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c', HAND_TO_POSTGRES,
+      'exec', ...PINNED_SEARCH_PATH, container, 'psql', '-U', 'supabase_admin', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c', HAND_TO_POSTGRES,
     ])
     if (handOver.code !== 0) throw new Error(`Could not prepare ${target.slug} for the restore: ${handOver.stderr.slice(-300)}`)
     const restore = await run('docker', [
@@ -787,14 +789,24 @@ export async function restoreStorageBackup(
   const volumePath = path.join(volumes, 'storage')
   await fs.mkdir(volumePath, { recursive: true })
 
-  // The archive preserves the SOURCE's tenant directory (`<bucket>/<source-slug>/...`), but the
-  // target's storage service only looks under its own slug. Without this rebase the files are on
-  // disk and every download still 500s with ENOENT — found by the #97 verification harness.
-  await unpackInto(backup.filePath, volumePath, {
-    workIn: volumes,
-    tarArgs: [...XATTRS],
-    prepare: (folder) => rebaseRestoredTenantDirectory(folder, target),
-  })
+  // Between checking a path and moving a file into place there is a moment where nothing holds
+  // it: a running storage container, already under somebody's control, could still swap a folder
+  // there for a link in that moment (closing that needs more than this). Stopping the one
+  // container that writes there removes the only thing that could race us, for the ordinary case
+  // of a restore with no such control already in play.
+  const stopped = await stopServices(path.dirname(volumes), ['storage', 'imgproxy']).catch(() => [])
+  try {
+    // The archive preserves the SOURCE's tenant directory (`<bucket>/<source-slug>/...`), but the
+    // target's storage service only looks under its own slug. Without this rebase the files are on
+    // disk and every download still 500s with ENOENT — found by the #97 verification harness.
+    await unpackInto(backup.filePath, volumePath, {
+      workIn: volumes,
+      tarArgs: [...XATTRS],
+      prepare: (folder) => rebaseRestoredTenantDirectory(folder, target),
+    })
+  } finally {
+    if (stopped.length > 0) await startServices(path.dirname(volumes), stopped).catch(() => undefined)
+  }
 
   await prisma.projectBackup.update({
     where: { id: backup.id },

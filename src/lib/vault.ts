@@ -20,6 +20,7 @@ import { prisma } from './db'
 import { masterStudioUrl } from './master'
 import { masterContainer } from './master-containers'
 import { getBackupsBasePath, getCoreBasePath, getProjectsBasePath } from './paths'
+import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { must, run } from './shell'
 
 /** Every copy of the last 15 days, the time the write-ahead log is kept: an earlier copy of a day is what a restore to earlier that day starts from. */
@@ -135,7 +136,7 @@ async function dumpDatabase(container: string, label: string, directory: string)
 async function dumpMaster(directory: string): Promise<void> {
   const container = await masterContainer('master-db')
   await dumpDatabase(container, 'the master database', directory)
-  await must('panel database dump', 'docker', ['exec', container, 'pg_dump', '-U', 'supabase_admin', '-d', 'postgres', '-Fc', '-n', 'multibasy'], {
+  await must('panel database dump', 'docker', ['exec', ...PINNED_SEARCH_PATH, container, 'pg_dump', '-U', 'supabase_admin', '-d', 'postgres', '-Fc', '-n', 'multibasy'], {
     stdoutFile: path.join(directory, 'panel.dump'),
   })
   await must('panel roles dump', 'docker', ['exec', container, 'pg_dumpall', '-U', 'supabase_admin', '--roles-only'], {

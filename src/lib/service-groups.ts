@@ -125,6 +125,14 @@ export async function stopServices(
   return target
 }
 
+/** The other half of `stopServices`: start exactly these services back up, and nothing else. */
+export async function startServices(projectDir: string, services: string[], timeoutMs = 60000): Promise<string[]> {
+  const present = await composeServicesPresent(projectDir, timeoutMs)
+  const target = services.filter((s) => present.has(s))
+  if (target.length > 0) await compose(projectDir, ['start', ...target], timeoutMs)
+  return target
+}
+
 /**
  * Recreate specific services so they pick up a changed environment.
  *
