@@ -6,6 +6,13 @@ set -e
 
 echo "Starting MultiBasy..."
 
+# The master database's address and password are written by its init service.
+if [ -f /secrets/env ]; then
+  set -a
+  . /secrets/env
+  set +a
+fi
+
 if [ -z "$DATABASE_URL" ]; then
   echo "Error: DATABASE_URL is not set."
   exit 1

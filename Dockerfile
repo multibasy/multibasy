@@ -56,6 +56,9 @@ COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/scripts/mail-relay.mjs ./mail-relay/relay.mjs
 COPY --from=builder /app/node_modules/nodemailer ./node_modules/nodemailer
 
+# The master database stack: its init service runs from this image.
+COPY --from=builder /app/system ./system
+
 # The PocketBase engine builds its images from these files.
 COPY --from=builder /app/engines/pocketbase ./engines/pocketbase
 

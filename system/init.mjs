@@ -84,6 +84,40 @@ export function serviceFiles(templates, secrets) {
   return files
 }
 
+/**
+ * The stack's one way in. It has no public address, and no route to `meta`, which asks for no key:
+ * Studio reaches it directly. The services behind the other routes check the token themselves.
+ */
+export function gatewayConfig() {
+  const ROUTES = [
+    { prefix: '/graphql/v1', cluster: 'rest', rewrite: '/rpc/graphql', headers: { 'Content-Profile': 'graphql_public' } },
+    { prefix: '/rest/v1/', cluster: 'rest', rewrite: '/' },
+    { prefix: '/auth/v1/', cluster: 'auth', rewrite: '/' },
+    { prefix: '/storage/v1/', cluster: 'storage', rewrite: '/' },
+    // Realtime finds its tenant by the first label of the host it is asked for.
+    { prefix: '/realtime/v1/', cluster: 'realtime', rewrite: '/socket/', host: 'realtime-dev' },
+  ]
+  const PORTS = { rest: 3000, auth: 9999, storage: 5000, realtime: 4000 }
+  const route = ({ prefix, cluster, rewrite, headers, host }) => ({
+    match: { prefix },
+    route: { cluster, prefix_rewrite: rewrite, ...(host ? { host_rewrite_literal: host } : {}) },
+    ...(headers ? { request_headers_to_add: Object.entries(headers).map(([key, value]) => ({ header: { key, value } })) } : {}),
+  })
+  const address = (host, port) => ({ socket_address: { address: host, port_value: port } })
+  return JSON.stringify({
+    static_resources: {
+      listeners: [{ address: address('0.0.0.0', 8000), filter_chains: [{ filters: [{ name: 'envoy.filters.network.http_connection_manager', typed_config: {
+        '@type': 'type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager',
+        stat_prefix: 'master',
+        upgrade_configs: [{ upgrade_type: 'websocket' }],
+        http_filters: [{ name: 'envoy.filters.http.router', typed_config: { '@type': 'type.googleapis.com/envoy.extensions.filters.http.router.v3.Router' } }],
+        route_config: { virtual_hosts: [{ name: 'master', domains: ['*'], routes: ROUTES.map(route) }] },
+      } }] }] }],
+      clusters: Object.entries(PORTS).map(([name, port]) => ({ name, type: 'STRICT_DNS', connect_timeout: '5s', load_assignment: { cluster_name: name, endpoints: [{ lb_endpoints: [{ endpoint: { address: address(name, port) } }] }] } })),
+    },
+  })
+}
+
 /** An installation from before the master database must be migrated, not started empty. */
 export function unmigratedDatabase(oldData, marker) {
   return fs.existsSync(path.join(oldData, 'PG_VERSION')) && !fs.existsSync(marker)
@@ -113,6 +147,8 @@ function main() {
   fs.mkdirSync(path.join(out, 'db', 'sql'), { recursive: true })
   for (const name of fs.readdirSync(path.join(HERE, 'sql'))) write(path.join(out, 'db', 'sql', name), fs.readFileSync(path.join(HERE, 'sql', name), 'utf8'))
   for (const name of ['db.sh', 'db-health.sh']) write(path.join(out, 'db', name), fs.readFileSync(path.join(HERE, name), 'utf8'))
+  fs.mkdirSync(path.join(out, 'gateway'), { recursive: true })
+  write(path.join(out, 'gateway', 'envoy.json'), gatewayConfig())
   write(path.join(out, 'realtime', 'entrypoint.sh'), fs.readFileSync(path.join(HERE, 'realtime-entrypoint.sh'), 'utf8'))
   console.log('master database: configuration written')
 }

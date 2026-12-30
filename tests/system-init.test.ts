@@ -5,7 +5,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 // @ts-expect-error a plain script that runs before anything is built
-import { fill, keptSecrets, makeSecrets, serviceFiles, unmigratedDatabase } from '../system/init.mjs'
+import { fill, gatewayConfig, keptSecrets, makeSecrets, serviceFiles, unmigratedDatabase } from '../system/init.mjs'
 
 const templates = JSON.parse(fs.readFileSync('system/env.json', 'utf8'))
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'system-init-'))
@@ -56,6 +56,13 @@ describe('the master database secrets', () => {
   it('keeps sign-up off in the stack and exposes no panel schema', () => {
     expect(templates.auth.GOTRUE_DISABLE_SIGNUP).toBe('true')
     expect(templates.rest.PGRST_DB_SCHEMAS).not.toContain('multibasy')
+  })
+
+  it('gives the gateway no way to the service that asks for no key', () => {
+    const config = gatewayConfig()
+    expect(config).not.toContain('meta')
+    expect(config).not.toContain('studio')
+    expect(config).toContain('/graphql/v1')
   })
 
   it('refuses to start beside an old panel database that was not migrated', () => {
