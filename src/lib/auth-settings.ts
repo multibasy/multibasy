@@ -5,6 +5,7 @@ import { PLATFORM_MAILS_PER_HOUR, PLATFORM_MAIL_KEY, usesRelay } from '@/lib/pla
 import { withProjectLock } from '@/lib/project-lock'
 import { SettingsRolledBack, applySettings } from '@/lib/settings-apply'
 import { gatewayGuardsForwardedAddress, syncSharedGateway } from '@/lib/tenant-gateway-apply'
+import { isDormantOnPurpose } from '@/lib/project-status'
 
 /** RSA 2048 in the form the auth service reads: PKCS#1, DER, base64. */
 export function newSamlKey(): string {
@@ -42,7 +43,7 @@ export async function readAuthOptions(projectId: string) {
 async function saveLocked(projectId: string, sent: unknown) {
   if (!sent || typeof sent !== 'object') throw new AuthOptionsError('Nothing to save')
   const { slug, status, env } = await load(projectId)
-  if (status === 'paused') throw new AuthOptionsError('Resume the project first', 409)
+  if (isDormantOnPurpose(status)) throw new AuthOptionsError('Resume the project first', 409)
 
   const changes: Record<string, string | null> = {}
   for (const [key, raw] of Object.entries(sent as Record<string, unknown>)) {

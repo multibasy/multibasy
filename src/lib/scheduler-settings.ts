@@ -9,6 +9,7 @@ import { prisma } from '@/lib/db'
 import { withProjectLock } from '@/lib/project-lock'
 import { getProjectsBasePath } from '@/lib/paths'
 import { SettingsRolledBack, applySettings } from '@/lib/settings-apply'
+import { isDormantOnPurpose } from '@/lib/project-status'
 
 export class SchedulerError extends Error {
   constructor(
@@ -29,7 +30,7 @@ async function load(projectId: string) {
 /** `waiting`: calls the application queued that were never sent; turning on would send them all. */
 export async function readScheduler(projectId: string): Promise<{ enabled: boolean; waiting: number }> {
   const { slug, status, enabled } = await load(projectId)
-  return { enabled, waiting: enabled || status === 'paused' ? 0 : await waitingRequests(slug) }
+  return { enabled, waiting: enabled || isDormantOnPurpose(status) ? 0 : await waitingRequests(slug) }
 }
 
 const psql = async (slug: string, database: string, sql: string) =>
@@ -57,7 +58,7 @@ async function enableSchedulerLocked(
 ): Promise<{ enabled: boolean; dropped: number; sent: number }> {
   const { slug, status, enabled } = await load(projectId)
   if (enabled) return { enabled, dropped: 0, sent: 0 }
-  if (status === 'paused') throw new SchedulerError('Resume the project first')
+  if (isDormantOnPurpose(status)) throw new SchedulerError('Resume the project first')
   // Jobs already scheduled in the `postgres` database would silently stop running after the change.
   if ((await count(slug, 'postgres', 'cron.job')) > 0) {
     throw new SchedulerError('There are jobs scheduled in the postgres database that would stop. Move or remove them first.')

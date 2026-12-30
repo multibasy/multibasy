@@ -7,6 +7,7 @@ import { MAIL_KINDS, MAIL_SERVICE, type MailKind, ensureMailTemplateEnv, isMailK
 import { getProjectsBasePath } from '@/lib/paths'
 import { withProjectLock } from '@/lib/project-lock'
 import { SettingsRolledBack, applySettings } from '@/lib/settings-apply'
+import { isDormantOnPurpose } from '@/lib/project-status'
 
 /**
  * Own subjects and bodies for the auth service's mails. It takes the subject from its environment and
@@ -54,7 +55,7 @@ async function setLocked(projectId: string, kind: string, input: { subject?: unk
 
   const project = await prisma.project.findUnique({ where: { id: projectId }, select: { slug: true, status: true } })
   if (!project) throw new MailTemplateError('No such project', 404)
-  if (project.status === 'paused') throw new MailTemplateError('Resume the project first', 409)
+  if (isDormantOnPurpose(project.status)) throw new MailTemplateError('Resume the project first', 409)
   const before = await stored(projectId, kind)
   const names = mailKeys(kind)
   // The service keeps a fetched body for ten minutes. A new text goes to a new file name, which
