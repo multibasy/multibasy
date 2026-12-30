@@ -152,3 +152,43 @@ jobs:
         run: npx vitest run tests/readonly-sql.test.ts
         env:
           PG_TEST: "1"
+
+  official-clients:
+    name: Official CLI and MCP server against the panel
+    runs-on: ubuntu-latest
+    if: "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}"
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:ci-only@localhost:5432/postgres
+      NEXTAUTH_SECRET: ci-only-not-a-secret
+      NEXTAUTH_URL: http://localhost:3000
+      PANEL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npx prisma db push
+      - run: npm run build
+        env:
+          SKIP_ENV_VALIDATION: "true"
+      - name: Install the clients
+        run: npm install --prefix "$RUNNER_TEMP/clients" supabase@3.8.0 @supabase/mcp-server-supabase@0.23.0
+      - name: Run them
+        run: |
+          npm start > "$RUNNER_TEMP/panel.log" 2>&1 &
+          timeout 90 sh -c 'until curl -s -o /dev/null "$PANEL/v1/profile"; do sleep 2; done'
+          CLI="$RUNNER_TEMP/clients/node_modules/.bin/supabase" MCP="$RUNNER_TEMP/clients/node_modules/.bin/mcp-server-supabase" node tests/e2e/official-clients.mjs
+      - name: Panel log
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/panel.log"
