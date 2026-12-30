@@ -127,3 +127,30 @@ export async function claimActiveSlot(ownerId: string, projectId: string): Promi
     return { ok: true }
   })
 }
+
+/**
+ * Moves a project's `ownerId` — organization ownership transfer, not the active (2) check's own
+ * concern, calls this for each project the departing owner personally held (specs/018). Never
+ * refuses the move itself: the new owner's active limit is only ever the reason the project lands
+ * ASLEEP instead of keeping whatever it was, not a reason the transfer as a whole fails halfway.
+ * An unlimited new owner (`projectLimit` null) always just keeps the project's status as it was.
+ */
+export async function transferProjectOwner(projectId: string, newOwnerId: string): Promise<void> {
+  const [project, account] = await Promise.all([
+    prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { status: true } }),
+    prisma.user.findUnique({ where: { id: newOwnerId }, select: { projectLimit: true } }),
+  ])
+  const wasActive = !DORMANT_STATUSES.includes(project.status)
+  if (account?.projectLimit === null || account?.projectLimit === undefined || !wasActive) {
+    await prisma.project.update({ where: { id: projectId }, data: { ownerId: newOwnerId } })
+    return
+  }
+
+  await withAccountLock(newOwnerId, async () => {
+    const preview = await previewActiveSlot(newOwnerId, projectId)
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { ownerId: newOwnerId, ...(preview.ok ? {} : { status: 'asleep' }) },
+    })
+  })
+}

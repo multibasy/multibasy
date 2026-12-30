@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { recordAudit } from '@/lib/access'
 import { getSessionUser } from '@/lib/auth'
+import { transferProjectOwner } from '@/lib/account-capacity'
+import { syncRoutes } from '@/lib/engines/pocketbase'
 import { FORMER_OWNER_ROLE, decideOwnershipTransfer, statusForDecision } from '@/lib/org-lifecycle'
 
 /**
@@ -57,6 +59,14 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       )
     }
 
+    // Projects the departing owner personally held, not every project in the org (a member's own
+    // project moves with the member, not with the org's ownership) — specs/018. Read before the
+    // transaction so the set is fixed before anything else moves.
+    const ownedProjects = await prisma.project.findMany({
+      where: { organizationId: orgId, ownerId: organization.ownerId },
+      select: { id: true, engine: true },
+    })
+
     // Both representations of ownership move together, or neither does.
     await prisma.$transaction([
       prisma.organization.update({
@@ -72,6 +82,12 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         data: { role: FORMER_OWNER_ROLE },
       }),
     ])
+
+    // The new owner's active limit decides only whether a project keeps running, never whether
+    // the transfer itself goes through — it always lands with the new owner, asleep if there was
+    // no room to keep it active.
+    for (const project of ownedProjects) await transferProjectOwner(project.id, target!.userId)
+    if (ownedProjects.some((project) => project.engine === 'pocketbase')) await syncRoutes()
 
     await recordAudit({
       action: 'org.ownership_transfer',
