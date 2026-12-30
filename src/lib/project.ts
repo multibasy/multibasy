@@ -693,12 +693,11 @@ async function deployProjectLocked(projectId: string) {
         throw new Error('Network connectivity issue: Unable to reach Docker registry. This might be due to:\n\n1. Internet connection issues\n2. Corporate firewall blocking Docker registry\n3. DNS resolution problems\n\nSolution: Try running "docker pull supabase/postgres" manually to test connectivity, or work with your IT team to allow access to Docker Hub.')
       } else if (errorMessage.includes('permission denied')) {
         throw new Error('Docker permission denied. Please ensure:\n\n1. Docker Desktop is running\n2. Your user is in the "docker" group (Linux/Mac)\n3. You have administrator privileges (Windows)')
-      } else if (errorMessage.includes('not found')) {
+      } else if (/docker(-compose)?: (command )?not found|spawn docker\S* ENOENT/.test(errorMessage)) {
         throw new Error('Docker or Docker Compose not found. Please install Docker Desktop from https://docker.com/products/docker-desktop')
-      } else if (errorMessage.includes('image') && errorMessage.includes('not found')) {
-        throw new Error('Required Docker images not found. Please ensure you have internet connectivity and try again, or manually pull images with "docker compose pull"')
       } else {
-        throw new Error(`Docker deployment failed: ${errorMessage}`)
+        // Docker's own last words name the image or the service; a guess from one phrase does not.
+        throw new Error(`Docker deployment failed:\n${errorMessage.trim().slice(-800)}`)
       }
     }
 

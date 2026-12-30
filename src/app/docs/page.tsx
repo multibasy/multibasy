@@ -44,7 +44,7 @@ export default function DocsPage() {
           </Link>
           <nav className="flex items-center gap-4 text-sm">
             <a
-              href="https://supabase-multitenant.github.io"
+              href="https://github.com/multibasy/multibasy/tree/main/docs"
               className="text-muted-foreground hover:text-foreground"
             >
               Website
@@ -149,7 +149,7 @@ export default function DocsPage() {
           <p>Self-host Supabase \u2014 your own Supabase-style cloud.</p>
           <p className="mt-2">
             <a
-              href="https://supabase-multitenant.github.io"
+              href="https://github.com/multibasy/multibasy/tree/main/docs"
               className="hover:text-foreground"
             >
               Website
