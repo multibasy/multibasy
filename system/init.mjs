@@ -90,7 +90,8 @@ export function serviceFiles(templates, secrets, foreign = []) {
   const files = {}
   for (const [service, values] of Object.entries(templates)) files[service] = { env: envFile(values), 'run.sh': run }
   files.db.env += `MULTIBASY_DB_PASSWORD=${quote(secrets.MULTIBASY_DB_PASSWORD)}\n`
-  files.rest = { 'db-uri': fill(templates.rest.PGRST_DB_URI, secrets), 'jwt-secret': secrets.JWT_SECRET }
+  // PostgREST reads these two from files (compose names them); its env only drops the host's settings.
+  files.rest = { env: forget, 'run.sh': run, 'db-uri': fill(templates.rest.PGRST_DB_URI, secrets), 'jwt-secret': secrets.JWT_SECRET }
   files.panel = {
     env: `DATABASE_URL=${quote(`postgresql://multibasy:${secrets.MULTIBASY_DB_PASSWORD}@master-db:5432/postgres?schema=multibasy`)}\nMASTER_STUDIO_URL='http://studio:3000'\n`,
   }

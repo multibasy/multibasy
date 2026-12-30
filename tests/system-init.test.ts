@@ -57,6 +57,12 @@ describe('the master database secrets', () => {
     expect(() => fill('@@NOT_THERE@@', secrets)).toThrow('NOT_THERE')
   })
 
+  it('start rest like every other service, dropping the host settings first', () => {
+    const files = serviceFiles(templates, makeSecrets(), ['NEXTAUTH_SECRET'])
+    expect(files.rest['run.sh']).toBe(files.auth['run.sh'])
+    expect(files.rest.env).toBe('unset NEXTAUTH_SECRET\n')
+  })
+
   it('forget what the host adds to every container, and name the database administrator', () => {
     const host = { PATH: '/bin', PORT: '3000', POSTGRES_USER: 'someone', NEXTAUTH_SECRET: 'x', 'BASH_FUNC_x%%': '() { :; }' }
     const names = foreignNames(host)

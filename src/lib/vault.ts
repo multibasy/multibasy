@@ -295,6 +295,7 @@ async function snapshot(projects: { slug: string }[]): Promise<VaultRun> {
       }
     }
     await dumpPanel(path.join(paths.staging, 'panel'))
+    await fs.mkdir(getProjectsBasePath(), { recursive: true })
 
     if ((await run('restic', ['cat', 'config'], { env })).code !== 0) {
       await must('creating the vault', 'restic', ['init'], { env })

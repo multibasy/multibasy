@@ -94,7 +94,8 @@ services:
 
   rest:
     networks: [master]
-    image: postgrest/postgrest:v14.18
+    build:
+      context: ./system/rest
     restart: unless-stopped
     depends_on:
       system-init:
@@ -109,6 +110,8 @@ services:
       start_period: 20s
     volumes:
       - secrets-rest:/secrets:ro
+    entrypoint: ["/bin/sh", "/secrets/run.sh"]
+    command: ["postgrest"]
     environment:
       PGRST_DB_URI: "@/secrets/db-uri"
       PGRST_JWT_SECRET: "@/secrets/jwt-secret"

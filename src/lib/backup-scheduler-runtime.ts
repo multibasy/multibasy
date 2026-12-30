@@ -8,6 +8,9 @@
  *   BACKUP_CHECK_MINUTES=15            how often to look
  */
 
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+
 import { DATABASE_STACKS } from '@/lib/engines/stacks'
 import { prisma } from '@/lib/db'
 import {
@@ -20,7 +23,7 @@ import {
   DEFAULT_BACKUP_INTERVAL_HOURS,
   projectsDueForBackup,
 } from '@/lib/backup-scheduler'
-import { lastVaultRun, runVault, shipWal } from '@/lib/vault'
+import { lastVaultRun, runVault, shipWal, vaultPaths } from '@/lib/vault'
 import { enablePitr, ensureReceiver, pitrProjects, pruneWal } from '@/lib/wal'
 import { MASTER_SLUG, masterStudioUrl } from '@/lib/master'
 
@@ -51,9 +54,20 @@ async function walPass(): Promise<void> {
   }
 }
 
+/** When the panel's data moved into the master database (the mark's content), or 0 without one. */
+async function movedToMasterAt(): Promise<number> {
+  if (!masterStudioUrl()) return 0
+  const mark = path.join(vaultPaths().data, 'system', 'master-in-use')
+  return Date.parse((await fs.readFile(mark, 'utf8').catch(() => '')).trim()) || 0
+}
+
 /** The encrypted platform snapshot, on the same interval as the project backups. */
 async function vaultIfDue(intervalMs: number): Promise<void> {
-  if (Date.now() - (await lastVaultRun()) < intervalMs) return
+  // A move into the master database is not finished until the vault holds a copy of it.
+  const moved = await movedToMasterAt()
+  const last = await lastVaultRun()
+  const owed = moved > last
+  if (!owed && Date.now() - last < intervalMs) return
   try {
     const projects = await prisma.project.findMany({ where: DATABASE_STACKS, select: { slug: true } })
     const result = await runVault(projects)
@@ -61,6 +75,7 @@ async function vaultIfDue(intervalMs: number): Promise<void> {
     for (const failure of result.failed) console.error(`[vault] ${failure.slug}: ${failure.error}`)
   } catch (error) {
     console.error(`[vault] failed: ${error instanceof Error ? error.message : error}`)
+    if (owed) console.error('[vault] THE MASTER DATABASE HAS NO COPY IN THE VAULT YET. It is tried again with the next check.')
   }
 }
 

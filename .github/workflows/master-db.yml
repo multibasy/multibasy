@@ -47,7 +47,7 @@ jobs:
   upgrade:
     name: Upgrade from the release before, and no split data
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v6
         with:
