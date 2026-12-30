@@ -2,16 +2,9 @@
  * The apps that may sign people in with a project (its OAuth 2.1 server), managed through the auth
  * service's admin API with the project's service_role key, which stays on the server.
  */
-import { storageTarget } from '@/lib/tenant-storage'
+import { AuthAdminError as OAuthAppError, authAdmin, authAnswer, checkedId } from '@/lib/auth-admin'
 
-export class OAuthAppError extends Error {
-  constructor(
-    message: string,
-    readonly status = 502
-  ) {
-    super(message)
-  }
-}
+export { OAuthAppError }
 
 export interface OAuthApp {
   client_id: string
@@ -23,29 +16,8 @@ export interface OAuthApp {
   client_secret?: string
 }
 
-const CLIENT_ID = /^[0-9a-fA-F-]{36}$/
-
-async function call(projectId: string, path: string, init: RequestInit = {}): Promise<Response> {
-  const { apiUrl, key } = await storageTarget(projectId)
-  try {
-    return await fetch(`${apiUrl}/auth/v1/admin/oauth/clients${path}`, {
-      ...init,
-      headers: { apikey: key, authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      redirect: 'manual',
-    })
-  } catch {
-    throw new OAuthAppError('The auth service is unreachable')
-  }
-}
-
-async function answer(response: Response) {
-  const data = await response.json().catch(() => ({}))
-  if (response.ok) return data
-  // The service's own message says what is wrong with an address; its other errors are not the caller's.
-  if (response.status === 400 || response.status === 422) throw new OAuthAppError(String(data.msg ?? data.message ?? 'Refused'), 400)
-  if (response.status === 404) throw new OAuthAppError(String(data.msg ?? 'No such app'), 404)
-  throw new OAuthAppError(`The auth service answered ${response.status}`)
-}
+const call = (projectId: string, path: string, init: RequestInit = {}) => authAdmin(projectId, `oauth/clients${path}`, init)
+const answer = (response: Response) => authAnswer(response, 'No such app')
 
 /** `enabled: false` while the project's OAuth server is off. */
 export async function listOAuthApps(projectId: string): Promise<{ enabled: boolean; apps: OAuthApp[] }> {
@@ -70,17 +42,11 @@ export async function createOAuthApp(projectId: string, sent: unknown): Promise<
   )
 }
 
-function checked(clientId: string): string {
-  // It goes into the path of a request made with the service key.
-  if (!CLIENT_ID.test(clientId)) throw new OAuthAppError('No such app', 404)
-  return clientId
-}
-
 export async function deleteOAuthApp(projectId: string, clientId: string): Promise<void> {
-  const response = await call(projectId, `/${checked(clientId)}`, { method: 'DELETE' })
+  const response = await call(projectId, `/${checkedId(clientId, 'No such app')}`, { method: 'DELETE' })
   if (!response.ok) await answer(response)
 }
 
 export async function newOAuthAppSecret(projectId: string, clientId: string): Promise<OAuthApp> {
-  return answer(await call(projectId, `/${checked(clientId)}/regenerate_secret`, { method: 'POST' }))
+  return answer(await call(projectId, `/${checkedId(clientId, 'No such app')}/regenerate_secret`, { method: 'POST' }))
 }

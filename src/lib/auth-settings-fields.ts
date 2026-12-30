@@ -101,6 +101,10 @@ export const AUTH_FIELDS: AuthField[] = [
     hint: 'Anyone who can reach the project can then add an app, as MCP clients do',
   }),
 
+  f('SAML SSO', 'GOTRUE_SAML_ENABLED', 'Sign-in through a company identity provider (SAML 2.0)', 'bool', {
+    hint: 'A signing key is made for the project. Add the identity providers under SSO providers',
+  }),
+
   f('Phone', 'ENABLE_PHONE_SIGNUP', 'Phone sign-in', 'bool'),
   f('Phone', 'ENABLE_PHONE_AUTOCONFIRM', 'Skip phone confirmation', 'bool'),
   f('Phone', 'GOTRUE_SMS_PROVIDER', 'SMS provider', 'choice', {
@@ -180,6 +184,15 @@ export function combinedError(env: Record<string, string>): string | null {
  */
 export function withAuthIssuer(compose: string): string {
   return compose.replace(/^([ \t]*GOTRUE_JWT_ISSUER:[ \t]*\$\{API_EXTERNAL_URL\})[ \t]*$/m, '$1/auth/v1')
+}
+
+/**
+ * SAML addresses (metadata and the assertion consumer) are built from this, else from
+ * `API_EXTERNAL_URL`, which here has no `/auth/v1`: an identity provider would post into nothing.
+ */
+export function withSamlUrl(compose: string): string {
+  if (/^[ \t]*GOTRUE_SAML_EXTERNAL_URL:/m.test(compose)) return compose
+  return compose.replace(/^([ \t]*)(GOTRUE_SAML_ENABLED:.*)$/m, '$1$2\n$1GOTRUE_SAML_EXTERNAL_URL: ${API_EXTERNAL_URL}/auth/v1')
 }
 
 const upstream = (key: string) => !key.startsWith('GOTRUE_')
