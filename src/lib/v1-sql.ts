@@ -63,7 +63,7 @@ export const migrationVersion = (at: Date): string => at.toISOString().replace(/
 
 /** Run a migration and record it, in one transaction: both or neither. */
 export async function applyMigration(actor: TokenActor, ref: string, body: unknown, signal: AbortSignal) {
-  if (!(await writes(actor))) throw new TokenError('A read token cannot apply migrations', 403)
+  if (!(await writes(actor))) throw new TokenError('This token may not apply migrations: it is a read token, or its person may no longer', 403)
   const { name, query } = (body ?? {}) as { name?: unknown; query?: unknown }
   if (typeof query !== 'string' || !query.trim()) throw new TokenError('`query` is the SQL of the migration', 400)
   const db = await database(actor, ref)

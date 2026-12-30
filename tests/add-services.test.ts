@@ -60,6 +60,13 @@ const born = (optional: Parameters<typeof projectComposeFromTemplate>[1]['option
 const names = (compose: string) => parseCompose(compose).services.map((s) => s.name).sort()
 
 describe('adding an optional service to an existing project (#148)', () => {
+  it('adds functions with its folder mounted read-only', () => {
+    const withMount = template.replace(/^  functions:$/m, '  functions:\n    volumes:\n      - ./volumes/functions:/home/deno/functions:Z')
+    expect(withMount).not.toBe(template)
+    const built = projectComposeFromTemplate(withMount, { slug: SLUG, gatewayPort: PORT, optional: ['functions'] })
+    expect(built).toContain('- ./volumes/functions:/home/deno/functions:ro,Z')
+  })
+
   it('adds storage to a project born without it, built the way creation builds it', () => {
     const current = born([])
     expect(names(current)).not.toContain('storage')

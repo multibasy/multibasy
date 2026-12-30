@@ -129,6 +129,20 @@ export function ensureFunctionsEnvFile(composeContent: string): string {
 }
 
 /**
+ * Mount the functions folder read-only in the edge runtime. Only the panel writes there; code in a
+ * function has no reason to. Idempotent; a compose without the mount is returned as it is.
+ */
+export function ensureFunctionsReadOnly(composeContent: string): string {
+  return composeContent.replace(
+    /^([ \t]*-[ \t]+["']?\.\/volumes\/functions:\/home\/deno\/functions)(?::([A-Za-z,]+))?(["']?[ \t]*)$/gm,
+    (_line, mount: string, options: string | undefined, end: string) => {
+      const kept = (options ?? '').split(',').filter((o) => o && o !== 'ro' && o !== 'rw')
+      return `${mount}:${['ro', ...kept].join(',')}${end}`
+    }
+  )
+}
+
+/**
  * Make the `studio` service take its AI provider from the environment.
  *
  * The assistant reads `OPENAI_API_KEY` and `OPENAI_BASE_URL` and nothing else, so a project whose

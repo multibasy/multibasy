@@ -34,7 +34,7 @@ once per project. A full token's runs as `postgres`, 2 minutes.
 
 **Functions and secrets** (full token): `functions deploy --use-api` (without the flag the CLI
 bundles locally, which this server does not take), `secrets set`, `unset` and `list`, and the MCP
-server's `deploy_edge_function`. The project must have been created with Edge Functions. A function starts at `index.ts`; `_shared` files go along; 100 files
+server's `deploy_edge_function`. A function starts at `index.ts`; `_shared` files go along; 100 files
 or 5 MiB. New secrets apply at once: the functions service restarts.
 
 Whether a function checks the caller's token is **one setting for the whole project**
