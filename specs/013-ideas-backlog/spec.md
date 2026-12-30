@@ -39,7 +39,7 @@ Egress, database size, MAU and file storage against plan limits (#64). Measured 
 
 ### User Story 4 - SSO per organization (Priority: P3, idea, deferred)
 
-SAML/OIDC sign-in per organization (#65).
+SAML/OIDC sign-in per organization (#65). Planned in [017 story 5](../017-panel-sign-in/spec.md).
 
 ---
 

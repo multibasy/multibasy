@@ -33,6 +33,10 @@ specs/
   011-supabase-cloud-parity/              P0–P3 parity issues (#145–#160, docs/parity-gap.md)
   012-tenancy-security-hardening/         "MK:" security-review issues (#133–#143)
   013-ideas-backlog/                      parked ideas; promote to a spec after a decision
+  014-switch-readiness/                   moving real projects onto the platform
+  015-pocketbase-engine/                  PocketBase as the second engine
+  016-multibasy/                          one platform, two engines: decisions and order
+  017-panel-sign-in/                      signing in to the panel: Google, GitHub, Claude, ChatGPT, SSO
     spec.md      what / why     (Spec Kit specify)
     plan.md      how            (Spec Kit plan)
     tasks.md     ordered work   (Spec Kit tasks)
