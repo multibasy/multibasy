@@ -5,6 +5,7 @@
  * Secrets reach the services through volumes because a compose `env_file` is read before any
  * container runs, so a file made here could never be one.
  */
+import { execFileSync } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -118,6 +119,27 @@ export function gatewayConfig() {
   })
 }
 
+/**
+ * A release with another database image gets a copy of the database first, the way back if the new
+ * image makes trouble (scripts/restore-master-db.sh --before-upgrade). The database is stopped at
+ * this point: compose replaces its container, and it starts only after this has finished.
+ */
+export function copyBeforeUpgrade({ image, store, data, config }) {
+  const record = path.join(store, 'db-image')
+  const before = fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim() : ''
+  if (before && before !== image && fs.existsSync(path.join(data, 'PG_VERSION'))) {
+    const to = path.join(store, 'before-upgrade')
+    fs.rmSync(to, { recursive: true, force: true })
+    fs.mkdirSync(to, { recursive: true, mode: 0o700 })
+    // `cp -a` keeps owners and permissions, which Postgres insists on.
+    execFileSync('cp', ['-a', data, path.join(to, 'data')])
+    execFileSync('cp', ['-a', config, path.join(to, 'config')])
+    fs.writeFileSync(path.join(to, 'image'), `${before}\n`)
+    console.log(`master database: copied before the change from ${before} to ${image}`)
+  }
+  fs.writeFileSync(record, `${image}\n`)
+}
+
 function write(file, content) {
   fs.rmSync(file, { force: true })
   // Readable inside the one container that mounts the volume, whatever user it runs as.
@@ -141,6 +163,12 @@ function main() {
   fs.mkdirSync(path.join(out, 'gateway'), { recursive: true })
   write(path.join(out, 'gateway', 'envoy.json'), gatewayConfig())
   write(path.join(out, 'realtime', 'entrypoint.sh'), fs.readFileSync(path.join(HERE, 'realtime-entrypoint.sh'), 'utf8'))
+  copyBeforeUpgrade({
+    image: fs.readFileSync(path.join(HERE, 'db-image'), 'utf8').trim(),
+    store,
+    data: process.env.MASTER_DATA_DIR || '/master-db',
+    config: process.env.MASTER_CONFIG_DIR || '/master-config',
+  })
   console.log('master database: configuration written')
 }
 

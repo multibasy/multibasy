@@ -3,6 +3,9 @@
 #
 #   sudo scripts/restore-master-db.sh                              the newest copy
 #   sudo scripts/restore-master-db.sh --at "2026-12-30 14:05:00+00"   that moment (needs the log)
+#   sudo scripts/restore-master-db.sh --before-upgrade             the copy made before the database
+#                                                                image last changed (then check out
+#                                                                the release that used the old one)
 #   options: --files  also put Storage files back   --yes  do not ask
 #
 # The present database is kept beside the restored one, and is put back if the restore fails.
@@ -15,6 +18,7 @@ SLUG=multibasy-system
 AT=
 FILES=no
 YES=no
+UPGRADE=no
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
@@ -22,11 +26,12 @@ while [ $# -gt 0 ]; do
         --at) [ $# -gt 1 ] || fail "--at needs a time"; AT=$2; shift 2 ;;
         --files) FILES=yes; shift ;;
         --yes) YES=yes; shift ;;
+        --before-upgrade) UPGRADE=yes; shift ;;
         *) fail "unknown option $1" ;;
     esac
 done
 [ "$(id -u)" = 0 ] || fail "run as root (sudo)"
-[ -f "$DATA/shared/backup-vault.key" ] || fail "no vault key at $DATA/shared/backup-vault.key"
+[ "$UPGRADE" = yes ] || [ -f "$DATA/shared/backup-vault.key" ] || fail "no vault key at $DATA/shared/backup-vault.key"
 case $AT in *[\'\\]*) fail "the time must not contain quotes or backslashes" ;; esac
 
 # The master's database container is the one that keeps its data in the volume master_data.
@@ -58,25 +63,34 @@ restic() {
 }
 node() { docker run --rm -i -v "$DATA:$DATA" --entrypoint node "$tools" "$@"; }
 
-say "Looking for a copy in the vault..."
-restic snapshots --tag platform --json >"$work/snapshots.json" || fail "cannot read the vault"
-snapshot=$(AT="$AT" node -e '
+before=$DATA/system/before-upgrade
+if [ "$UPGRADE" = yes ]; then
+    [ -z "$AT" ] && [ "$FILES" = no ] || fail "--before-upgrade takes no other copy options"
+    [ -f "$before/data/PG_VERSION" ] || fail "there is no copy from before an upgrade"
+    copied="before the change from $(cat "$before/image")"
+    snapshot=local
+else
+    say "Looking for a copy in the vault..."
+    restic snapshots --tag platform --json >"$work/snapshots.json" || fail "cannot read the vault"
+    snapshot=$(AT="$AT" node -e '
 const at = process.argv[2] ? Date.parse(process.argv[2].replace(" ", "T").replace(/\+00$/, "Z")) : Infinity
 if (Number.isNaN(at)) { console.error("cannot read the time"); process.exit(1) }
 const list = JSON.parse(require("fs").readFileSync(process.argv[1])).filter((s) => Date.parse(s.time) <= at)
 list.sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
 if (list.length) console.log(list.at(-1).short_id + " " + list.at(-1).time)
 ' "$work/snapshots.json" "$AT")
-[ -n "$snapshot" ] || fail "there is no copy from before that moment"
-copied=${snapshot#* }
-snapshot=${snapshot%% *}
+    [ -n "$snapshot" ] || fail "there is no copy from before that moment"
+    copied=${snapshot#* }
+    snapshot=${snapshot%% *}
 
-include="--include $DATA/vault-staging/panel"
-[ "$FILES" = no ] || include="$include --include $DATA/system/storage"
-# shellcheck disable=SC2086
-restic restore "$snapshot" --target "$work/out" $include >/dev/null || fail "cannot restore from the vault"
-copy=$work/out$DATA/vault-staging/panel
-[ -s "$copy/base.tar" ] && [ -s "$copy/db-config.tar" ] || fail "that snapshot holds no copy of the master database"
+    include="--include $DATA/vault-staging/panel"
+    [ "$FILES" = no ] || include="$include --include $DATA/system/storage"
+    # shellcheck disable=SC2086
+    restic restore "$snapshot" --target "$work/out" $include >/dev/null || fail "cannot restore from the vault"
+    copy=$work/out$DATA/vault-staging/panel
+    [ -s "$copy/base.tar" ] && [ -s "$copy/db-config.tar" ] || fail "that snapshot holds no copy of the master database"
+
+fi
 
 log=
 if [ -n "$AT" ]; then
@@ -130,8 +144,13 @@ mv "$data" "$kept"
 mkdir -m 700 "$data"
 mv "$config" "$kept_config"
 mkdir -m 755 "$config"
-tar -C "$data" -xf "$copy/base.tar" || put_back "cannot unpack the database"
-tar -C "$config" -xf "$copy/db-config.tar" || put_back "cannot unpack its keys"
+if [ "$UPGRADE" = yes ]; then
+    cp -a "$before/data/." "$data/" || put_back "cannot copy the database back"
+    cp -a "$before/config/." "$config/" || put_back "cannot copy its keys back"
+else
+    tar -C "$data" -xf "$copy/base.tar" || put_back "cannot unpack the database"
+    tar -C "$config" -xf "$copy/db-config.tar" || put_back "cannot unpack its keys"
+fi
 if [ -n "$AT" ]; then
     cp -r "$log" "$data/wal_replay"
     : >"$data/recovery.signal"
@@ -168,7 +187,7 @@ if [ -n "$AT" ]; then
 fi
 
 # The secrets do not change; they are only put back where they are gone.
-if [ ! -f "$DATA/system/secrets.json" ]; then
+if [ "$UPGRADE" = no ] && [ ! -f "$DATA/system/secrets.json" ]; then
     mkdir -p -m 700 "$DATA/system"
     install -m 600 "$copy/system-secrets.json" "$DATA/system/secrets.json"
 fi
@@ -177,6 +196,8 @@ if [ "$FILES" = yes ] && [ -d "$work/out$DATA/system/storage" ]; then
     [ ! -d "$DATA/system/storage" ] || mv "$DATA/system/storage" "$DATA/system/storage.before-restore"
     mv "$work/out$DATA/system/storage" "$DATA/system/storage"
 fi
+
+[ "$UPGRADE" = no ] || cp "$before/image" "$DATA/system/db-image"
 
 # The log so far belongs to the database that was replaced: it moves aside, still restorable.
 if [ -n "$(ls -A "$DATA/wal/$SLUG" 2>/dev/null)" ]; then

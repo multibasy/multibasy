@@ -34,6 +34,9 @@ services:
     entrypoint: ["node", "/app/system/init.mjs"]
     volumes:
       - /data/system:/data/system
+      # Read only: to copy the database aside before a release with another database image.
+      - master_data:/master-db:ro
+      - master_config:/master-config:ro
       - secrets-db:/out/db
       - secrets-gateway:/out/gateway
       - secrets-auth:/out/auth

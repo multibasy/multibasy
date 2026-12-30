@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { fill, gatewayConfig, keptSecrets, makeSecrets as make, serviceFiles as filesFor } from '../system/init.mjs'
+import { copyBeforeUpgrade, fill, gatewayConfig, keptSecrets, makeSecrets as make, serviceFiles as filesFor } from '../system/init.mjs'
 
 // The script is plain JavaScript; these are the shapes the tests read.
 const makeSecrets = make as () => Record<string, string>
@@ -66,5 +66,22 @@ describe('the master database secrets', () => {
     expect(config).not.toContain('meta')
     expect(config).not.toContain('studio')
     expect(config).toContain('/graphql/v1')
+  })
+
+  it('copies the database aside when a release brings another database image, and only then', () => {
+    const [store, data, config] = [temp(), temp(), temp()]
+    const run = (image: string) => copyBeforeUpgrade({ image, store, data, config })
+    fs.writeFileSync(path.join(data, 'PG_VERSION'), '17')
+    run('postgres:a')
+    run('postgres:a')
+    expect(fs.existsSync(path.join(store, 'before-upgrade'))).toBe(false)
+    run('postgres:b')
+    expect(fs.readFileSync(path.join(store, 'before-upgrade', 'data', 'PG_VERSION'), 'utf8')).toBe('17')
+    expect(fs.readFileSync(path.join(store, 'before-upgrade', 'image'), 'utf8').trim()).toBe('postgres:a')
+  })
+
+  it('records the image the compose file runs', () => {
+    const image = fs.readFileSync('system/db-image', 'utf8').trim()
+    expect(fs.readFileSync('docker-compose.yml', 'utf8')).toContain(`\n  master-db:\n    networks: [master]\n    image: ${image}\n`)
   })
 })
