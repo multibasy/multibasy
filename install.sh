@@ -102,6 +102,19 @@ fi
 INTERNAL_ADDRESS=${INTERNAL_ADDRESS:-10.0.2.1}
 INTERNAL_SUBNET=${INTERNAL_ADDRESS%.*}.0/24
 
+# A release with another database image copies the master database aside before it starts. Without
+# room for that, stop here, where the installed release is still running and nothing was changed.
+last_image=$(cat "$DATA_DIR/system/upgrade/db-image" 2>/dev/null || true)
+if [ -n "$last_image" ] && [ "$last_image" != "$(cat "$SOURCE_DIR/system/db-image")" ]; then
+    volume=$(docker volume inspect -f '{{.Mountpoint}}' supabase-multitenant_master_data 2>/dev/null || true)
+    if [ -n "$volume" ]; then
+        need=$(du -sk "$volume" | awk '{ print $1 }')
+        free=$(df -Pk "$DATA_DIR/system" | awk 'NR == 2 { print $4 }')
+        [ "$free" -gt $((need * 2 + 1048576)) ] ||
+            fail "not enough free space to copy the database before this upgrade; the installed release keeps running, nothing was changed"
+    fi
+fi
+
 say "Building the panel from $SOURCE_DIR (a few minutes the first time)..."
 docker build -q -t "$IMAGE" "$SOURCE_DIR" >/dev/null
 

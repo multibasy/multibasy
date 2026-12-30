@@ -34,9 +34,8 @@ services:
     entrypoint: ["node", "/app/system/init.mjs"]
     volumes:
       - /data/system:/data/system
-      # Read only: to copy the database aside before a release with another database image.
+      # Only looked at, to refuse new secrets where a database already exists.
       - master_data:/master-db:ro
-      - master_config:/master-config:ro
       - secrets-db:/out/db
       - secrets-gateway:/out/gateway
       - secrets-auth:/out/auth
@@ -66,6 +65,11 @@ services:
       - secrets-db:/secrets:ro
       - master_data:/var/lib/postgresql/data
       - master_config:/etc/postgresql-custom
+      # The copy made before a release changes the database image, see system/copy-before-upgrade.sh.
+      - /data/system/upgrade:/upgrade
+    # A clean stop, also with work in flight, so that what is on disk is complete.
+    stop_signal: SIGINT
+    stop_grace_period: 90s
     entrypoint: ["/bin/sh", "/secrets/db.sh"]
 
   auth:

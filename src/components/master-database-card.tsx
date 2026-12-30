@@ -22,6 +22,7 @@ export async function MasterDatabaseCard({ owner }: { owner: boolean }) {
       </section>
     )
   }
+  const warning = await readFile(path.join(path.dirname(getBackupsBasePath()), 'system', 'upgrade', 'warning.txt'), 'utf8').catch(() => '')
   const services = await masterHealth()
   const down = services.filter((service) => !service.up)
   const studio = masterStudioHost()
@@ -47,6 +48,7 @@ export async function MasterDatabaseCard({ owner }: { owner: boolean }) {
           </a>
         ) : null}
       </div>
+      {warning ? <p className="mt-2 text-sm text-red-500">{warning}</p> : null}
       <ul className="mt-3 flex flex-wrap gap-2 text-xs">
         {services.map((service) => (
           <li

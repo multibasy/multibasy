@@ -8,7 +8,8 @@
 #                                                                the release that used the old one)
 #   options: --files  also put Storage files back   --yes  do not ask
 #
-# The present database is kept beside the restored one, and is put back if the restore fails.
+# The present database is kept beside the restored one, under the time of the restore, and is put back
+# if the restore fails. No restore removes what an earlier one set aside.
 # Needs: docker, the vault (/data/backup-vault or BACKUP_VAULT_REPOSITORY), /data/shared/backup-vault.key,
 # and the stack's containers (on a new machine, install first, then restore).
 set -eu
@@ -63,10 +64,11 @@ restic() {
 }
 node() { docker run --rm -i -v "$DATA:$DATA" --entrypoint node "$tools" "$@"; }
 
-before=$DATA/system/before-upgrade
+before=$(ls -d "$DATA"/system/upgrade/before-* 2>/dev/null | grep -v '[.]partial$' | sort | tail -1 || true)
 if [ "$UPGRADE" = yes ]; then
     [ -z "$AT" ] && [ "$FILES" = no ] || fail "--before-upgrade takes no other copy options"
     [ -f "$before/data/PG_VERSION" ] || fail "there is no copy from before an upgrade"
+    [ -f "$DATA/system/secrets.json" ] || fail "$DATA/system/secrets.json is missing; restore from the vault instead, which brings it"
     copied="before the change from $(cat "$before/image")"
     snapshot=local
 else
@@ -107,7 +109,9 @@ if [ -n "$AT" ]; then
 fi
 
 say "Copy of $copied (snapshot $snapshot)${AT:+, replayed to $AT}."
-say "The master database will be replaced. The present one is kept at $data.before-restore."
+stamp=$(date -u +%Y%m%d-%H%M%S)
+[ ! -e "$data.before-restore-$stamp" ] || stamp=$stamp-$$
+say "The master database will be replaced. The present one is kept at $data.before-restore-$stamp."
 if [ "$YES" = no ]; then
     printf 'Type restore to go on: '
     read -r answer
@@ -128,8 +132,8 @@ docker rm -f "$SLUG-walreceiver" >/dev/null 2>&1 || true
 
 owner=$(stat -c '%u:%g' "$data")
 config_owner=$(stat -c '%u:%g' "$config")
-kept=$data.before-restore
-kept_config=$config.before-restore
+kept=$data.before-restore-$stamp
+kept_config=$config.before-restore-$stamp
 put_back() {
     docker stop "$db" >/dev/null 2>&1 || true
     if [ -d "$kept" ]; then rm -rf "$data"; mv "$kept" "$data"; fi
@@ -139,7 +143,6 @@ put_back() {
     fail "$1; the database is as it was"
 }
 
-rm -rf "$kept" "$kept_config"
 mv "$data" "$kept"
 mkdir -m 700 "$data"
 mv "$config" "$kept_config"
@@ -186,18 +189,20 @@ if [ -n "$AT" ]; then
     rm -rf "$data/wal_replay"
 fi
 
-# The secrets do not change; they are only put back where they are gone.
-if [ "$UPGRADE" = no ] && [ ! -f "$DATA/system/secrets.json" ]; then
+# The secrets that belong to the restored database. A file that differs, such as one made anew after
+# the real one was lost, would not open it; it is kept aside.
+if [ "$UPGRADE" = no ] && ! cmp -s "$copy/system-secrets.json" "$DATA/system/secrets.json"; then
     mkdir -p -m 700 "$DATA/system"
+    [ ! -f "$DATA/system/secrets.json" ] || mv "$DATA/system/secrets.json" "$DATA/system/secrets.json.before-restore-$stamp"
     install -m 600 "$copy/system-secrets.json" "$DATA/system/secrets.json"
+    say "Put back the secrets of that database. Run your usual update or start command once, so that every service reads them."
 fi
 if [ "$FILES" = yes ] && [ -d "$work/out$DATA/system/storage" ]; then
-    rm -rf "$DATA/system/storage.before-restore"
-    [ ! -d "$DATA/system/storage" ] || mv "$DATA/system/storage" "$DATA/system/storage.before-restore"
+    [ ! -d "$DATA/system/storage" ] || mv "$DATA/system/storage" "$DATA/system/storage.before-restore-$stamp"
     mv "$work/out$DATA/system/storage" "$DATA/system/storage"
 fi
 
-[ "$UPGRADE" = no ] || cp "$before/image" "$DATA/system/db-image"
+[ "$UPGRADE" = no ] || cp "$before/image" "$DATA/system/upgrade/db-image"
 
 # The log so far belongs to the database that was replaced: it moves aside, still restorable.
 if [ -n "$(ls -A "$DATA/wal/$SLUG" 2>/dev/null)" ]; then

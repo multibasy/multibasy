@@ -157,6 +157,24 @@ export async function copy(source, target, { everything, log = console.log }) {
   return { tables: moved, sequences: a.length }
 }
 
+/**
+ * Whatever else is connected could write after its table was read, and that write would be lost. So
+ * the copy starts only once nothing is, and counts only if nothing came while it ran. `of` limits it
+ * to one role.
+ */
+export async function alone(db, { of, seconds = 0 } = {}) {
+  const query = `select count(*) from pg_stat_activity where datname = current_database() and backend_type = 'client backend'
+    and pid <> pg_backend_pid()${of ? ` and usename = ${literal(of)}` : ''}`
+  const deadline = Date.now() + seconds * 1000
+  while ((await rows(db, query))[0] !== '0') {
+    if (Date.now() >= deadline) return false
+    await sleep(2000)
+  }
+  return true
+}
+
+const BUSY = 'something else is still connected to the database that would be copied; stop it (an old panel, a script, psql) and restart the panel'
+
 /** A Prisma style address as psql parts. */
 export function parts(url, schema = 'public') {
   const u = new URL(url)
@@ -207,6 +225,7 @@ async function main() {
     fs.rmSync(file('migration-failed.txt'), { force: true })
   }
 
+  const waitForOthers = Number(process.env.OTHERS_WAIT_SECONDS || 60)
   const returnAsked = has('return-to-old')
   if (marked()) writeMarks()
   if (marked() && !returnAsked) return
@@ -226,6 +245,8 @@ async function main() {
     if (what === 'mark') return mark()
     if (what === 'refuse-return') throw new Error('not going back: the old database holds nothing, so there is nowhere to go back to')
     if (what === 'return') {
+      const panelRole = { of: 'multibasy' }
+      if (!(await alone(admin(), { ...panelRole, seconds: waitForOthers }))) throw new Error(BUSY)
       console.log('master database: copying everything back to the old database...')
       // What the old database held before is kept, in case it was wanted.
       await new Promise((resolve, reject) => {
@@ -234,6 +255,7 @@ async function main() {
         child.on('close', (code) => (code === 0 ? resolve() : reject(new Error('could not save the old database first'))))
       })
       const done = await copy({ ...admin(), schema: 'multibasy' }, old, { everything: false })
+      if (!(await alone(admin(), panelRole))) throw new Error(BUSY)
       fs.writeFileSync(file('migration.json'), JSON.stringify({ direction: 'back', seconds: (Date.now() - started) / 1000, ...done }, null, 1))
       await psql(admin(), ['comment on schema multibasy is null'])
       for (const mark of marks) fs.rmSync(mark, { force: true })
@@ -245,8 +267,10 @@ async function main() {
       await mark()
       return console.log('master database: in use')
     }
+    if (!(await alone(old, { seconds: waitForOthers }))) throw new Error(BUSY)
     console.log('master database: copying the panel’s data into it...')
     const done = await copy(old, { ...admin(), schema: 'multibasy' }, { everything: true })
+    if (!(await alone(old))) throw new Error(BUSY)
     fs.writeFileSync(file('migration.json'), JSON.stringify({ direction: 'forward', seconds: (Date.now() - started) / 1000, ...done }, null, 1))
     await mark()
     console.log(`master database: in use, ${Object.keys(done.tables).length} tables copied and compared in ${Math.round((Date.now() - started) / 1000)} s`)

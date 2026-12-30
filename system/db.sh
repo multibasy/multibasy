@@ -15,4 +15,6 @@ cp $s/multibasy.sql $i/migrations/99-multibasy.sql
 set -a
 . /secrets/env
 set +a
+# Before this image touches the database.
+sh /secrets/copy-before-upgrade.sh
 exec docker-entrypoint.sh postgres -c config_file=/etc/postgresql/postgresql.conf -c log_min_messages=fatal

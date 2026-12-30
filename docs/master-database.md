@@ -22,7 +22,8 @@ row counts, checksums and sequences table by table, and only then switches. The 
 read and stays where it is.
 
 If anything goes wrong, the panel keeps running on the old database, says so in System
-administration, and tries again at its next start. Once it has switched, it never goes back to the
+administration, and tries again at its next start. It moves nothing while anything else is connected
+to the old database (an old panel, a script, `psql`), so that no late write is left behind. Once it has switched, it never goes back to the
 old database on its own: with the master database down it shows errors.
 
 Measured with 4 GB of memory, with more data than the first installation has: the panel was
@@ -56,11 +57,26 @@ sudo scripts/restore-master-db.sh                                  # the newest 
 sudo scripts/restore-master-db.sh --at "2026-12-30 14:05:00+00"    # that moment
 ```
 
-It keeps the present database beside the restored one, and puts it back if the restore fails. It
-needs `/data/shared/backup-vault.key`: keep a copy of that key elsewhere.
+It keeps the present database beside the restored one, under the time of the restore, puts it back if
+the restore fails, and never removes what an earlier restore set aside. It needs
+`/data/shared/backup-vault.key`: keep a copy of that key elsewhere.
+
+## If `secrets.json` is lost
+
+`/data/system/secrets.json` holds the passwords and keys of the master database; keep a copy of it.
+With the database there and the file gone, the next start stops and says so: it does not make new
+ones, which would not open the database. Put your copy back, or run the restore script, which puts
+back the secrets of the database it restores; then run your usual update or start command.
 
 ## Newer images
 
-The stack's images change only with a release. When a release changes the database image, the
-database is first copied to `/data/system/before-upgrade`. To go back: check out the release you had,
-and run `sudo scripts/restore-master-db.sh --before-upgrade`.
+The stack's images change only with a release. When a release changes the database image, the new
+database container first copies the database, before it starts Postgres, to
+`/data/system/upgrade/before-<time>`. To go back: check out the release you had, and run
+`sudo scripts/restore-master-db.sh --before-upgrade`.
+
+Without enough free space for that copy, `install.sh` stops before anything is changed. With Coolify
+or plain compose there is no moment to stop at (the old containers are replaced first): the database
+starts without a copy, System administration says so, and the last vault copy is the way back.
+
+Only newer images of the same Postgres major version can be taken this way.

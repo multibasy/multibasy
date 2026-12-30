@@ -1,10 +1,11 @@
+import { execFileSync } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { copyBeforeUpgrade, fill, gatewayConfig, keptSecrets, makeSecrets as make, serviceFiles as filesFor } from '../system/init.mjs'
+import { fill, gatewayConfig, keptSecrets, makeSecrets as make, secretsLost, serviceFiles as filesFor } from '../system/init.mjs'
 
 // The script is plain JavaScript; these are the shapes the tests read.
 const makeSecrets = make as () => Record<string, string>
@@ -68,16 +69,31 @@ describe('the master database secrets', () => {
     expect(config).toContain('/graphql/v1')
   })
 
-  it('copies the database aside when a release brings another database image, and only then', () => {
-    const [store, data, config] = [temp(), temp(), temp()]
-    const run = (image: string) => copyBeforeUpgrade({ image, store, data, config })
+  it('refuses new secrets where a database already exists', () => {
+    const [store, data] = [temp(), temp()]
+    expect(secretsLost(store, data)).toBe(false)
     fs.writeFileSync(path.join(data, 'PG_VERSION'), '17')
+    expect(secretsLost(store, data)).toBe(true)
+    keptSecrets(path.join(store, 'secrets.json'))
+    expect(secretsLost(store, data)).toBe(false)
+  })
+
+  it('copies the database aside when its image changes, keeps earlier copies, and says when it could not', () => {
+    const [data, config, store] = [temp(), temp(), temp()]
+    fs.writeFileSync(path.join(data, 'PG_VERSION'), '17')
+    const run = (image: string, env: Record<string, string> = {}) =>
+      execFileSync('sh', ['system/copy-before-upgrade.sh', data, config, store, image], { env: { ...process.env, ...env }, stdio: 'pipe' })
+    const copies = () => fs.readdirSync(store).filter((name) => name.startsWith('before-'))
     run('postgres:a')
     run('postgres:a')
-    expect(fs.existsSync(path.join(store, 'before-upgrade'))).toBe(false)
+    expect(copies()).toHaveLength(0)
     run('postgres:b')
-    expect(fs.readFileSync(path.join(store, 'before-upgrade', 'data', 'PG_VERSION'), 'utf8')).toBe('17')
-    expect(fs.readFileSync(path.join(store, 'before-upgrade', 'image'), 'utf8').trim()).toBe('postgres:a')
+    expect(copies()).toHaveLength(1)
+    expect(fs.readFileSync(path.join(store, copies()[0], 'image'), 'utf8').trim()).toBe('postgres:a')
+    run('postgres:c', { FREE_KB: '0' })
+    expect(copies()).toHaveLength(1)
+    expect(fs.readFileSync(path.join(store, 'warning.txt'), 'utf8')).toContain('without a copy first')
+    expect(fs.readFileSync(path.join(store, 'db-image'), 'utf8').trim()).toBe('postgres:c')
   })
 
   it('records the image the compose file runs', () => {
