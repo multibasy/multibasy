@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { decide as choose, parts, plan } from '../system/migrate.mjs'
+import { decide as choose, parts, plan, thirdPartyRefusal } from '../system/migrate.mjs'
 
 const decide = choose as unknown as (state: Record<string, unknown>) => string
 const state = { inUse: false, returnAsked: false, masterSaysInUse: false, oldTables: 17 }
@@ -35,5 +35,13 @@ describe('moving the panel’s data into the master database', () => {
   it('reads the address the panel is given', () => {
     expect(parts('postgresql://multibasy:a%40b@master-db:5432/postgres?schema=multibasy')).toEqual({ host: 'master-db', port: '5432', user: 'multibasy', password: 'a@b', database: 'postgres', schema: 'multibasy' })
     expect(parts('postgresql://u:p@db/panel').schema).toBe('public')
+  })
+})
+
+describe('going back while a project has a third-party provider', () => {
+  it('is refused, naming the projects', () => {
+    expect(thirdPartyRefusal([])).toBeNull()
+    expect(thirdPartyRefusal(['shop'])).toContain('not going back: shop has a third-party provider')
+    expect(thirdPartyRefusal(['shop', 'blog'])).toContain('shop, blog have')
   })
 })

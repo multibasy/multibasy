@@ -40,6 +40,13 @@ copies everything from the master database back into it, compares counts, checks
 the same way, and runs on it. Then start the older release. Nothing written since the update is lost.
 It is refused, and nothing changes, when the old database holds no tables (its volume is gone).
 
+It is also refused while a project has a third-party provider, or when that cannot be read. Remove
+every third-party provider first (System administration lists the projects that have one). An older
+release does not check these tokens at the gateway, while REST and Storage still hold the issuer's
+keys. A release started by hand, without this step, cannot be stopped from doing so.
+
+Going back also removes the master database's point-in-time receiver and sets its log aside.
+
 If you start the older release **without** this step, it runs on the old database as it was at the
 update: everything written since then is missing from it (it is still in the master database).
 
@@ -76,6 +83,10 @@ database container first copies the database, before it starts Postgres, to
 update command, then `sudo scripts/restore-master-db.sh --before-upgrade`. It takes the newest copy
 made under the image that is running now. **What was written under the newer image is lost** in the
 restored database; it stays in the copy the script keeps beside it.
+
+Remove every third-party provider **before** checking out the older release (see above). The script
+refuses while one is there, or when the list cannot be read, also with a database too broken to
+answer; then restore from the vault without `--before-upgrade`.
 
 Without enough free space for that copy, `install.sh` stops before anything is changed. With Coolify
 or plain compose there is no moment to stop at (the old containers are replaced first): the database

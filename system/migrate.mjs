@@ -173,6 +173,34 @@ export async function alone(db, { of, seconds = 0 } = {}) {
   return true
 }
 
+/** Projects whose gateway checks tokens of an outside provider, which no older release does. */
+export const THIRD_PARTY = `select distinct p.name from multibasy.projects p join multibasy.project_env_vars v on v."projectId" = p.id
+  where p.status <> 'deleted' and v.key = 'THIRD_PARTY_AUTH' and v.value <> '[]' order by 1`
+
+export function thirdPartyRefusal(names) {
+  if (!names.length) return null
+  return `not going back: ${names.join(', ')} ${names.length === 1 ? 'has' : 'have'} a third-party provider. Remove every third-party provider first (System administration lists the projects that have one). An older release does not check these tokens at the gateway, while REST and Storage still hold the issuer's keys.`
+}
+
+/**
+ * The point-in-time receiver of the master database has nothing to follow once the panel has left it.
+ * Its slot would keep log piling up, and the log has a gap from here on, so it is set aside.
+ */
+async function endReceiver(db, dataDir) {
+  const slug = 'multibasy-system'
+  await new Promise((resolve) => spawn('docker', ['rm', '-f', `${slug}-walreceiver`], { stdio: 'ignore' }).on('error', resolve).on('close', resolve))
+  await sleep(2000)
+  await psql(db, ["select pg_drop_replication_slot(slot_name) from pg_replication_slots where slot_name = 'smbt_wal' and not active"])
+  const log = path.join(dataDir, 'wal', slug)
+  if (!fs.existsSync(log) || !fs.readdirSync(log).length) return
+  const file = path.join(dataDir, 'shared', 'pitr-since.json')
+  const since = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
+  const now = Date.now()
+  fs.mkdirSync(path.join(dataDir, 'wal', '_history', slug), { recursive: true })
+  fs.renameSync(log, path.join(dataDir, 'wal', '_history', slug, `${since[slug] || 0}-${now}`))
+  fs.writeFileSync(file, JSON.stringify({ ...since, [slug]: now }))
+}
+
 const BUSY = 'something else is still connected to the database that would be copied; stop it (an old panel, a script, psql) and restart the panel'
 
 /** A Prisma style address as psql parts. */
@@ -250,6 +278,11 @@ async function main() {
     if (what === 'mark') return mark()
     if (what === 'refuse-return') throw new Error('not going back: the old database holds nothing, so there is nowhere to go back to')
     if (what === 'return') {
+      const providers = await rows(admin(), THIRD_PARTY).catch(() => {
+        throw new Error('not going back: cannot read which projects have a third-party provider')
+      })
+      const refusal = thirdPartyRefusal(providers)
+      if (refusal) throw new Error(refusal)
       const panelRole = { of: 'multibasy' }
       if (!(await alone(admin(), { ...panelRole, seconds: waitForOthers }))) throw new Error(BUSY)
       console.log('master database: copying everything back to the old database...')
@@ -264,6 +297,7 @@ async function main() {
       fs.writeFileSync(file('migration.json'), JSON.stringify({ direction: 'back', seconds: (Date.now() - started) / 1000, ...done }, null, 1))
       await psql(admin(), ['comment on schema multibasy is null'])
       for (const mark of marks) fs.rmSync(mark, { force: true })
+      await endReceiver(admin(), path.dirname(dir)).catch((error) => console.warn(`WARNING: master database: its log receiver is left behind: ${error.message}`))
       return console.log('master database: left; the panel runs on the old database again')
     }
 
