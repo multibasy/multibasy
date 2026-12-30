@@ -106,8 +106,7 @@ checked by creating a schema as `postgres` in a rolled-back transaction. Undo, a
 ## Ready for clients (goal set by the owner, 2026-12-30)
 
 `db.webboxes.ai` / `multibasy.webboxes.ai` goes live for clients, so that they make their own small
-apps with databases on our own server. Moving webboxes.ai and all0e off supabase.com stays a later,
-backup plan.
+apps with databases on our own server. Moving existing applications here from a hosted service stays a later, backup plan.
 
 | Item | State on 2026-12-30 | Who |
 |---|---|---|
