@@ -13,6 +13,7 @@ import path from 'node:path'
 import { MASTER_SLUG } from './master'
 import { masterContainer } from './master-containers'
 import { getBackupsBasePath } from './paths'
+import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { must, run } from './shell'
 
 export const WAL_SLOT = 'smbt_wal'
@@ -95,7 +96,7 @@ async function record(slug: string, enabled: boolean): Promise<void> {
 
 const sql = async (slug: string, statement: string) =>
   must(`${slug}: ${statement.slice(0, 40)}`, 'docker', [
-    'exec', await dbContainer(slug), 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc', statement,
+    'exec', ...PINNED_SEARCH_PATH, await dbContainer(slug), 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc', statement,
   ])
 
 export function receiverArgs(slug: string, image: string, directory: string, db = `${slug}-db`): string[] {

@@ -1,5 +1,6 @@
 import { runWithStdin } from './exec-stdin'
 import { tenantContainerName } from './gateway'
+import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { pendingSecuritySql } from './new-project-options'
 
 /**
@@ -17,7 +18,7 @@ export async function applySecuritySettings(
   if (!sql) return false
 
   const db = tenantContainerName(slug, 'db')
-  const psql = ['exec', '-i', db, 'psql', '-U', 'supabase_admin', '-d', 'supabase_multitenant', '-v', 'ON_ERROR_STOP=1']
+  const psql = ['exec', '-i', ...PINNED_SEARCH_PATH, db, 'psql', '-U', 'supabase_admin', '-d', 'supabase_multitenant', '-v', 'ON_ERROR_STOP=1']
 
   // A first boot is still running its init scripts when compose returns.
   let lastError = ''
