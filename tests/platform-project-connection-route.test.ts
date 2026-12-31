@@ -15,8 +15,6 @@ const db = vi.hoisted(() => ({
   audit: [] as any[],
 }))
 
-const platform = vi.hoisted(() => ({ requirePlatformAccess: vi.fn() }))
-
 vi.mock('@/lib/api-auth', () => ({}))
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -45,13 +43,6 @@ vi.mock('@/lib/db', () => ({
     },
   },
 }))
-vi.mock('@/lib/api-tokens', () => ({
-  requirePlatformAccess: platform.requirePlatformAccess,
-  apiTokenErrorResponse: (error: unknown) => {
-    const e = error as { message?: string; status?: number }
-    return Response.json({ error: e.message ?? String(error) }, { status: e.status ?? 500 })
-  },
-}))
 
 import { mintAccessToken, resetRateLimits } from '@/lib/access-tokens'
 import { GET } from '@/app/api/platform/projects/[id]/connection/route'
@@ -64,20 +55,19 @@ const REF_OTHER_ORG = 'c'.repeat(20)
 const REF_POCKETBASE = 'd'.repeat(20)
 const REF_UNKNOWN = 'z'.repeat(20)
 
-const personal = (token = minted.token) =>
+const personal = (token = minted.token, headers: Record<string, string> = {}) =>
   new Request('https://panel.example.test/api/platform/projects/' + REF_OWN + '/connection', {
-    headers: { authorization: `Bearer ${token}`, 'x-forwarded-for': '203.0.113.1' },
+    headers: { authorization: `Bearer ${token}`, 'x-forwarded-for': '203.0.113.1', ...headers },
   })
-const platformToken = () =>
+const anonymous = (headers: Record<string, string> = {}) =>
   new Request('https://panel.example.test/api/platform/projects/' + REF_OWN + '/connection', {
-    headers: { authorization: 'Bearer smbt_not-a-personal-token' },
+    headers: { 'x-forwarded-for': '203.0.113.1', ...headers },
   })
 const call = (request: Request, ref = REF_OWN) =>
   GET(request as never, { params: Promise.resolve({ id: ref }) })
 
 beforeEach(() => {
   resetRateLimits()
-  platform.requirePlatformAccess.mockReset()
   db.token = {
     id: 't1',
     name: 'laptop',
@@ -179,22 +169,30 @@ describe('GET /api/platform/projects/<ref>/connection', () => {
     expect(response.status).toBe(404)
   })
 
-  it('accepts a platform API token through requirePlatformAccess, for Supabase projects only', async () => {
-    platform.requirePlatformAccess.mockResolvedValue({ userId: 'u1', email: 'a@example.test', scope: 'read', kind: 'token' })
-
-    const ok = await call(platformToken())
-    expect(platform.requirePlatformAccess).toHaveBeenCalledWith(expect.anything(), 'read')
-    expect(ok.status).toBe(200)
-    expect(await ok.json()).toMatchObject({ ref: REF_OWN, slug: 'db-one', database: 'appdb', port: 5433, status: 'asleep', version })
-
-    expect((await call(platformToken(), REF_POCKETBASE)).status).toBe(404)
-    expect((await call(platformToken(), REF_UNKNOWN)).status).toBe(404)
-  })
-
-  it('passes through a platform refusal (401/403) from requirePlatformAccess', async () => {
-    platform.requirePlatformAccess.mockRejectedValue(Object.assign(new Error('Unauthorized'), { status: 401 }))
-    const response = await call(platformToken())
+  it('refuses a request with no token at all with 401', async () => {
+    const response = await call(anonymous())
     expect(response.status).toBe(401)
-    expect(await response.json()).toEqual({ error: 'Unauthorized' })
+    expect((await response.json()).message).toBe('Unauthorized')
   })
+
+  it('refuses a signed-in browser session: this endpoint is not for sessions', async () => {
+    const response = await call(anonymous({ cookie: '__Host-smbt-session=a-signed-in-session' }))
+    expect(response.status).toBe(401)
+    expect((await response.json()).message).toBe('Unauthorized')
+  })
+
+  it('refuses a platform API token (smbt_), read or any scope, with 401', async () => {
+    for (const token of ['smbt_platform-read-token', 'smbt_platform-admin-token']) {
+      const response = await call(anonymous({ authorization: `Bearer ${token}` }))
+      expect(response.status).toBe(401)
+      expect((await response.json()).message).toBe('Unauthorized')
+    }
+  })
+
+  it('refuses an unknown personal token with 401', async () => {
+    const response = await call(personal('sbp_' + '0'.repeat(40)))
+    expect(response.status).toBe(401)
+    expect((await response.json()).message).toBe('Unauthorized')
+  })
+
 })
