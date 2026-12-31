@@ -16,19 +16,28 @@
 export interface ProjectActivity {
   id: string
   slug: string
-  /** Last known outside use, from any source; null if never recorded (treated as created now). */
+  /**
+   * Last known outside use, from any source; null only until the runtime has recorded a first
+   * reading for this project (never derived from `createdAt` - a project created long before
+   * auto-sleep shipped, or before anything watched it, must not look idle since then).
+   */
   lastActiveAt: Date | null
-  createdAt: Date
   /** A project with its own cron jobs or a schedule is exempt - see the module doc. */
   hasScheduleOrCron: boolean
+  /**
+   * This pass could not fully trust what "used" means for this project this time - a log that
+   * could not be read, a source that does not cover the whole window, or the very first reading
+   * (nothing yet to compare against). When in doubt, never the reason it sleeps.
+   */
+  activityUnknown: boolean
 }
 
 export const DEFAULT_AUTO_SLEEP_DAYS = 2
 
 /**
- * Projects to put to sleep right now: active, unlimited idle window elapsed since the last known
- * use (or since creation, for one never yet recorded as used), and not exempt for having its own
- * schedule or cron jobs.
+ * Projects to put to sleep right now: active, a real last-use reading on hand (never a project
+ * still waiting for its first one), the idle window fully elapsed since then, no own schedule or
+ * cron jobs, and nothing about this pass's reading left unknown.
  */
 export function decideAutoSleep(
   projects: ProjectActivity[],
@@ -36,8 +45,7 @@ export function decideAutoSleep(
 ): ProjectActivity[] {
   const idleMs = (options.idleDays ?? DEFAULT_AUTO_SLEEP_DAYS) * 24 * 60 * 60 * 1000
   return projects.filter((project) => {
-    if (project.hasScheduleOrCron) return false
-    const since = (project.lastActiveAt ?? project.createdAt).getTime()
-    return options.now - since >= idleMs
+    if (project.hasScheduleOrCron || project.activityUnknown || project.lastActiveAt === null) return false
+    return options.now - project.lastActiveAt.getTime() >= idleMs
   })
 }

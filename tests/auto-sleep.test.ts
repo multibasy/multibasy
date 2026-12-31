@@ -5,7 +5,7 @@ const DAY = 24 * 60 * 60 * 1000
 const now = Date.parse('2027-01-10T00:00:00Z')
 
 const project = (overrides: Partial<ProjectActivity> = {}): ProjectActivity => ({
-  id: 'p1', slug: 'p1-slug', lastActiveAt: null, createdAt: new Date(now - 1000), hasScheduleOrCron: false,
+  id: 'p1', slug: 'p1-slug', lastActiveAt: null, hasScheduleOrCron: false, activityUnknown: false,
   ...overrides,
 })
 
@@ -20,16 +20,18 @@ describe('decideAutoSleep', () => {
     expect(decideAutoSleep([p], { now, idleDays: 2 })).toEqual([p])
   })
 
-  it('measures from creation, not from "now", for a project never yet recorded as used', () => {
-    const neverUsed = project({ lastActiveAt: null, createdAt: new Date(now - 3 * DAY) })
-    expect(decideAutoSleep([neverUsed], { now, idleDays: 2 })).toEqual([neverUsed])
-
-    const justCreated = project({ lastActiveAt: null, createdAt: new Date(now - 1 * DAY) })
-    expect(decideAutoSleep([justCreated], { now, idleDays: 2 })).toEqual([])
+  it('never sleeps a project with no real reading yet, however that came to be - never derived from creation', () => {
+    const neverRead = project({ lastActiveAt: null })
+    expect(decideAutoSleep([neverRead], { now, idleDays: 2 })).toEqual([])
   })
 
   it('never sleeps a project with its own schedule or cron jobs, however long since it was used', () => {
     const p = project({ lastActiveAt: new Date(now - 100 * DAY), hasScheduleOrCron: true })
+    expect(decideAutoSleep([p], { now, idleDays: 2 })).toEqual([])
+  })
+
+  it('never sleeps a project whose activity this pass could not be fully trusted, however long since its last real reading', () => {
+    const p = project({ lastActiveAt: new Date(now - 100 * DAY), activityUnknown: true })
     expect(decideAutoSleep([p], { now, idleDays: 2 })).toEqual([])
   })
 
