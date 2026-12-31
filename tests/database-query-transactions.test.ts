@@ -73,9 +73,10 @@ describe.runIf(process.env.PG_TEST === '1')('several statements in one full-toke
   })
 
   it('a successful multi-statement query commits as one, and explicit begin/commit works too', async () => {
+    const before = count()
     await write('insert into public.tx_log values (10); insert into public.tx_log values (11)')
-    expect(count()).toBe(2)
+    expect(count()).toBe(before + 2)
     await write('begin; insert into public.tx_log values (12); commit')
-    expect(count()).toBe(3)
+    expect(count()).toBe(before + 3)
   })
 })
