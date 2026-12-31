@@ -5,29 +5,8 @@ import {
   SECURITY_PENDING_KEY,
   databasePasswordError,
   pendingSecuritySql,
-  pickDefaultEngine,
   securityEnv,
 } from '@/lib/new-project-options'
-
-describe('pickDefaultEngine (specs/018, item 4)', () => {
-  const engines = [{ id: 'supabase' }, { id: 'pocketbase' }]
-
-  it('opens on the preferred engine when it is offered', () => {
-    expect(pickDefaultEngine(engines, 'pocketbase')).toBe('pocketbase')
-  })
-
-  it('falls back to the first available engine when no preference is given', () => {
-    expect(pickDefaultEngine(engines, null)).toBe('supabase')
-  })
-
-  it('falls back to the first available engine when the preferred one is not offered', () => {
-    expect(pickDefaultEngine([{ id: 'supabase' }], 'pocketbase')).toBe('supabase')
-  })
-
-  it('has nothing to default to when no engine is offered at all', () => {
-    expect(pickDefaultEngine([], 'pocketbase')).toBeUndefined()
-  })
-})
 
 describe('database password', () => {
   it('accepts a long password made of URL-safe characters', () => {

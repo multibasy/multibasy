@@ -6,7 +6,6 @@ import { prisma } from '@/lib/db'
 import { displayStatus } from '@/lib/runtime-state'
 import { liveStates } from '@/lib/engines/live'
 import { listEngines } from '@/lib/engines'
-import { pickDefaultEngine } from '@/lib/new-project-options'
 import { OrgProjects } from './projects-client'
 
 export const dynamic = 'force-dynamic'
@@ -28,13 +27,6 @@ export default async function OrgPage({ params }: { params: Promise<{ orgId: str
   const access = await loadOrgAccess(user.id, orgId)
   if (!access) notFound()
 
-  // specs/018, item 4: a self-registered (limited) account's dialog opens on PocketBase.
-  const account = await prisma.user.findUnique({ where: { id: user.id }, select: { projectLimit: true } })
-  const limited = account?.projectLimit !== null && account?.projectLimit !== undefined
-  const availableEngines = listEngines()
-    .filter((engine) => engine.available)
-    .map((engine) => ({ id: engine.id, label: engine.label, description: engine.description, database: engine.capabilities.has('sql') }))
-
   // The row says what the project should be; the containers say what it is (#161).
   const runtime = await liveStates(org.projects)
 
@@ -50,8 +42,9 @@ export default async function OrgPage({ params }: { params: Promise<{ orgId: str
       <OrgProjects
         org={{ id: org.id, name: org.name }}
         permissions={access.permissions}
-        engines={availableEngines}
-        defaultEngineId={pickDefaultEngine(availableEngines, limited ? 'pocketbase' : null)}
+        engines={listEngines()
+          .filter((engine) => engine.available)
+          .map((engine) => ({ id: engine.id, label: engine.label, description: engine.description, database: engine.capabilities.has('sql') }))}
         // The owner may or may not have a membership row: count people, not rows.
         memberCount={new Set([org.ownerId, ...org.members.map((m) => m.userId)]).size}
         initial={org.projects.map((p) => ({

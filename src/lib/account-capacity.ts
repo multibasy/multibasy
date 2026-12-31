@@ -57,24 +57,6 @@ export async function writeAccountLimits(next: AccountLimits): Promise<void> {
   }
 }
 
-export const DEFAULT_AUTO_SLEEP_DAYS = 2
-const AUTO_SLEEP_DAYS_KEY = 'accountAutoSleepDays'
-
-/** Owner setting (specs/018): days a self-registered account's database may go unused before auto-sleep.ts puts it down. */
-export async function readAutoSleepDays(): Promise<number> {
-  const row = await prisma.panelSettings.findUnique({ where: { key: AUTO_SLEEP_DAYS_KEY } })
-  const n = Number(row?.value)
-  return row?.value !== undefined && Number.isInteger(n) && n > 0 ? n : DEFAULT_AUTO_SLEEP_DAYS
-}
-
-export async function writeAutoSleepDays(days: number): Promise<void> {
-  await prisma.panelSettings.upsert({
-    where: { key: AUTO_SLEEP_DAYS_KEY },
-    create: { key: AUTO_SLEEP_DAYS_KEY, value: String(days) },
-    update: { value: String(days) },
-  })
-}
-
 export type SlotRefusal = { ok: false; error: string; status: 403 }
 export type SlotResult<T> = { ok: true; result: T } | SlotRefusal
 
@@ -146,13 +128,6 @@ export async function claimActiveSlot(ownerId: string, projectId: string): Promi
   })
 }
 
-/**
- * Moves a project's `ownerId` — organization ownership transfer, not the active (2) check's own
- * concern, calls this for each project the departing owner personally held (specs/018). Never
- * refuses the move itself: the new owner's active limit is only ever the reason the project lands
- * ASLEEP instead of keeping whatever it was, not a reason the transfer as a whole fails halfway.
- * An unlimited new owner (`projectLimit` null) always just keeps the project's status as it was.
- */
 /**
  * Moves ownership and, if the new owner has no room, decides the project must go dormant - but
  * never pretends to have stopped anything itself. `dormantStatus: null` means an engine with no

@@ -50,10 +50,6 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   })
   if (!project) notFound()
 
-  // Auto-sleep's own signal (specs/018): a person looking at the project in the panel counts as
-  // "used". Best-effort and throttled in project-activity.ts; never the reason this page fails.
-  void import('@/lib/project-activity').then(({ recordProjectActivity }) => recordProjectActivity(project.id))
-
   // Resolve the caller's access to whichever scope owns this project.
   const access: OrgAccess | null = project.organizationId
     ? await loadOrgAccess(user.id, project.organizationId)

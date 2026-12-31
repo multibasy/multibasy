@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   project: { count: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
-  panelSettings: { findMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn() },
+  panelSettings: { findMany: vi.fn(), upsert: vi.fn() },
 }))
 vi.mock('@/lib/db', () => ({ prisma: db }))
 
@@ -17,18 +17,14 @@ import {
   previewActiveSlot,
   claimActiveSlot,
   transferProjectOwner,
-  readAutoSleepDays,
-  writeAutoSleepDays,
   DEFAULT_ACCOUNT_ACTIVE_LIMIT,
   DEFAULT_ACCOUNT_TOTAL_LIMIT,
-  DEFAULT_AUTO_SLEEP_DAYS,
 } from '@/lib/account-capacity'
 
 describe('account database limits', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     db.panelSettings.findMany.mockResolvedValue([])
-    db.panelSettings.findUnique.mockResolvedValue(null)
     db.project.count.mockResolvedValue(0)
     db.project.update.mockResolvedValue({})
   })
@@ -42,34 +38,6 @@ describe('account database limits', () => {
 
   it('falls back to the default limits when no setting is stored', async () => {
     expect(await readAccountLimits()).toEqual({ activeLimit: DEFAULT_ACCOUNT_ACTIVE_LIMIT, totalLimit: DEFAULT_ACCOUNT_TOTAL_LIMIT })
-  })
-
-  describe('the auto-sleep window (specs/018)', () => {
-    it('defaults to 2 days when no setting is stored', async () => {
-      expect(DEFAULT_AUTO_SLEEP_DAYS).toBe(2)
-      expect(await readAutoSleepDays()).toBe(2)
-    })
-
-    it('reads back a stored value', async () => {
-      db.panelSettings.findUnique.mockResolvedValue({ value: '5' })
-      expect(await readAutoSleepDays()).toBe(5)
-    })
-
-    it('falls back to the default on a bad value, rather than stop every pass', async () => {
-      db.panelSettings.findUnique.mockResolvedValue({ value: '0' })
-      expect(await readAutoSleepDays()).toBe(DEFAULT_AUTO_SLEEP_DAYS)
-      db.panelSettings.findUnique.mockResolvedValue({ value: 'garbage' })
-      expect(await readAutoSleepDays()).toBe(DEFAULT_AUTO_SLEEP_DAYS)
-    })
-
-    it('writes the setting as an upsert', async () => {
-      await writeAutoSleepDays(7)
-      expect(db.panelSettings.upsert).toHaveBeenCalledWith({
-        where: { key: 'accountAutoSleepDays' },
-        create: { key: 'accountAutoSleepDays', value: '7' },
-        update: { value: '7' },
-      })
-    })
   })
 
   describe('the total limit (12, where a row is made)', () => {

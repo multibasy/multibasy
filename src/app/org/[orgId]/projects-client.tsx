@@ -42,15 +42,12 @@ export function OrgProjects({
   initial,
   permissions,
   engines,
-  defaultEngineId,
 }: {
   org: { id: string; name: string }
   memberCount: number
   initial: ProjectRow[]
   permissions: string[]
   engines: Array<{ id: string; label: string; description: string; database: boolean }>
-  /** specs/018, item 4: which engine the dialog opens on - PocketBase for a self-registered account. */
-  defaultEngineId?: string
 }) {
   const router = useRouter()
   const [projects, setProjects] = useState<ProjectRow[]>(initial)
@@ -65,7 +62,7 @@ export function OrgProjects({
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [engineId, setEngineId] = useState(defaultEngineId ?? engines[0]?.id ?? 'supabase')
+  const [engineId, setEngineId] = useState(engines[0]?.id ?? 'supabase')
   const database = engines.find((engine) => engine.id === engineId)?.database ?? true
   // Shown once after creating, and gone when the dialog is closed.
   const [created, setCreated] = useState<{ id: string; name: string; credentials: Array<{ label: string; value: string }> } | null>(null)
