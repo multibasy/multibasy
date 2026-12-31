@@ -66,3 +66,4 @@ fi
 cd "$compose"
 # Not every project has every service.
 docker compose -p "$name" up -d $(docker compose -p "$name" config --services | grep -xE 'db|auth|rest|storage|imgproxy')
+echo "Now redeploy $name from the panel (or restart the panel) before anyone uses it: a copy made by an older release has the older service layout."
