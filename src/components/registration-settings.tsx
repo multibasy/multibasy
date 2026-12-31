@@ -10,6 +10,11 @@ interface Limits {
   perDay: number
 }
 
+const ACCOUNT_FIELDS: Array<{ id: 'activeLimit' | 'totalLimit'; label: string }> = [
+  { id: 'activeLimit', label: 'Active at once' },
+  { id: 'totalLimit', label: 'In all, sleeping included' },
+]
+
 const LIMIT_FIELDS: Array<{ id: keyof Limits; label: string }> = [
   { id: 'perAddress', label: 'From one address' },
   { id: 'perNetwork', label: 'From one network' },
@@ -18,7 +23,7 @@ const LIMIT_FIELDS: Array<{ id: keyof Limits; label: string }> = [
 
 interface Data {
   mode: Mode
-  projectLimit: number
+  account: { activeLimit: number; totalLimit: number }
   providers: string[]
   emailSignup: boolean
   limits: Limits
@@ -39,7 +44,7 @@ const MODES: Array<{ id: Mode; title: string; note: string }> = [
 export function RegistrationSettings() {
   const [data, setData] = useState<Data | null>(null)
   const [mode, setMode] = useState<Mode>('invited')
-  const [limit, setLimit] = useState(2)
+  const [account, setAccount] = useState({ activeLimit: 0, totalLimit: 0 })
   const [message, setMessage] = useState('')
   const [limits, setLimits] = useState<Limits>({ perAddress: 0, perNetwork: 0, perDay: 0 })
 
@@ -49,7 +54,7 @@ export function RegistrationSettings() {
     const next = (await res.json()) as Data
     setData(next)
     setMode(next.mode)
-    setLimit(next.projectLimit)
+    setAccount(next.account)
     setLimits(next.limits)
   }, [])
 
@@ -80,25 +85,31 @@ export function RegistrationSettings() {
           </label>
         ))}
       </div>
-      {mode === 'open' && (
-        <label className="mt-3 flex items-center gap-2 text-sm text-foreground">
-          Projects per new account
-          <input
-            type="number"
-            min={0}
-            max={100}
-            value={limit}
-            onChange={(e) => setLimit(Number(e.target.value))}
-            className="w-20 rounded-md border border-input bg-background px-2 py-1"
-          />
-        </label>
-      )}
+      <fieldset className="mt-4">
+        <legend className="text-sm text-foreground">Databases of each self-registered account</legend>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-4">
+          {ACCOUNT_FIELDS.map((field) => (
+            <label key={field.id} className="flex items-center justify-between gap-2 text-sm text-foreground sm:justify-start">
+              {field.label}
+              <input
+                type="number"
+                min={0}
+                max={1000}
+                value={account[field.id]}
+                onChange={(e) => setAccount({ ...account, [field.id]: Number(e.target.value) })}
+                className="w-24 rounded-md border border-input bg-background px-2 py-1"
+              />
+            </label>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-muted-foreground">Invited accounts and yours have no limit.</p>
+      </fieldset>
       {mode !== 'invited' && (
         <fieldset className="mt-4">
           <legend className="text-sm text-foreground">New accounts without an invitation, in 24 hours</legend>
-          <div className="mt-2 flex flex-wrap gap-4">
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-4">
             {LIMIT_FIELDS.map((field) => (
-              <label key={field.id} className="flex items-center gap-2 text-sm text-foreground">
+              <label key={field.id} className="flex items-center justify-between gap-2 text-sm text-foreground sm:justify-start">
                 {field.label}
                 <input
                   type="number"
@@ -117,13 +128,13 @@ export function RegistrationSettings() {
         </fieldset>
       )}
       {mode !== 'invited' && data.providers.length === 0 && !data.emailSignup && (
-        <p className="mt-3 text-xs text-amber-500">
+        <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">
           No stranger can register yet: this panel has no Google or GitHub keys and cannot send mail.
         </p>
       )}
       <div className="mt-4 flex items-center gap-3">
         <button
-          onClick={() => void send('/api/admin/registration', 'PUT', { mode, projectLimit: limit, limits }, 'Saved.')}
+          onClick={() => void send('/api/admin/registration', 'PUT', { mode, account, limits }, 'Saved.')}
           className="rounded-md bg-brand px-3 py-1.5 text-sm font-medium text-brand-foreground"
         >
           Save

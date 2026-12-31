@@ -209,7 +209,7 @@ export default function LoginPage() {
 
           <form className={hasProvider ? 'space-y-4' : 'mt-8 space-y-4'} onSubmit={handleSubmit}>
             {oauthError ? (
-              <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-sm text-amber-300">
+              <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-sm text-amber-800 dark:text-amber-300">
                 {oauthError}
               </p>
             ) : null}
