@@ -266,7 +266,10 @@ unchanged(before, emails, 'after the update')
 now = started()
 restarted = sorted(n for n in containers if now.get(n) != containers[n])
 MOVES = ('functions', 'studio', 'meta', 'imgproxy', 'storage')
-check('only the services that move were recreated, no database', all(n.endswith(MOVES) for n in restarted), ' '.join(restarted))
+# PocketBase containers and the mail relays follow the new release too.
+others = [n for n in restarted if not (n.endswith(MOVES) or n.endswith('-pb') or n.startswith('smbt-relay-'))]
+check('only the services that move were restarted', not others, ' '.join(others))
+check('no Supabase database was restarted', not any(n.endswith('-db') for n in restarted), ' '.join(restarted))
 check('each project has its private network', all(run('docker', 'network', 'inspect', f'{s}_private').returncode == 0 for s in slugs() if '-sb-' in s))
 settings = panel('/api/admin/registration')['body']
 check('registration is still invited only', settings.get('mode') == 'invited', str(settings.get('mode')))
