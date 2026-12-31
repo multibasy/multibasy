@@ -302,6 +302,20 @@ describe('runOnce: deciding whom to sleep', () => {
     expect(call[0].data.lastActivityUnknownReason).toMatch(/restarted/)
   })
 
+  it('AUTO_SLEEP_INTERVAL_MINUTES set too long to outrun Supavisor\'s own metrics cleanup cycle: unknown, not a confirmed zero', async () => {
+    const original = process.env.AUTO_SLEEP_INTERVAL_MINUTES
+    process.env.AUTO_SLEEP_INTERVAL_MINUTES = '90' // 5400s, past the ~60 min worst case
+    try {
+      gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
+      await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
+      const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+      expect(call[0].data.lastActivityUnknownReason).toMatch(/poll interval/)
+    } finally {
+      if (original === undefined) delete process.env.AUTO_SLEEP_INTERVAL_MINUTES
+      else process.env.AUTO_SLEEP_INTERVAL_MINUTES = original
+    }
+  })
+
   it('a tenant\'s own line is simply gone (ordinary quiet, not a restart - pooler uptime healthy): a confirmed zero via the pooler, never "restarted"', async () => {
     gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 5)) // unchanged from the stored reading below - gateway side confirmed quiet too
     await run([candidate({

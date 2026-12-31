@@ -289,6 +289,11 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
   const sbCandidates = candidates.filter((c) => c.engine === 'supabase')
   if (sbCandidates.length === 0) return
   const pollIntervalSeconds = windowMinutes * 60
+  // The real scheduled cadence (startOnce()'s own setInterval), not windowMinutes above - that one
+  // is deliberately padded past a few missed passes so it never misreads a late pass as a restart,
+  // which would make it useless for asking "could Supavisor's own metrics have already forgotten a
+  // tenant by the time we check again" (see SUPAVISOR_GLOBAL_METRICS_WORST_CASE_SECONDS's own doc).
+  const scheduleIntervalSeconds = Math.max(1, Number(process.env.AUTO_SLEEP_INTERVAL_MINUTES) || 30) * 60
   const gatewayStats = await fetchGatewayStats(sbCandidates.map((c) => c.slug))
   const uptimeSeconds = gatewayStats ? readServerUptimeSeconds(gatewayStats) : null
 
@@ -340,7 +345,8 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
             poolerStats !== null,
             poolerRecognized,
             poolerUptimeSeconds,
-            pollIntervalSeconds
+            pollIntervalSeconds,
+            scheduleIntervalSeconds
           )
 
       const foreign = await checkForeignContainers(candidate.slug)

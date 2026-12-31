@@ -255,14 +255,31 @@ export interface StoredSupavisorCounters {
 }
 
 /**
- * `reachable`: this tenant's own `/metrics/<slug>` call itself succeeded (even a healthy pooler
- * answers `# EOF` for a quiet tenant - this is purely "did the request itself work", not "did it
- * have anything for us"). `recognized`: supavisorMetricsRecognized() on the pooler's *global*
- * `/metrics` this same pass - a renamed or replaced metrics format must not be silently misread
- * as "tenant quiet," so it is its own unknown reason, checked before `reading.queries` is trusted.
- * `uptimeSeconds`/`pollIntervalSeconds`: readSupavisorUptimeSeconds() on that same global read, and
- * the pass interval - the real restart signal (see that function's own doc for why a tenant's line
- * disappearing is not one).
+ * Supavisor's own source (v2.9.12), read to settle exactly this: `lib/supavisor/metrics_cleaner.ex`
+ * runs a mark-and-sweep every `@interval :timer.minutes(30)` - a dead tenant's series is marked on
+ * one cycle and only removed from the Peep store (what the *global* `/metrics` reads, straight from
+ * `PromEx.fetch_metrics/0`) on the next, so it can take up to about two cycles, ~60 minutes, for a
+ * tenant that went quiet to fully disappear from that global dump. (The *per-tenant*
+ * `/metrics/<slug>` endpoint is a different, much shorter-lived path - `lib/supavisor/tenants_metrics.ex`
+ * polls every 10 seconds and deletes a tenant's Cachex cache entry as soon as its connection pool is
+ * gone - which is why this code does not read that endpoint at all; see diffSupavisorActivity below.)
+ * A poll interval this code cannot outrun that worst case for is not a safe source: it must read as
+ * unknown rather than silently miss a connection that opened and closed between two passes.
+ */
+const SUPAVISOR_GLOBAL_METRICS_WORST_CASE_SECONDS = 2 * 30 * 60
+
+/**
+ * `reachable`: the pooler's *global* `/metrics` call itself succeeded this pass (even a healthy
+ * pooler answers with nothing for a quiet tenant - this is purely "did the request itself work").
+ * `recognized`: supavisorMetricsRecognized() on that same global read - a renamed or replaced
+ * metrics format must not be silently misread as "tenant quiet," so it is its own unknown reason,
+ * checked before `reading.queries` is trusted. `uptimeSeconds`/`pollIntervalSeconds`:
+ * readSupavisorUptimeSeconds() on that same global read, and the padded restart-detection window
+ * (see runOnce's own windowMinutes) - the real restart signal (see that function's own doc for why
+ * a tenant's line disappearing is not one). `scheduleIntervalSeconds`: the real, configured gap
+ * between passes (AUTO_SLEEP_INTERVAL_MINUTES), not the padded one above - this is what
+ * SUPAVISOR_GLOBAL_METRICS_WORST_CASE_SECONDS is actually compared against, since that padding
+ * exists to tolerate a missed pass, not to describe how often this code is really asking.
  */
 export function diffSupavisorActivity(
   previous: StoredSupavisorCounters | null,
@@ -270,7 +287,8 @@ export function diffSupavisorActivity(
   reachable: boolean,
   recognized: boolean,
   uptimeSeconds: number | null,
-  pollIntervalSeconds: number
+  pollIntervalSeconds: number,
+  scheduleIntervalSeconds: number
 ): ActivityVerdict<StoredSupavisorCounters | null> {
   if (!reachable) {
     return { used: false, unknown: true, reason: 'Supavisor\'s own metrics endpoint could not be read', nextCounters: previous }
@@ -278,17 +296,21 @@ export function diffSupavisorActivity(
   if (!recognized) {
     return { used: false, unknown: true, reason: 'Supavisor\'s own metrics no longer look like what this reads', nextCounters: previous }
   }
+  if (scheduleIntervalSeconds >= SUPAVISOR_GLOBAL_METRICS_WORST_CASE_SECONDS) {
+    return { used: false, unknown: true, reason: 'the poll interval is too long for Supavisor\'s own metrics to be read safely', nextCounters: previous }
+  }
   if (uptimeSeconds !== null && uptimeSeconds < pollIntervalSeconds) {
     return { used: false, unknown: true, reason: 'the pooler restarted since the last pass', nextCounters: previous }
   }
   if (reading.queries === null) {
     // No restart detected above, and the pooler's own catalog is healthy: a tenant with no line
     // right now reads as a genuine, confirmed zero - whether it has never been seen at all, or was
-    // seen earlier and has simply gone quiet since (the per-tenant endpoint keeps no lasting record
-    // either way, confirmed in the VM: a tenant's own line disappears within seconds of an ordinary
-    // disconnect). `nextCounters: null` either way, so a later reconnection is read fresh rather
-    // than compared against a stale value from before this quiet stretch.
-    return { used: false, unknown: false, reason: null, nextCounters: null }
+    // seen earlier and has simply gone quiet since. The stored baseline becomes an explicit zero,
+    // not null: a later reconnection then compares against a real "0 queries" rather than against
+    // "nothing recorded yet", so a tenant whose line appears for the first time after a confirmed
+    // quiet pass reads as used, not as an unexplained first reading (previous === null is reserved
+    // for the one pass before this project has ever been checked at all).
+    return { used: false, unknown: false, reason: null, nextCounters: { queries: 0, networkBytes: 0 } }
   }
   const nextCounters: StoredSupavisorCounters = { queries: reading.queries, networkBytes: reading.networkBytes ?? 0 }
   if (previous === null) {
