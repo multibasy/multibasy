@@ -11,6 +11,7 @@ import { createHash, createHmac, timingSafeEqual } from 'crypto'
 import { promises as fs } from 'fs'
 import { spawn } from 'child_process'
 import { PINNED_SEARCH_PATH } from './pinned-search-path'
+import { PUBLIC_PERMISSIONS_JSON, type PublicPermissions } from './public-permissions'
 
 /** Schemas the platform image, its services and their extensions own. Everything else is the project's. */
 export const NOT_OWN_SCHEMAS = [
@@ -42,6 +43,8 @@ export interface OwnObjects {
   extensions: [string, string][]
   /** Grants, then owners, written by the database itself with its own quoting. */
   statements: string[]
+  /** Missing in a backup made before these were saved. */
+  public?: PublicPermissions
 }
 
 const list = (names: string[]) => names.map((n) => `'${n}'`).join(', ')
@@ -121,7 +124,8 @@ select json_build_object(
   'extensions', (select coalesce(json_agg(json_build_array(e.extname, n.nspname) order by e.extname), '[]')
     from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname <> 'plpgsql'),
   'statements', (select coalesce(json_agg(statement order by stage, turn, statement), '[]') from (
-    select * from closed union all select * from granted union all select * from defaults union all select * from owned) s)
+    select * from closed union all select * from granted union all select * from defaults union all select * from owned) s),
+  'public', ${PUBLIC_PERMISSIONS_JSON}
 )`
 
 export function manifestPath(dumpPath: string): string {

@@ -10,6 +10,7 @@ import { startServices, stopServices } from './service-groups'
 import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { receiveDump, parseSha256, isGzipArchive } from './backup-upload'
 import { filterRestoreList, listingHasEndUsers, listingHasStorageObjects } from './backup-restore-list'
+import { publicPermissionsSql } from './public-permissions'
 import { CAPTURE_QUERY, manifestPath, readManifest, rolesSql, tenantSql, writeManifest, type OwnObjects } from './own-schemas'
 
 /**
@@ -686,6 +687,11 @@ export async function restoreDatabaseBackup(
   const inContainer = '/tmp/smbt-restore.dump'
   const listInContainer = '/tmp/smbt-restore.list'
   const hostList = `${backup.filePath}.restore.list`
+  const hostBefore = `${backup.filePath}.restore.before.sql`
+  const hostAfter = `${backup.filePath}.restore.after.sql`
+  const beforeInContainer = '/tmp/smbt-restore-before.sql'
+  const scriptInContainer = '/tmp/smbt-restore.sql'
+  const afterInContainer = '/tmp/smbt-restore-after.sql'
 
   const cp = await run('docker', ['cp', backup.filePath, `${container}:${inContainer}`])
   if (cp.code !== 0) throw new Error(`Could not hand the backup to ${target.slug}: ${cp.stderr.slice(-300)}`)
@@ -710,23 +716,18 @@ export async function restoreDatabaseBackup(
       }
     }
 
-    if (listingHasEndUsers(listing.stdout)) {
-      // The backup's end users replace whoever is there now; loading them next to existing rows
-      // would collide on id. CASCADE also clears sessions/tokens, which belonged to those users.
-      const wipe = await run('docker', [
-        'exec', container, 'psql', '-U', 'postgres', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c',
-        'TRUNCATE auth.users, auth.identities CASCADE',
-      ])
-      if (wipe.code !== 0) throw new Error(`Could not clear the end users of ${target.slug}: ${wipe.stderr.slice(-300)}`)
-    }
-    if (listingHasStorageObjects(listing.stdout)) {
-      // Same reasoning as auth.users above: the backup's bucket/object rows replace whoever is
-      // registered now, so clear first rather than collide on id.
-      const wipe = await run('docker', [
-        'exec', container, 'psql', '-U', 'postgres', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c',
-        'TRUNCATE storage.buckets, storage.objects CASCADE',
-      ])
-      if (wipe.code !== 0) throw new Error(`Could not clear the storage rows of ${target.slug}: ${wipe.stderr.slice(-300)}`)
+    // The backup's end users and bucket rows replace whoever is there now; loading them next to existing
+    // rows would collide on id. CASCADE also clears sessions/tokens, which belonged to those users.
+    const wipes: [string, string][] = []
+    if (listingHasEndUsers(listing.stdout)) wipes.push(['end users', 'TRUNCATE auth.users, auth.identities CASCADE'])
+    if (listingHasStorageObjects(listing.stdout)) wipes.push(['storage rows', 'TRUNCATE storage.buckets, storage.objects CASCADE'])
+    // With saved permissions everything below is one transaction, so nothing is ever seen without them.
+    const saved = own?.public
+    if (!saved) {
+      for (const [what, statement] of wipes) {
+        const wipe = await run('docker', ['exec', container, 'psql', '-U', 'postgres', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c', statement])
+        if (wipe.code !== 0) throw new Error(`Could not clear the ${what} of ${target.slug}: ${wipe.stderr.slice(-300)}`)
+      }
     }
 
     // As `postgres`, which is what the SQL editor runs as and not a superuser: a dump may be an upload,
@@ -744,22 +745,45 @@ export async function restoreDatabaseBackup(
         throw new Error(`Could not create the roles of ${backup.fileName} in ${target.slug}: ${error.message}`)
       })
     }
-    const restore = await run('docker', [
-      'exec', container, 'pg_restore', '-U', 'postgres', '-d', database,
-      '--no-owner', '--no-acl', '--clean', '--if-exists', '--single-transaction',
-      '-L', listInContainer, inContainer,
-    ])
-    if (restore.code !== 0) {
-      throw new Error(`pg_restore failed for ${target.slug}: ${restore.stderr.slice(-600)}`)
-    }
-    if (own?.statements.length) {
-      await tenantSql(container, database, 'postgres', own.statements.map((s) => `${s};`).join('\n')).catch((error: Error) => {
-        throw new Error(`The data of ${backup.fileName} is in ${target.slug}, but its owners and grants are not: ${error.message}`)
-      })
+    const statements = own?.statements.map((st) => `${st};`).join('\n') ?? ''
+    if (saved) {
+      await fs.writeFile(hostBefore, wipes.map(([, statement]) => `${statement};`).join('\n'), { mode: 0o600 })
+      await fs.writeFile(hostAfter, `${statements}\n${publicPermissionsSql(saved)}\n`, { mode: 0o600 })
+      for (const [from, to] of [[hostBefore, beforeInContainer], [hostAfter, afterInContainer]]) {
+        const copied = await run('docker', ['cp', from, `${container}:${to}`])
+        if (copied.code !== 0) throw new Error(`Could not hand the restore plan to ${target.slug}: ${copied.stderr.slice(-300)}`)
+      }
+      // The whole script first: a pg_restore that stops half way must not leave something to commit.
+      const script = await run('docker', [
+        'exec', container, 'pg_restore', '--no-owner', '--no-acl', '--clean', '--if-exists',
+        '-L', listInContainer, '-f', scriptInContainer, inContainer,
+      ])
+      if (script.code !== 0) throw new Error(`pg_restore failed for ${target.slug}: ${script.stderr.slice(-600)}`)
+      const restore = await run('docker', [
+        'exec', ...PINNED_SEARCH_PATH, container, 'psql', '-X', '-q', '-U', 'postgres', '-d', database, '-v', 'ON_ERROR_STOP=1',
+        '--single-transaction', '-o', '/dev/null', '-f', beforeInContainer, '-f', scriptInContainer, '-f', afterInContainer,
+      ])
+      if (restore.code !== 0) {
+        throw new Error(`Nothing of ${backup.fileName} was restored into ${target.slug}: ${restore.stderr.slice(-600)}`)
+      }
+    } else {
+      const restore = await run('docker', [
+        'exec', container, 'pg_restore', '-U', 'postgres', '-d', database,
+        '--no-owner', '--no-acl', '--clean', '--if-exists', '--single-transaction',
+        '-L', listInContainer, inContainer,
+      ])
+      if (restore.code !== 0) {
+        throw new Error(`pg_restore failed for ${target.slug}: ${restore.stderr.slice(-600)}`)
+      }
+      if (statements) {
+        await tenantSql(container, database, 'postgres', statements).catch((error: Error) => {
+          throw new Error(`The data of ${backup.fileName} is in ${target.slug}, but its owners and grants are not: ${error.message}`)
+        })
+      }
     }
   } finally {
-    await fs.rm(hostList, { force: true })
-    await run('docker', ['exec', container, 'rm', '-f', inContainer, listInContainer]).catch(() => undefined)
+    for (const file of [hostList, hostBefore, hostAfter]) await fs.rm(file, { force: true })
+    await run('docker', ['exec', container, 'rm', '-f', inContainer, listInContainer, beforeInContainer, scriptInContainer, afterInContainer]).catch(() => undefined)
   }
 
   await prisma.projectBackup.update({

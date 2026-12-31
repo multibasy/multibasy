@@ -1,0 +1,161 @@
+/**
+ * Permissions changed by hand on objects in `public` must hold after a restore.
+ *
+ * Runs with PG_TEST=1 (needs docker): two containers of its own, no published port.
+ */
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+const rows = new Map<string, Record<string, unknown>>()
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    projectBackup: {
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        const row = { id: `b${rows.size + 1}`, createdAt: new Date(), ...data }
+        rows.set(row.id as string, row)
+        return row
+      },
+      update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => Object.assign(rows.get(where.id)!, data),
+      findUnique: async ({ where }: { where: { id: string } }) => rows.get(where.id) ?? null,
+    },
+  },
+}))
+
+import { createDatabaseBackup, restoreDatabaseBackup } from '@/lib/backup'
+import { manifestPath, readManifest, writeManifest } from '@/lib/own-schemas'
+
+const IMAGE = process.env.PG_IMAGE ?? 'supabase/postgres:17.6.1.136'
+const SOURCE = `mb-perm-source-${process.pid}`
+const TARGET = `mb-perm-target-${process.pid}`
+const docker = (args: string[], input?: string) => execFileSync('docker', args, { encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'pipe'] })
+const sql = (slug: string, query: string, user = 'postgres') =>
+  docker(['exec', '-i', `${slug}-db`, 'psql', '-h', '127.0.0.1', '-U', user, '-d', 'postgres', '-qAt', '-v', 'ON_ERROR_STOP=1'], query).trim()
+
+/** What the roles may do, as one comparable line each. */
+const PERMISSIONS = `
+  select r || ' table closed ' || has_table_privilege(r, 'public.closed', 'select') || ' ' || has_table_privilege(r, 'public.closed', 'insert')
+  from unnest(array['anon', 'authenticated']) r
+  union all
+  select r || ' column open.hidden ' || has_column_privilege(r, 'public.open', 'hidden', 'select') from unnest(array['anon']) r
+  union all
+  select r || ' sequence ' || has_sequence_privilege(r, 'public.counter', 'usage') from unnest(array['anon']) r
+  union all
+  select r || ' function ' || has_function_privilege(r, 'public.internal()', 'execute') from unnest(array['anon', 'authenticated']) r
+  union all
+  select r || ' view ' || has_table_privilege(r, 'public.peek', 'select') from unnest(array['anon', 'authenticated']) r
+  union all
+  select 'guarded ' || relrowsecurity || ' ' || relforcerowsecurity || ' ' || has_table_privilege('anon', oid, 'select with grant option') from pg_class where oid = 'public.guarded'::regclass
+  order by 1`
+
+/** What something made after the restore gets. */
+const later = (slug: string) =>
+  sql(slug, `
+    begin;
+    create table public.later (n int);
+    create function public.later_fn() returns int language sql as 'select 1';
+    select has_table_privilege('anon', 'public.later', 'select') || ' ' || has_table_privilege('authenticated', 'public.later', 'select')
+      || ' ' || has_function_privilege('anon', 'public.later_fn()', 'execute');
+    rollback;`)
+
+describe.runIf(process.env.PG_TEST === '1')('permissions in public after a restore', { timeout: 120_000 }, () => {
+  let cwd: string
+  let backup: { id: string }
+  let before: string
+
+  beforeAll(async () => {
+    process.env.NEXTAUTH_SECRET ??= 'a-test-installation-secret'
+    cwd = process.cwd()
+    process.chdir(await fs.mkdtemp(path.join(os.tmpdir(), 'mb-perm-')))
+    for (const slug of [SOURCE, TARGET]) {
+      docker(['run', '-d', '--rm', '--name', `${slug}-db`, '--cpus', '2', '-e', 'POSTGRES_PASSWORD=test-only-password', IMAGE])
+    }
+    for (const slug of [SOURCE, TARGET]) {
+      for (let i = 0; ; i++) {
+        try {
+          if (docker(['logs', `${slug}-db`]).includes('PostgreSQL init process complete') && sql(slug, 'select 1') === '1') break
+        } catch {}
+        if (i > 120) throw new Error('database did not start')
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+      sql(slug, 'create table auth.identities (id uuid primary key); grant all on auth.identities to postgres;', 'supabase_admin')
+    }
+    sql(SOURCE, `
+      create table public.closed (body text);
+      insert into public.closed values ('not for visitors');
+      revoke all on public.closed from anon, authenticated;
+      create table public.open (shown text, hidden text);
+      revoke select on public.open from anon;
+      grant select (shown) on public.open to anon;
+      create sequence public.counter;
+      revoke all on sequence public.counter from anon;
+      create function public.internal() returns int language sql security definer as 'select 1';
+      revoke all on function public.internal() from public, anon, authenticated;
+      create view public.peek as select body from public.closed;
+      revoke all on public.peek from anon, authenticated;
+      create table public.guarded (n int);
+      alter table public.guarded enable row level security;
+      alter table public.guarded force row level security;
+      grant select on public.guarded to anon with grant option;
+      alter default privileges in schema public revoke all on tables from anon;
+      alter default privileges in schema public revoke all on functions from anon;
+      alter default privileges revoke execute on functions from public;
+    `)
+    before = sql(SOURCE, PERMISSIONS)
+    backup = await createDatabaseBackup({ id: 's', slug: SOURCE })
+  }, 400_000)
+
+  afterAll(() => {
+    process.chdir(cwd)
+    for (const slug of [SOURCE, TARGET]) {
+      try {
+        docker(['rm', '-f', `${slug}-db`])
+      } catch {}
+    }
+  })
+
+  it('starts with the objects closed', () => {
+    expect(before.split('\n').filter((line) => !line.startsWith('guarded') && line.includes('true'))).toEqual([])
+    expect(later(SOURCE)).toBe('false true false')
+  })
+
+  it('hold when restored into a new project', async () => {
+    await restoreDatabaseBackup(backup.id, { id: 't', slug: TARGET, status: 'active' })
+    expect(sql(TARGET, PERMISSIONS).split('\n')).toEqual(before.split('\n'))
+  })
+
+  it('hold for what is made after the restore', () => {
+    expect(later(TARGET)).toBe('false true false')
+  })
+
+  it('leave nothing behind when they cannot be set', async () => {
+    const file = rows.get(backup.id)!.filePath as string
+    const genuine = await readManifest(file, rows.get(backup.id)!.sha256 as string)
+    const broken = structuredClone(genuine!)
+    broken.public!.objects.find((o) => o.name === 'public.open')!.acl.push(['anon', 'NO SUCH PRIVILEGE', false])
+    const saved = await fs.readFile(manifestPath(file))
+    await writeManifest(file, rows.get(backup.id)!.sha256 as string, broken)
+    sql(TARGET, "insert into public.closed values ('written since'); grant select on public.closed to authenticated")
+    await expect(restoreDatabaseBackup(backup.id, { id: 't', slug: TARGET, status: 'active' }, { overwrite: true })).rejects.toThrow(/Nothing of .* was restored/)
+    await fs.writeFile(manifestPath(file), saved)
+    expect(sql(TARGET, 'select count(*) from public.closed', 'supabase_admin')).toBe('2')
+    expect(sql(TARGET, "select has_table_privilege('anon', 'public.closed', 'select')")).toBe('f')
+  })
+
+  it('open nothing that only the target had', async () => {
+    sql(TARGET, "create table public.extra (n int); revoke all on public.extra from anon, authenticated; alter table public.extra enable row level security")
+    const state = "select relacl::text || relrowsecurity from pg_class where oid = 'public.extra'::regclass"
+    const own = sql(TARGET, state)
+    await restoreDatabaseBackup(backup.id, { id: 't', slug: TARGET, status: 'active' }, { overwrite: true })
+    expect(sql(TARGET, state)).toBe(own)
+    expect(sql(TARGET, PERMISSIONS).split('\n')).toEqual(before.split('\n'))
+  })
+
+  it('hold when restored over the same project', async () => {
+    sql(SOURCE, 'grant all on public.closed, public.peek to anon; grant execute on function public.internal() to public; alter table public.guarded disable row level security')
+    await restoreDatabaseBackup(backup.id, { id: 's', slug: SOURCE, status: 'active' }, { overwrite: true })
+    expect(sql(SOURCE, PERMISSIONS).split('\n')).toEqual(before.split('\n'))
+  })
+})
