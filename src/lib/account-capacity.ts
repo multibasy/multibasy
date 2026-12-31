@@ -28,7 +28,7 @@ const TOTAL_LIMIT_KEY = 'accountTotalLimit'
 // does not count as active. Anything else — active, provisioning, or a status not yet named — is
 // treated as active, on purpose: the safe direction for this count to be wrong in is "too many",
 // never "too few".
-export const DORMANT_STATUSES = ['paused', 'stopped', 'failed']
+export const DORMANT_STATUSES = ['paused', 'stopped', 'failed', 'asleep']
 
 export interface AccountLimits {
   activeLimit: number
@@ -125,5 +125,41 @@ export async function claimActiveSlot(ownerId: string, projectId: string): Promi
     if (!preview.ok) return preview
     await prisma.project.update({ where: { id: projectId }, data: { status: 'provisioning' } })
     return { ok: true }
+  })
+}
+
+/**
+ * Moves ownership and, if the new owner has no room, decides the project must go dormant - but
+ * never pretends to have stopped anything itself. `dormantStatus: null` means an engine with no
+ * wake-on-request of its own (Supabase): the caller must run that engine's own real stop, which
+ * sets its own correct status, and this leaves the row alone beyond the ownerId move so there is
+ * only ever one write of a final status, never two disagreeing ones. A string (default 'asleep')
+ * is for an engine this project's row can be written straight to, because the status alone - with
+ * no real engine stop at all - already means "not running" for it (PocketBase's `asleep`: the
+ * caller still has to actually stop the container; only the status is decided here).
+ */
+export async function transferProjectOwner(
+  projectId: string,
+  newOwnerId: string,
+  dormantStatus: string | null = 'asleep',
+): Promise<{ wentDormant: boolean }> {
+  const [project, account] = await Promise.all([
+    prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { status: true } }),
+    prisma.user.findUnique({ where: { id: newOwnerId }, select: { projectLimit: true } }),
+  ])
+  const wasActive = !DORMANT_STATUSES.includes(project.status)
+  if (account?.projectLimit === null || account?.projectLimit === undefined || !wasActive) {
+    await prisma.project.update({ where: { id: projectId }, data: { ownerId: newOwnerId } })
+    return { wentDormant: false }
+  }
+
+  return withAccountLock(newOwnerId, async () => {
+    const preview = await previewActiveSlot(newOwnerId, projectId)
+    const wentDormant = !preview.ok
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { ownerId: newOwnerId, ...(wentDormant && dormantStatus ? { status: dormantStatus } : {}) },
+    })
+    return { wentDormant }
   })
 }

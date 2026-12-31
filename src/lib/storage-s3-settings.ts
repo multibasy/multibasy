@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { prisma } from '@/lib/db'
 import { getProjectsBasePath } from '@/lib/paths'
+import { isDormantOnPurpose } from '@/lib/project-status'
 import { SettingsRolledBack, applySettings } from '@/lib/settings-apply'
 import {
   DEFAULT_FILE_SIZE_LIMIT,
@@ -60,7 +61,7 @@ export async function readStorageS3(projectId: string, reveal = false): Promise<
 async function apply(projectId: string, entries: Record<string, string | null>) {
   const { slug, status, storage, env } = await load(projectId)
   if (!storage) throw new StorageS3Error('This project does not run Storage. Turn it on under Services first.')
-  if (status === 'paused') throw new StorageS3Error('Resume the project first')
+  if (isDormantOnPurpose(status)) throw new StorageS3Error('Resume the project first')
   try {
     // A project made before S3 keys has no region either, and clients cannot sign without one.
     await applySettings(projectId, slug, { REGION: env.REGION || DEFAULT_S3_REGION, ...entries }, ['storage'], enableStorageSettings)

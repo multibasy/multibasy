@@ -61,6 +61,49 @@ organization it owns), with reasonable rate limits by default.
 - **No new `sleeping` status**: a status that only duplicates `paused` plus "who put it there" is
   not worth adding. The limit counts by what it already has — `active` or not — not by a new label;
   see Design choices.
+- **Superseded, 2026-12-30, after building wake-on-request**: the line above held while every
+  non-`active` status meant the same thing. It does not, once a PocketBase project's container can
+  be stopped by the proxy's own 60-minute idle reap without the row ever leaving `active` — that
+  reap gives nothing back (see below), so a new status *is* needed to tell apart a project that has
+  given its slot back from one that has not. Three words, exact meanings, used from here on:
+  - **ACTIVE**: `Project.status = 'active'`. Holds one of the account's 2 active slots. Its
+    container may or may not be running right now — see RESTING.
+  - **RESTING**: not a status column value, a *display* state: an ACTIVE PocketBase project whose
+    container the proxy's own idle reap (older than this spec, unrelated to the account limit) has
+    stopped for now. Still holds its slot — the panel's "active" is not wrong about it, there is
+    nothing to reconcile. The proxy wakes it again on the next request entirely on its own, panel
+    up or down: this can never pass the limit, since no slot changes hands. `engine.status()`
+    already reports this correctly as `'sleeping'`; the panel shows it as "Active, resting", not
+    plain "Active", so nobody mistakes a quiet database for one that is off. (Supabase has no
+    proxy of this kind and so no RESTING state of its own.)
+  - **ASLEEP**: `Project.status = 'asleep'`, a real status value, dormant for both the 10-count and
+    `DORMANT_STATUSES`. Has given its slot back: auto-sleep after N days, or slept on purpose to
+    make room for a third wake (below). Carried in the routes file as its own flag, distinct from
+    `paused` (which still means a hard, no-attempt refusal — maintenance, an upgrade, a restore in
+    progress). A request for an ASLEEP project is the only case that asks the panel anything at
+    wake time; every other case (serving, RESTING's own wake, the proxy's idle reap itself) needs
+    nothing from it.
+- **PocketBase wake-on-request, built**: the proxy still wakes a RESTING project entirely on its
+  own, as it always has — unchanged, and still correct with the panel down, since no slot is in
+  play. Only a request for an ASLEEP one calls the panel (the router secret already carried in the
+  routes file authenticates it; nothing new to generate or rotate), which: claims a slot if one is
+  free; else takes the account's other ACTIVE PocketBase projects that are currently RESTING
+  (never one that is merely quiet but still running, never a Supabase project, and never one with
+  `idleMinutes = 0` — such a project is never RESTING in the first place, so it is never even a
+  candidate), ranked by how long each has been resting (the proxy's own status file), puts the
+  longest-resting one to ASLEEP (a status write alone — its container is already stopped), and
+  claims the freed slot for the one that was asked for; else answers 503 and writes one audit-log
+  line the owner sees in the panel, at most once per project per day, not once per request. A
+  visitor's own 503 says only that the app is asleep, never why, and never anything about the
+  account. The full-server guard applies here too: the controller checks free memory itself before
+  starting a RESTING project and answers 503 under the same reserve, panel or no panel. An
+  address that keeps causing wakes that need the panel is rate-limited, same spirit as the
+  registration limits below.
+- **Transfer and a restore/upgrade of a non-active project**: transferring a project to a new owner
+  checks that owner's limit; arriving with no room, it arrives ASLEEP, never half-admitted.
+  Restoring or upgrading a project that was not active when the operation started must end in the
+  state it started in (ASLEEP stays ASLEEP, RESTING may end RESTING or running, but never ACTIVE
+  with no slot ever claimed for it).
 
 ## Design choices
 

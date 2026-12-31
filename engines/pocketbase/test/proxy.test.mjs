@@ -11,10 +11,13 @@ const listen = (server, port = 0) => new Promise((r) => server.listen(port, '127
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const until = async (check, ms = 3000) => { const t = Date.now(); while (!check()) { assert.ok(Date.now() - t < ms, 'timed out'); await sleep(10) } }
 
-// A pretend project: a controller and an upstream that only listens while "running".
-async function setup(t, { route = {}, running = false, stopMs = 0, tickMs = 20 } = {}) {
+// A pretend project: a controller and an upstream that only listens while "running". `panel`,
+// when given, stands in for the panel's own wake endpoint: a function of the request body to an
+// answer object, or the string 'down' for one that cannot be reached at all.
+async function setup(t, { route = {}, running = false, stopMs = 0, tickMs = 20, panel = undefined, ...proxyOptions } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'proxy-'))
   const actions = []
+  const panelCalls = []
   let upstream = null
   let port = 0
   const up = async () => {
@@ -45,18 +48,41 @@ async function setup(t, { route = {}, running = false, stopMs = 0, tickMs = 20 }
   }))
   const routesFile = join(dir, 'routes.json')
   const statusFile = join(dir, 'status.json')
-  const write = (patch = {}) => writeFileSync(routesFile, JSON.stringify({ projects: [{ container: 'p-pb', hosts: ['p.test'], idleMinutes: 1, ...route, ...patch }] }))
+  const write = (patch = {}) => writeFileSync(routesFile, JSON.stringify({ projects: [{ container: 'p-pb', hosts: ['p.test'], idleMinutes: 1, ...route, ...patch }], routerSecret: 'test-secret' }))
   write()
+  let panelServer = null
+  let panelWakeUrl = null
+  if (panel === 'down') {
+    // A real server, closed right away: nothing answers there, but the port is real (refused
+    // fast), not a DNS failure that could behave differently.
+    const dead = await listen(http.createServer())
+    panelWakeUrl = `http://127.0.0.1:${dead.address().port}/wake`
+    await new Promise((r) => dead.close(r))
+  } else if (panel !== undefined) {
+    panelServer = await listen(http.createServer((req, res) => {
+      let body = ''
+      req.on('data', (c) => (body += c))
+      req.on('end', async () => {
+        const parsed = JSON.parse(body || '{}')
+        panelCalls.push({ secret: req.headers['x-multibasy-router'], body: parsed })
+        const answer = typeof panel === 'function' ? await panel(parsed, { up }) : panel
+        res.writeHead(answer.ok ? 200 : 503, { 'content-type': 'application/json' }).end(JSON.stringify(answer))
+      })
+    }))
+    panelWakeUrl = `http://127.0.0.1:${panelServer.address().port}/wake`
+  }
   const proxy = await listen(createProxy({
     routesFile, statusFile, controller: `http://127.0.0.1:${controller.address().port}`,
     upstream: () => ({ host: '127.0.0.1', port }), tickMs, minute: 200, log: () => {},
+    panelWakeUrl, panelWakeTimeoutMs: 2000, ...proxyOptions,
   }))
   t.after(async () => {
     proxy.closeAllConnections(); proxy.close(); controller.close(); await down()
+    if (panelServer) panelServer.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const request = (path = '/', { method = 'GET', host = 'p.test', body } = {}) => new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: proxy.address().port, path, method, headers: { host }, agent: false }, (res) => {
+  const request = (path = '/', { method = 'GET', host = 'p.test', body, headers = {} } = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: proxy.address().port, path, method, headers: { host, ...headers }, agent: false }, (res) => {
       let text = ''
       res.on('data', (c) => (text += c))
       res.on('end', () => resolve([res.statusCode, text]))
@@ -67,7 +93,7 @@ async function setup(t, { route = {}, running = false, stopMs = 0, tickMs = 20 }
   const stream = () => new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port: proxy.address().port, path: '/stream', headers: { host: 'p.test' }, agent: false }, (res) => res.once('data', () => resolve(req)))
   })
-  return { request, stream, actions, write, down, statusFile, routesFile }
+  return { request, stream, actions, write, down, statusFile, routesFile, panelCalls }
 }
 
 test('the first request starts the project and its body arrives whole', async (t) => {
@@ -240,4 +266,128 @@ test('a broken or strange answer fails that request only; the proxy keeps servin
   assert.equal(await status(), 'cut')
   reply = 'HTTP/1.1 204 No Content\r\n\r\n'
   assert.equal(await status(), 204)
+})
+
+// ASLEEP (specs/018): only this state ever calls the panel. RESTING (idleMinutes-based sleep,
+// the pre-existing behaviour tested above) never does, panel reachable or not.
+
+test('an asleep project asks the panel, which starts it itself; the controller is never told to start', async (t) => {
+  const { request, actions, panelCalls } = await setup(t, { route: { asleep: true }, panel: async (_body, { up }) => { await up(); return { ok: true } } })
+  assert.deepEqual(await request('/a', { method: 'POST', body: 'hello' }), [200, 'POST /a hello'])
+  assert.equal(actions.filter((a) => a === 'start').length, 0)
+  assert.equal(panelCalls.length, 1)
+  assert.equal(panelCalls[0].secret, 'test-secret')
+  assert.equal(panelCalls[0].body.name, 'p-pb')
+})
+
+test('many requests at once for one asleep project ask the panel exactly once', async (t) => {
+  const { request, panelCalls } = await setup(t, { route: { asleep: true }, panel: async (_body, { up }) => { await up(); return { ok: true } } })
+  const answers = await Promise.all(Array.from({ length: 20 }, () => request()))
+  assert.ok(answers.every(([s]) => s === 200))
+  assert.equal(panelCalls.length, 1)
+})
+
+test('the panel refusing an asleep project is a 503 that says only that it is asleep', async (t) => {
+  const { request, panelCalls } = await setup(t, { route: { asleep: true }, panel: { ok: false } })
+  const [status, body] = await request()
+  assert.equal(status, 503)
+  assert.ok(!/account|limit|owner/i.test(body))
+  assert.equal(panelCalls.length, 1)
+})
+
+test('the panel unreachable refuses the same way, not differently', async (t) => {
+  const { request } = await setup(t, { route: { asleep: true }, panel: 'down' })
+  assert.equal((await request())[0], 503)
+})
+
+test('no panel configured at all refuses an asleep project outright, never silently serving it', async (t) => {
+  const { request, actions } = await setup(t, { route: { asleep: true } })
+  assert.equal((await request())[0], 503)
+  assert.equal(actions.filter((a) => a === 'start').length, 0)
+})
+
+test('an address that keeps trying to wake asleep projects is rate-limited before the panel is asked', async (t) => {
+  const { request, panelCalls } = await setup(t, {
+    route: { asleep: true }, panel: { ok: false }, wakeAttemptsPerAddress: 2, wakeAttemptWindowMs: 60_000,
+  })
+  await request('/1'); await request('/2')
+  const [status, body] = await request('/3')
+  assert.equal(status, 503)
+  assert.match(body, /slow down/)
+  // Still only the first two reached the panel - the third never got that far.
+  assert.equal(panelCalls.length, 2)
+})
+
+test('an already-RESTING project is never rate-limited or sent to the panel, even if also marked asleep by mistake', async (t) => {
+  // Defensive: asleep + already up (adopted as running) must serve directly, not ask anything.
+  const { request, panelCalls } = await setup(t, { route: { asleep: true, idleMinutes: 0 }, running: true })
+  await sleep(100)
+  assert.equal((await request())[0], 200)
+  assert.equal(panelCalls.length, 0)
+})
+
+test('the wake rate limit counts by the trusted forwarded address, not the socket peer shared by everyone behind a gateway', async (t) => {
+  const { request, panelCalls } = await setup(t, {
+    route: { asleep: true }, panel: { ok: false }, wakeAttemptsPerAddress: 1, wakeAttemptWindowMs: 60_000,
+  })
+  // No router secret on these requests, so the socket peer (every request here, in this test)
+  // governs: the second visitor, on a different real address in production, would still share it
+  // behind a plain gateway - this one request already exhausts the limit for that shared peer.
+  await request('/1')
+  const [status, body] = await request('/2')
+  assert.equal(status, 503)
+  assert.match(body, /slow down/)
+  assert.equal(panelCalls.length, 1)
+})
+
+test('rate limit entries expire and do not accumulate forever', async (t) => {
+  const { request, panelCalls } = await setup(t, {
+    route: { asleep: true }, panel: { ok: false }, wakeAttemptsPerAddress: 1, wakeAttemptWindowMs: 30,
+  })
+  await request('/1')
+  await sleep(80) // past the window, and at least one prune tick (tickMs: 20 in setup)
+  const [status] = await request('/2')
+  assert.equal(status, 503) // still refused - this is the panel's own answer, not the rate limit
+  assert.equal(panelCalls.length, 2) // but it did reach the panel again, proving the limit reset
+})
+
+test('a trusted caller (valid router secret) is rate-limited by its own forwarded address, two of them counted separately', async (t) => {
+  const { request, panelCalls } = await setup(t, {
+    route: { asleep: true }, panel: { ok: false }, wakeAttemptsPerAddress: 1, wakeAttemptWindowMs: 60_000,
+  })
+  const trusted = (forwardedFor) => ({ 'x-multibasy-router': 'test-secret', 'x-forwarded-for': forwardedFor })
+  await request('/1', { headers: trusted('1.2.3.4') })
+  // Same visitor address again, still refused by the rate limit (no second panel call for it)
+  const [blocked] = await request('/2', { headers: trusted('1.2.3.4') })
+  assert.equal(blocked, 503)
+  assert.equal(panelCalls.length, 1)
+  // A different forwarded address, still trusted: its own, fresh allowance.
+  await request('/3', { headers: trusted('5.6.7.8') })
+  assert.equal(panelCalls.length, 2)
+})
+
+test('the proxy briefly believing a project is still up, when it stopped behind its back, still ends up asking the panel - never serves past a sibling put asleep underneath it', async (t) => {
+  // A large tickMs: nothing here should be explained by reap() or adopt() correcting s.up on its
+  // own clock - the point is that the request path itself recovers, with no help from either.
+  const { request, down, write, panelCalls } = await setup(t, {
+    route: { idleMinutes: 5 }, running: true, panel: { ok: false }, tickMs: 60_000,
+  })
+  // A real request first, so s.up becomes genuinely true (not merely configured as running).
+  assert.equal((await request())[0], 200)
+
+  // The container stops with nothing telling the proxy - exactly what a direct stop (today's
+  // transfer flow, or tomorrow's auto-sleep) looks like from here, as opposed to the proxy's own
+  // reap(), which clears s.up itself before it ever touches the container.
+  await down()
+  write({ asleep: true })
+
+  // s.up is still stale-true: this request's gate at the top of the handler sees "up" and skips
+  // the rate limiter and the panel entirely on this first attempt - but there is nothing left to
+  // connect to, so it cannot possibly be served. The existing retry-once-on-connection-failure
+  // path (send()'s up.on('error', ...)) sets s.up = false and re-enters ensure() -> start(), which
+  // checks route.asleep fresh regardless of how it got there, and asks the panel for real.
+  const [status, body] = await request()
+  assert.equal(status, 503)
+  assert.match(body, /asleep/)
+  assert.equal(panelCalls.length, 1)
 })

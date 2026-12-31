@@ -148,7 +148,15 @@ passthrough_environment=$(sed -nE "s/^($PASSTHROUGH)=.*/      \\1: \\\${\\1}/p" 
 # The master database stack is the one in the repository's compose file, kept beside the generated
 # one so that compose commands go on working if the clone is removed. Its panel and old database
 # are left out: this script defines its own, and compose would ask for their variables even unused.
-awk '/^  [a-z]/ { skip = /^  (db|panel):/ } /^[a-z]/ { skip = 0 } !skip' "$SOURCE_DIR/docker-compose.yml" >"$DATA_DIR/master-compose.yml"
+# system-init runs the panel's image, built above: its `build` would be looked up beside this file too.
+awk '/^  [a-z]/ { skip = /^  (db|panel):/; init = /^  system-init:/ } /^[a-z]/ { skip = 0; init = 0 }
+     /^    [a-z]/ { build = init && /^    build:/ } /^  [a-z]|^[a-z]/ { build = 0 } !skip && !build' \
+    "$SOURCE_DIR/docker-compose.yml" >"$DATA_DIR/master-compose.yml"
+# What that file builds from the repository goes beside it too, replaced on every run so that an update
+# never builds from an old copy.
+rm -rf "$DATA_DIR/system/rest"
+mkdir -p "$DATA_DIR/system"
+cp -R "$SOURCE_DIR/system/rest" "$DATA_DIR/system/rest"
 MASTER_SERVICES='master-db auth rest imgproxy storage meta realtime functions studio system-gateway'
 MASTER_VOLUMES='master_data master_config secrets-db secrets-gateway secrets-auth secrets-rest secrets-realtime secrets-storage secrets-imgproxy secrets-functions secrets-meta secrets-studio secrets-panel'
 master_services=$(for name in $MASTER_SERVICES; do
@@ -287,7 +295,8 @@ if docker inspect multibasy-postgres >/dev/null 2>&1; then
     docker rm -f multibasy-panel multibasy-traefik multibasy-postgres >/dev/null 2>&1 || true
 fi
 
-compose up -d --quiet-pull
+# --build: without it an image made by an earlier run is used as it is.
+compose up -d --build --quiet-pull
 
 say "Starting the gateway for Supabase projects..."
 gateway=$DATA_DIR/shared/gateway/envoy

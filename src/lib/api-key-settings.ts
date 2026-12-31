@@ -6,6 +6,7 @@ import { prisma } from '@/lib/db'
 import { SettingsRolledBack, applySettings } from '@/lib/settings-apply'
 import { refreshIssuers } from '@/lib/third-party-auth'
 import { syncSharedGateway } from '@/lib/tenant-gateway-apply'
+import { isDormantOnPurpose } from '@/lib/project-status'
 import { storageTarget } from '@/lib/tenant-storage'
 
 export class ApiKeyError extends Error {
@@ -67,7 +68,7 @@ export async function readApiKeys(projectId: string, reveal = false): Promise<Ap
 
 async function apply(projectId: string, entries: Record<string, string>, services: string[], editCompose: (c: string) => string) {
   const { slug, status } = await load(projectId)
-  if (status === 'paused') throw new ApiKeyError('Resume the project first')
+  if (isDormantOnPurpose(status)) throw new ApiKeyError('Resume the project first')
   try {
     await applySettings(projectId, slug, entries, services, editCompose)
   } catch (error) {

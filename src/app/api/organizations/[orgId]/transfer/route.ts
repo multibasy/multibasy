@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { recordAudit } from '@/lib/access'
 import { getSessionUser } from '@/lib/auth'
+import { transferProjectOwner } from '@/lib/account-capacity'
+import { syncRoutes } from '@/lib/engines/pocketbase'
+import * as pbDocker from '@/lib/engines/pocketbase/docker'
+import { can, engineOf } from '@/lib/engines'
 import { FORMER_OWNER_ROLE, decideOwnershipTransfer, statusForDecision } from '@/lib/org-lifecycle'
 
 /**
@@ -57,6 +61,17 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       )
     }
 
+    // Projects the departing owner personally held, not every project in the org (a member's own
+    // project moves with the member, not with the org's ownership) — specs/018. Read before the
+    // transaction so the set is fixed before anything else moves.
+    const ownedProjects = await prisma.project.findMany({
+      where: { organizationId: orgId, ownerId: organization.ownerId },
+      select: {
+        id: true, slug: true, name: true, engine: true, status: true,
+        engineVersion: true, idleMinutes: true, domain: true, organizationId: true, ownerId: true,
+      },
+    })
+
     // Both representations of ownership move together, or neither does.
     await prisma.$transaction([
       prisma.organization.update({
@@ -73,6 +88,26 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       }),
     ])
 
+    // The new owner's active limit decides only whether a project keeps running, never whether
+    // the transfer itself goes through — it always lands with the new owner, dormant if there was
+    // no room to keep it active. PocketBase can be woken by request later, so it is put straight
+    // to `asleep`; Supabase has no such path, so its own stop (below) is what decides its status,
+    // landing it on the `paused` it would get from being paused by hand.
+    const sleptProjects: typeof ownedProjects = []
+    for (const project of ownedProjects) {
+      const sleepable = can(project, 'sleep')
+      const { wentDormant } = await transferProjectOwner(project.id, target!.userId, sleepable ? 'asleep' : null)
+      if (!wentDormant) continue
+      sleptProjects.push(project)
+      try {
+        if (sleepable) await pbDocker.stopContainer(project.slug)
+        else await engineOf(project).stop({ ...project, ownerId: target!.userId })
+      } catch (error) {
+        console.error('Failed to stop a transferred project that had to go dormant:', project.slug, error)
+      }
+    }
+    if (ownedProjects.some((project) => project.engine === 'pocketbase')) await syncRoutes()
+
     await recordAudit({
       action: 'org.ownership_transfer',
       organizationId: orgId,
@@ -85,10 +120,15 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         from: user.email,
         to: target!.userId,
         formerOwnerRole: FORMER_OWNER_ROLE,
+        ...(sleptProjects.length ? { sleptProjects: sleptProjects.map((project) => project.name) } : {}),
       },
     })
 
-    return NextResponse.json({ success: true, ownerId: target!.userId })
+    return NextResponse.json({
+      success: true,
+      ownerId: target!.userId,
+      sleptProjects: sleptProjects.map((project) => project.name),
+    })
   } catch (error) {
     console.error('Transfer ownership error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
