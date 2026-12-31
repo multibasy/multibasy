@@ -27,7 +27,7 @@ import { __clearPendingStartsForTests } from '@/lib/server-capacity'
 
 const GB = 2 ** 30
 function setFreeMemoryGb(gb: number) {
-  fsp.readFile.mockResolvedValue(`MemAvailable:   ${Math.round((gb * GB) / 1024)} kB\n`)
+  fsp.readFile.mockResolvedValue(`MemTotal: ${(64 * GB) / 1024} kB\nMemAvailable:   ${Math.round((gb * GB) / 1024)} kB\n`)
 }
 
 /** A minimal stand-in for Prisma's real conditional update: a where.status that does not match
@@ -52,7 +52,7 @@ describe('guardedStart', () => {
     db.project.update.mockResolvedValue({})
     db.project.updateMany.mockResolvedValue({ count: 1 })
     setFreeMemoryGb(50)
-    fsp.statfs.mockResolvedValue({ bavail: 500, bsize: GB })
+    fsp.statfs.mockResolvedValue({ bavail: 500, blocks: 2000, bsize: GB })
   })
   afterEach(() => {
     __clearPendingStartsForTests()

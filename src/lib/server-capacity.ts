@@ -12,8 +12,11 @@ import type { EngineId } from './engines/types'
  * already claiming memory before `/proc/meminfo` would show it settled.
  */
 
+// With nothing stored: a tenth of the server, and never more than these.
 export const DEFAULT_MEMORY_FLOOR_GB = 6
 export const DEFAULT_DISK_FLOOR_GB = 100
+const DEFAULT_SHARE = 0.1
+export const MAX_FLOOR_GB = 100_000
 
 const MEMORY_FLOOR_KEY = 'serverMemoryFloorGb'
 const DISK_FLOOR_KEY = 'serverDiskFloorGb'
@@ -37,6 +40,12 @@ export interface CapacityFloors {
   diskFloorGb: number
 }
 
+export async function defaultCapacityFloors(): Promise<CapacityFloors> {
+  const [memory, disk] = await Promise.all([totalMemoryGb(), totalDiskGb()])
+  const share = (total: number, most: number) => Math.min(most, Math.floor(total * DEFAULT_SHARE * 10) / 10)
+  return { memoryFloorGb: share(memory, DEFAULT_MEMORY_FLOOR_GB), diskFloorGb: share(disk, DEFAULT_DISK_FLOOR_GB) }
+}
+
 export async function readCapacityFloors(): Promise<CapacityFloors> {
   const rows = await prisma.panelSettings.findMany({ where: { key: { in: [MEMORY_FLOOR_KEY, DISK_FLOOR_KEY] } } })
   const value = (key: string) => rows.find((row) => row.key === key)?.value
@@ -44,9 +53,10 @@ export async function readCapacityFloors(): Promise<CapacityFloors> {
     const n = Number(raw)
     return raw !== undefined && Number.isFinite(n) && n >= 0 ? n : fallback
   }
+  const fallback = await defaultCapacityFloors()
   return {
-    memoryFloorGb: int(value(MEMORY_FLOOR_KEY), DEFAULT_MEMORY_FLOOR_GB),
-    diskFloorGb: int(value(DISK_FLOOR_KEY), DEFAULT_DISK_FLOOR_GB),
+    memoryFloorGb: int(value(MEMORY_FLOOR_KEY), fallback.memoryFloorGb),
+    diskFloorGb: int(value(DISK_FLOOR_KEY), fallback.diskFloorGb),
   }
 }
 
@@ -75,22 +85,28 @@ function pendingMemoryGb(): number {
   return total
 }
 
-export async function freeMemoryGb(): Promise<number> {
+async function memoryGb(field: 'MemAvailable' | 'MemTotal'): Promise<number> {
   const meminfo = await readFile('/proc/meminfo', 'utf8')
-  const match = meminfo.match(/^MemAvailable:\s+(\d+) kB/m)
-  if (!match) throw new Error('Could not read MemAvailable from /proc/meminfo')
+  const match = meminfo.match(new RegExp(`^${field}:\\s+(\\d+) kB`, 'm'))
+  if (!match) throw new Error(`Could not read ${field} from /proc/meminfo`)
   return (Number(match[1]) * 1024) / 2 ** 30
 }
 
-export async function freeDiskGb(path: string = getProjectsBasePath()): Promise<number> {
+export const freeMemoryGb = (): Promise<number> => memoryGb('MemAvailable')
+export const totalMemoryGb = (): Promise<number> => memoryGb('MemTotal')
+
+async function diskGb(field: 'bavail' | 'blocks', path: string): Promise<number> {
   // A new installation has no projects folder yet; the disk it will be on is its parent's.
   const stats = await statfs(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT' || dirname(path) === path) throw error
     return null
   })
-  if (!stats) return freeDiskGb(dirname(path))
-  return (stats.bavail * stats.bsize) / 2 ** 30
+  if (!stats) return diskGb(field, dirname(path))
+  return (stats[field] * stats.bsize) / 2 ** 30
 }
+
+export const freeDiskGb = (path: string = getProjectsBasePath()): Promise<number> => diskGb('bavail', path)
+export const totalDiskGb = (path: string = getProjectsBasePath()): Promise<number> => diskGb('blocks', path)
 
 export type CapacityReservation = { ok: true; release: () => void } | { ok: false; error: string; status: 503 }
 export type CapacityPreview = { ok: true } | { ok: false; error: string; status: 503 }
