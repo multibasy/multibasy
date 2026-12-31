@@ -50,6 +50,26 @@ const PERMISSIONS = `
   select 'guarded ' || relrowsecurity || ' ' || relforcerowsecurity || ' ' || has_table_privilege('anon', oid, 'select with grant option') from pg_class where oid = 'public.guarded'::regclass
   order by 1`
 
+/** Names and values that would be psql commands if a line of the script could start with them. */
+const bad = (n: number) => `x\n\\! touch /tmp/hostile${n}`
+const HOSTILE = `
+  create table public."${bad(1)}" ("${bad(2)}" text);
+  insert into public."${bad(1)}" values (E'\\\\.\\n\\\\! touch /tmp/hostile3');
+  comment on table public."${bad(1)}" is '${bad(4)}';
+  alter table public."${bad(1)}" enable row level security;
+  create policy "${bad(5)}" on public."${bad(1)}" using (true);
+  create function public."${bad(6)}"() returns int language sql as 'select 1';
+  grant select ("${bad(2)}") on public."${bad(1)}" to anon;
+  create role "${bad(7)}" nologin;
+  grant "${bad(7)}" to postgres with inherit true, set true;
+  create schema "${bad(8)}";
+  create table "${bad(8)}"."${bad(9)}" (n int);
+  grant usage on schema "${bad(8)}" to "${bad(7)}";
+  grant select on "${bad(8)}"."${bad(9)}" to "${bad(7)}";
+  grant select on public."${bad(1)}" to "${bad(7)}";
+`
+const ran = (slug: string) => docker(['exec', `${slug}-db`, 'ls', '/tmp']).split('\n').filter((f) => f.startsWith('hostile'))
+
 /** What something made after the restore gets. */
 const later = (slug: string) =>
   sql(slug, `
@@ -94,8 +114,17 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
       create function public.internal() returns int language sql security definer as 'select 1';
       revoke all on function public.internal() from public, anon, authenticated;
       create view public.peek as select body from public.closed;
+      create view public.shown as select body from public.closed;
+      create view public.asks with (security_invoker = true) as select body from public.closed;
+      revoke all on public.asks from anon;
+      revoke all on public.shown from anon;
+      grant select on public.shown to authenticated;
       revoke all on public.peek from anon, authenticated;
       create table public.guarded (n int);
+      create policy own on public.guarded using (true);
+      create function public.stamp() returns trigger language plpgsql as 'begin return new; end';
+      create trigger stamp before insert on public.guarded for each row execute function public.stamp();
+      revoke all on function public.stamp() from public, anon, authenticated;
       alter table public.guarded enable row level security;
       alter table public.guarded force row level security;
       grant select on public.guarded to anon with grant option;
@@ -103,6 +132,7 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
       alter default privileges in schema public revoke all on functions from anon;
       alter default privileges revoke execute on functions from public;
     `)
+    sql(SOURCE, HOSTILE)
     before = sql(SOURCE, PERMISSIONS)
     backup = await createDatabaseBackup({ id: 's', slug: SOURCE })
   }, 400_000)
@@ -126,6 +156,26 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
     expect(sql(TARGET, PERMISSIONS).split('\n')).toEqual(before.split('\n'))
   })
 
+  it('takes names and values that look like psql commands as what they are', () => {
+    const value = `select "${bad(2)}" from public."${bad(1)}"`
+    expect(sql(TARGET, value, 'supabase_admin')).toBe(sql(SOURCE, value, 'supabase_admin'))
+    expect(sql(TARGET, value, 'supabase_admin')).toContain('touch /tmp/hostile3')
+    expect(ran(TARGET)).toEqual([])
+  })
+
+  it('changes nothing when the saved file of such a backup is missing', async () => {
+    const file = rows.get(backup.id)!.filePath as string
+    const genuine = await fs.readFile(manifestPath(file))
+    const hasRoles = rows.get(backup.id)!.hasRoles
+    rows.get(backup.id)!.hasRoles = false
+    await fs.rm(manifestPath(file))
+    sql(TARGET, "insert into public.closed values ('written since')")
+    await expect(restoreDatabaseBackup(backup.id, { id: 't', slug: TARGET, status: 'active' }, { overwrite: true })).rejects.toThrow(/that file is missing/)
+    await fs.writeFile(manifestPath(file), genuine)
+    rows.get(backup.id)!.hasRoles = hasRoles
+    expect(sql(TARGET, 'select count(*) from public.closed', 'supabase_admin')).toBe('2')
+  })
+
   it('hold for what is made after the restore', () => {
     expect(later(TARGET)).toBe('false true false')
   })
@@ -138,9 +188,10 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
     const saved = await fs.readFile(manifestPath(file))
     await writeManifest(file, rows.get(backup.id)!.sha256 as string, broken)
     sql(TARGET, "insert into public.closed values ('written since'); grant select on public.closed to authenticated")
+    const count = sql(TARGET, 'select count(*) from public.closed', 'supabase_admin')
     await expect(restoreDatabaseBackup(backup.id, { id: 't', slug: TARGET, status: 'active' }, { overwrite: true })).rejects.toThrow(/Nothing of .* was restored/)
     await fs.writeFile(manifestPath(file), saved)
-    expect(sql(TARGET, 'select count(*) from public.closed', 'supabase_admin')).toBe('2')
+    expect(sql(TARGET, 'select count(*) from public.closed', 'supabase_admin')).toBe(count)
     expect(sql(TARGET, "select has_table_privilege('anon', 'public.closed', 'select')")).toBe('f')
   })
 
@@ -160,10 +211,22 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
     const older = (await readManifest(file, row.sha256 as string))!
     delete older.public
     await writeManifest(file, row.sha256 as string, older)
+    row.hasPermissions = false
     const done = await restoreDatabaseBackup(backup.id, { id: 't', slug: TARGET, status: 'active' }, { overwrite: true })
     await fs.writeFile(manifestPath(file), genuine)
+    row.hasPermissions = true
     expect(done.openTables).toContain('public.open')
+    expect(done.openTables).toContain('public.peek')
+    expect(done.openTables).toContain('public.shown')
+    expect(done.openTables).not.toContain('public.asks')
     expect(done.openTables).not.toContain('public.guarded')
+  })
+
+  it('come back with a table that has been dropped since', async () => {
+    sql(TARGET, 'drop table public.guarded')
+    await restoreDatabaseBackup(backup.id, { id: 't', slug: TARGET, status: 'active' }, { overwrite: true })
+    expect(sql(TARGET, "select count(*) from pg_policies where tablename = 'guarded'")).toBe('1')
+    expect(sql(TARGET, PERMISSIONS).split('\n')).toEqual(before.split('\n'))
   })
 
   it('hold when restored over the same project', async () => {

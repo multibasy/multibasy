@@ -127,7 +127,8 @@ rows of the users and stored files, and every schema the project made itself, wi
 roles (password hashes included), owners and grants. A backup also holds who may do what in `public`
 (tables, views, columns, sequences, functions, default privileges, row level security), and a restore
 sets it in the same transaction as the data. A backup made before 0.5.1, or an uploaded dump, does not:
-the panel says so and names the tables to check. The roles, owners and
+the panel says so and names the tables and views to check. Two things are not held: the default
+privileges of `supabase_admin`, and privileges on types. The roles, owners and
 grants of your own schemas are kept beside the dump in a signed file
 the panel writes: a restore of a downloaded and uploaded dump brings the data only and creates no
 role and no grant. Roles come back with login and connection limit and nothing else: no other

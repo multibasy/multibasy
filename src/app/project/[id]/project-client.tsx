@@ -344,7 +344,7 @@ export function ProjectClient({
       const open: string[] = json.restore?.openTables ?? []
       setNotice(
         open.length
-          ? `Restore complete. Check these tables now: anon or authenticated reaches them and they have no row level security: ${open.join(', ')}`
+          ? `Restore complete. Check these tables and views now: anon or authenticated reaches them past row level security: ${open.join(', ')}`
           : 'Restore complete.'
       )
       router.refresh()

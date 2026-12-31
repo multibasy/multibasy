@@ -11,6 +11,7 @@ import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { receiveDump, parseSha256, isGzipArchive } from './backup-upload'
 import { filterRestoreList, listingHasEndUsers, listingHasStorageObjects } from './backup-restore-list'
 import { publicPermissionsSql } from './public-permissions'
+import { guardTableDrops } from './restore-script'
 import { CAPTURE_QUERY, manifestPath, readManifest, rolesSql, tenantSql, writeManifest, type OwnObjects } from './own-schemas'
 
 /**
@@ -670,7 +671,7 @@ export async function restoreDatabaseBackup(
 
   // Read first: a file that was changed stops the restore before anything is touched.
   const own = await readManifest(backup.filePath, await sha256File(backup.filePath))
-  if (!own && backup.hasRoles) {
+  if ((!own && backup.hasRoles) || (!own?.public && backup.hasPermissions)) {
     throw new Error(
       `${backup.fileName} was saved with the project's roles and grants, and that file is missing, so nothing was restored. ` +
         'To restore the data without them, download the backup and upload it as an import.'
@@ -692,6 +693,7 @@ export async function restoreDatabaseBackup(
   const hostList = `${backup.filePath}.restore.list`
   const hostBefore = `${backup.filePath}.restore.before.sql`
   const hostAfter = `${backup.filePath}.restore.after.sql`
+  const hostScript = `${backup.filePath}.restore.sql`
   const beforeInContainer = '/tmp/smbt-restore-before.sql'
   const scriptInContainer = '/tmp/smbt-restore.sql'
   const afterInContainer = '/tmp/smbt-restore-after.sql'
@@ -762,8 +764,25 @@ export async function restoreDatabaseBackup(
         '-L', listInContainer, '-f', scriptInContainer, inContainer,
       ])
       if (script.code !== 0) throw new Error(`pg_restore failed for ${target.slug}: ${script.stderr.slice(-600)}`)
+      // psql knows commands of its own, one of which starts programs. pg_restore fences its script against
+      // them with \restrict, and the script runs as nobody, without the container's secrets.
+      const out = await run('docker', ['cp', `${container}:${scriptInContainer}`, hostScript])
+      if (out.code !== 0) throw new Error(`Could not prepare the restore of ${target.slug}: ${out.stderr.slice(-300)}`)
+      await fs.chmod(hostScript, 0o600)
+      await fs.writeFile(hostScript, guardTableDrops(await fs.readFile(hostScript, 'utf8')))
+      const back = await run('docker', ['cp', hostScript, `${container}:${scriptInContainer}`])
+      if (back.code !== 0) throw new Error(`Could not prepare the restore of ${target.slug}: ${back.stderr.slice(-300)}`)
+      // Whatever modes this process writes with, nobody has to read them.
+      const readable = await run('docker', ['exec', container, 'chmod', '644', beforeInContainer, scriptInContainer, afterInContainer])
+      if (readable.code !== 0) throw new Error(`Could not prepare the restore of ${target.slug}: ${readable.stderr.slice(-300)}`)
+      const first = await run('docker', ['exec', container, 'grep', '-m1', '-v', '-E', '^(--|$)', scriptInContainer])
+      if (!first.stdout.startsWith('\\restrict ')) {
+        throw new Error(`This database image writes restore scripts without \\restrict: update ${target.slug}. Nothing was changed.`)
+      }
       const restore = await run('docker', [
-        'exec', ...PINNED_SEARCH_PATH, container, 'psql', '-X', '-q', '-U', 'postgres', '-d', database, '-v', 'ON_ERROR_STOP=1',
+        'exec', '-u', 'nobody', ...PINNED_SEARCH_PATH, container,
+        'sh', '-c', 'exec env -i PATH="$PATH" PGPORT="${PGPORT:-5432}" PGOPTIONS="$PGOPTIONS" psql "$@"', 'psql',
+        '-X', '-h', '127.0.0.1', '-q', '-U', 'postgres', '-d', database, '-v', 'ON_ERROR_STOP=1',
         '--single-transaction', '-o', '/dev/null', '-f', beforeInContainer, '-f', scriptInContainer, '-f', afterInContainer,
       ])
       if (restore.code !== 0) {
@@ -785,7 +804,7 @@ export async function restoreDatabaseBackup(
       }
     }
   } finally {
-    for (const file of [hostList, hostBefore, hostAfter]) await fs.rm(file, { force: true })
+    for (const file of [hostList, hostBefore, hostAfter, hostScript]) await fs.rm(file, { force: true })
     await run('docker', ['exec', container, 'rm', '-f', inContainer, listInContainer, beforeInContainer, scriptInContainer, afterInContainer]).catch(() => undefined)
   }
 
@@ -802,11 +821,17 @@ export async function restoreDatabaseBackup(
   }
 }
 
-/** Tables in `public` that a visitor or a signed-in user reaches with no row level security in the way. */
+/**
+ * What a visitor or a signed-in user reaches in `public` with no row level security in the way: tables
+ * without it, and views that run with their owner's rights (all but security_invoker ones).
+ */
 async function openPublicTables(container: string, database: string): Promise<string[]> {
   const found = await tenantSql(container, database, 'postgres', `
     select coalesce(json_agg(c.oid::regclass::text order by 1), '[]') from pg_class c
-    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and not c.relrowsecurity
+    where c.relnamespace = 'public'::regnamespace
+      and (c.relkind in ('m', 'f') or (c.relkind in ('r', 'p') and not c.relrowsecurity)
+        or (c.relkind = 'v' and not coalesce(c.reloptions::text[] && array['security_invoker=true', 'security_invoker=on', 'security_invoker=1', 'security_invoker=yes'], false)))
+      and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')
       and exists (select 1 from unnest(array['anon', 'authenticated']) r
         where has_table_privilege(r, c.oid, 'select, insert, update, delete') or has_any_column_privilege(r, c.oid, 'select, insert, update'))`)
   return JSON.parse(found) as string[]
