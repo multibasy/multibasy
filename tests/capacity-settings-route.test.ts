@@ -20,7 +20,7 @@ beforeEach(() => write.mockClear())
 
 describe('the room that must stay free', () => {
   it('shows the floors in force and what is free', async () => {
-    expect(await (await GET(request())).json()).toEqual({ memoryFloorGb: 0.8, diskFloorGb: 6, freeMemoryGb: 5, freeDiskGb: 30 })
+    expect(await (await GET(request())).json()).toEqual({ memoryFloorGb: 0.8, diskFloorGb: 6, freeMemoryGb: 5, freeDiskGb: 30, notSeparated: [], networkHelp: expect.any(String) })
   })
 
   it('stores two numbers, fractions and zero included', async () => {
