@@ -49,7 +49,7 @@ import { syncRoutes } from '@/lib/engines/pocketbase'
 import { containerState, readProxyStatusChecked } from '@/lib/engines/pocketbase/docker'
 import { containerName } from '@/lib/engines/pocketbase/names'
 import { gatewayAdminRequest } from '@/lib/tenant-gateway-apply'
-import { readSupavisorTenantMetrics } from '@/lib/pooler'
+import { poolerEnabled, readSupavisorGlobalMetrics, readSupavisorTenantMetrics } from '@/lib/pooler'
 import {
   diffGatewayActivity,
   diffSupavisorActivity,
@@ -65,6 +65,7 @@ import {
   SERVER_UPTIME_FILTER,
   type StoredGatewayCounters,
   type StoredSupavisorCounters,
+  supavisorMetricsRecognized,
 } from '@/lib/supabase-activity'
 import { ENABLED_SERVICES_KEY, parseEnabledGroups } from '@/lib/service-groups'
 import { run } from '@/lib/shell'
@@ -290,6 +291,21 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
   const gatewayStats = await fetchGatewayStats(sbCandidates.map((c) => c.slug))
   const uptimeSeconds = gatewayStats ? readServerUptimeSeconds(gatewayStats) : null
 
+  // Off for the whole installation is "not there", the same as a service a single project lacks -
+  // never read as unknown, and never worth a per-tenant call nobody could answer meaningfully.
+  const poolerOn = await poolerEnabled()
+  // Checked once per pass, not once per tenant: the per-tenant endpoint itself gives no way to
+  // tell "quiet tenant" from "metrics renamed" (supavisorMetricsRecognized's own doc), and a
+  // renamed-or-gone catalog is the same fact for every tenant this pass, not a per-tenant one.
+  let poolerRecognized = false
+  if (poolerOn) {
+    try {
+      poolerRecognized = supavisorMetricsRecognized(await readSupavisorGlobalMetrics())
+    } catch (error) {
+      console.warn('[auto-sleep] could not read Supavisor\'s own global metrics:', error)
+    }
+  }
+
   for (const candidate of sbCandidates) {
     candidate.activityUnknown = true
     try {
@@ -301,20 +317,25 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
       const gatewayVerdict = diffGatewayActivity(stored.gateway ?? null, gatewayReading, enabledServices, uptimeSeconds, pollIntervalSeconds)
 
       let supavisorVerdict: ReturnType<typeof diffSupavisorActivity>
-      try {
-        const stats = parsePrometheusMetrics(await readSupavisorTenantMetrics(candidate.slug))
-        supavisorVerdict = diffSupavisorActivity(
-          stored.supavisor ?? null,
-          {
-            connectedClients: findTenantMetric(stats, 'supavisor_connections_active', candidate.slug),
-            queries: findTenantMetric(stats, 'supavisor_client_queries_count', candidate.slug),
-            networkBytes: findTenantMetric(stats, 'supavisor_client_network_recv', candidate.slug),
-          },
-          true
-        )
-      } catch (error) {
-        console.warn(`[auto-sleep] could not read Supavisor metrics for ${candidate.slug}:`, error)
-        supavisorVerdict = diffSupavisorActivity(stored.supavisor ?? null, { connectedClients: null, queries: null, networkBytes: null }, false)
+      if (!poolerOn) {
+        supavisorVerdict = { used: false, unknown: false, reason: null, nextCounters: stored.supavisor ?? null }
+      } else {
+        try {
+          const stats = parsePrometheusMetrics(await readSupavisorTenantMetrics(candidate.slug))
+          supavisorVerdict = diffSupavisorActivity(
+            stored.supavisor ?? null,
+            {
+              connectedClients: findTenantMetric(stats, 'supavisor_connections_active', candidate.slug),
+              queries: findTenantMetric(stats, 'supavisor_client_queries_count', candidate.slug),
+              networkBytes: findTenantMetric(stats, 'supavisor_client_network_recv', candidate.slug),
+            },
+            true,
+            poolerRecognized
+          )
+        } catch (error) {
+          console.warn(`[auto-sleep] could not read Supavisor metrics for ${candidate.slug}:`, error)
+          supavisorVerdict = diffSupavisorActivity(stored.supavisor ?? null, { connectedClients: null, queries: null, networkBytes: null }, false, poolerRecognized)
+        }
       }
 
       const foreign = await checkForeignContainers(candidate.slug)

@@ -36,7 +36,13 @@ vi.mock('@/lib/cron-database', () => cron)
 vi.mock('@/lib/paths', () => ({ getProjectsBasePath: () => '/data/projects' }))
 const gateway = vi.hoisted(() => ({ gatewayAdminRequest: vi.fn() }))
 vi.mock('@/lib/tenant-gateway-apply', () => gateway)
-const pooler = vi.hoisted(() => ({ readSupavisorTenantMetrics: vi.fn() }))
+const pooler = vi.hoisted(() => ({
+  readSupavisorTenantMetrics: vi.fn(),
+  // Default: the pooler is on, and its catalog is recognized, for every test that doesn't say
+  // otherwise - matches how "poolerOn"/"poolerRecognized" below are computed once per pass.
+  poolerEnabled: vi.fn(async () => true),
+  readSupavisorGlobalMetrics: vi.fn(async () => '# TYPE supavisor_client_queries_count counter\n'),
+}))
 vi.mock('@/lib/pooler', () => pooler)
 // Default: no networks found for any slug, so checkForeignContainers reads as "nothing to report"
 // (used: false, unknown: false) for every test that does not care about this signal.
@@ -259,6 +265,27 @@ describe('runOnce: deciding whom to sleep', () => {
     expect(call[0].data.lastActiveAt).toEqual(now)
     expect(call[0].data.lastActivityUnknownReason).toBeNull()
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
+  })
+
+  it('the pooler is off for the whole installation: "not there", not unknown - never even calls its per-tenant endpoint', async () => {
+    pooler.poolerEnabled.mockResolvedValueOnce(false)
+    gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 5))
+    await run([candidate({
+      id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
+      activityCounters: { gateway: { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } } },
+    })])
+    expect(pooler.readSupavisorTenantMetrics).not.toHaveBeenCalled()
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+    expect(call[0].data.lastActivityUnknownReason).toBeNull() // gateway side alone settles it cleanly
+  })
+
+  it('the pooler answers but its own catalog is not recognized (renamed or replaced): unknown for every tenant this pass, not read as a quiet one', async () => {
+    gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
+    pooler.readSupavisorGlobalMetrics.mockResolvedValueOnce('# EOF\n') // no queries-count declaration at all
+    pooler.readSupavisorTenantMetrics.mockResolvedValueOnce('# EOF\n')
+    await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+    expect(call[0].data.lastActivityUnknownReason).toMatch(/no longer look like/)
   })
 
   it('a foreign container attached straight to the project\'s database (past the gateway and the pooler) counts as used, by label not name, on every one of its networks', async () => {

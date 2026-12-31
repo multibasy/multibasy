@@ -12,6 +12,7 @@ import {
   parsePrometheusMetrics,
   readGatewayReading,
   readServerUptimeSeconds,
+  supavisorMetricsRecognized,
 } from '@/lib/supabase-activity'
 
 const ALL_SERVICES = enabledGatewayServices(['core', 'storage', 'realtime', 'functions'])
@@ -185,47 +186,73 @@ describe('findTenantMetric', () => {
 })
 
 describe('diffSupavisorActivity', () => {
-  it('an unreadable metrics endpoint is unknown and keeps the old counters', () => {
+  it('the tenant endpoint call itself failed: unknown and keeps the old counters', () => {
     const previous = { queries: 5, networkBytes: 100 }
-    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, false)
+    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, false, true)
     expect(result.unknown).toBe(true)
     expect(result.nextCounters).toBe(previous)
   })
 
-  it('a tenant never seen in the metrics (no entry) is unknown, not unused', () => {
-    const result = diffSupavisorActivity(null, { connectedClients: null, queries: null, networkBytes: null }, true)
+  it('the call worked but the pooler\'s own catalog is not recognized (renamed or replaced): unknown, never read as a quiet tenant', () => {
+    const previous = { queries: 5, networkBytes: 100 }
+    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, false)
     expect(result.unknown).toBe(true)
-    expect(result.nextCounters).toBeNull()
+    expect(result.reason).toMatch(/no longer look like/)
+    expect(result.nextCounters).toBe(previous)
+  })
+
+  it('a tenant never seen before, with a healthy and recognized pooler: a genuine confirmed zero, not unknown', () => {
+    const result = diffSupavisorActivity(null, { connectedClients: null, queries: null, networkBytes: null }, true, true)
+    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: null })
+  })
+
+  it('had real counters before, gone now, pooler otherwise healthy: unknown - the pooler itself most likely restarted', () => {
+    const previous = { queries: 10, networkBytes: 500 }
+    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, true)
+    expect(result.unknown).toBe(true)
+    expect(result.reason).toMatch(/restarted/)
+    expect(result.nextCounters).toBe(previous)
   })
 
   it('first real reading is unknown, counters stored for the next pass', () => {
-    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 10, networkBytes: 500 }, true)
+    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true)
     expect(result.unknown).toBe(true)
     expect(result.nextCounters).toEqual({ queries: 10, networkBytes: 500 })
   })
 
   it('unchanged cumulative counters and no live client: nothing happened', () => {
     const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true)
+    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true)
     expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: previous })
   })
 
   it('a live connected client counts as used even with unchanged cumulative counters', () => {
     const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: 1, queries: 10, networkBytes: 500 }, true)
+    const result = diffSupavisorActivity(previous, { connectedClients: 1, queries: 10, networkBytes: 500 }, true, true)
     expect(result.used).toBe(true)
   })
 
   it('a cumulative counter that moved since the last pass counts as used even with no live client now', () => {
     const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 11, networkBytes: 500 }, true)
+    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 11, networkBytes: 500 }, true, true)
     expect(result.used).toBe(true)
   })
 
   it('queries present but no network-byte line yet: treated as 0, not unknown - queries alone decides "ever seen"', () => {
-    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 0, networkBytes: null }, true)
+    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 0, networkBytes: null }, true, true)
     expect(result.unknown).toBe(true) // still the first reading
     expect(result.nextCounters).toEqual({ queries: 0, networkBytes: 0 })
+  })
+})
+
+describe('supavisorMetricsRecognized', () => {
+  it('true once the queries-count metric is declared, even with zero tenants so far - confirmed in the VM at pooler start', () => {
+    expect(supavisorMetricsRecognized('# HELP supavisor_client_queries_count The total number of queries received by clients.\n# TYPE supavisor_client_queries_count counter\n# EOF\n')).toBe(true)
+  })
+
+  it('false when the pooler answers with something that does not declare it at all', () => {
+    expect(supavisorMetricsRecognized('# EOF\n')).toBe(false)
+    expect(supavisorMetricsRecognized('')).toBe(false)
   })
 })
 

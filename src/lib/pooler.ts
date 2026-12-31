@@ -213,6 +213,23 @@ export async function readSupavisorTenantMetrics(externalId: string): Promise<st
   return result.stdout
 }
 
+/**
+ * The pooler's own, un-scoped `/metrics` - every metric it knows about, declared with its own
+ * `# HELP`/`# TYPE` lines regardless of whether any tenant has data yet, unlike the per-tenant
+ * endpoint above, which gives no such declarations at all. Used only to confirm the metric names
+ * this code reads still exist (supabase-activity.ts's supavisorMetricsRecognized), never read for
+ * one project's own counters.
+ */
+export async function readSupavisorGlobalMetrics(): Promise<string> {
+  const config = [
+    'url = "http://127.0.0.1:4000/metrics"',
+    `header = "authorization: Bearer ${adminToken((await secrets()).METRICS_JWT_SECRET)}"`,
+  ].join('\n')
+  const result = await runWithStdin('docker', ['exec', '-i', POOLER, 'curl', '-sS', '-f', '-K', '-'], config)
+  if (result.code !== 0) throw new Error(`pooler global metrics: ${result.stderr.slice(-300)}`)
+  return result.stdout
+}
+
 /** Register (or bring up to date) one project: its relay and its entry in the pooler. */
 export async function addToPooler(slug: string): Promise<void> {
   if (!/^[a-z0-9-]+$/.test(slug)) throw new Error(`Not a project name: ${slug}`)

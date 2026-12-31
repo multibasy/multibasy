@@ -208,6 +208,21 @@ export function findTenantMetric(stats: Map<string, number>, metricName: string,
   return null
 }
 
+/**
+ * The per-tenant metrics endpoint gives no way to tell "this tenant has no data" apart from "the
+ * pooler was replaced by something unrecognisable" - confirmed in the VM, it answers `# EOF` with
+ * 200 for a made-up slug exactly as it does for a real, never-used one. The global `/metrics`
+ * endpoint does carry a reliable signal: `# TYPE supavisor_client_queries_count` is present there
+ * the moment the pooler starts, before any tenant anywhere has run a query (unlike
+ * `supavisor_connections_active`'s own declaration, which the VM showed appears only once some
+ * tenant has actually connected) - so its presence is what tells a renamed or replaced metrics
+ * format apart from a quiet pooler, and its absence is reason enough on its own to call the whole
+ * reading unknown.
+ */
+export function supavisorMetricsRecognized(globalMetricsText: string): boolean {
+  return globalMetricsText.includes('# TYPE supavisor_client_queries_count')
+}
+
 export interface SupavisorReading {
   /** Live, point-in-time: null only if the metric itself could not be found for this tenant. */
   connectedClients: number | null
@@ -221,22 +236,40 @@ export interface StoredSupavisorCounters {
   networkBytes: number
 }
 
+/**
+ * `reachable`: this tenant's own `/metrics/<slug>` call itself succeeded (even a healthy pooler
+ * answers `# EOF` for a quiet tenant - this is purely "did the request itself work", not "did it
+ * have anything for us"). `recognized`: supavisorMetricsRecognized() on the pooler's *global*
+ * `/metrics` this same pass - a renamed or replaced metrics format must not be silently misread
+ * as "tenant quiet," so it is its own unknown reason, checked before `reading.queries` is trusted.
+ */
 export function diffSupavisorActivity(
   previous: StoredSupavisorCounters | null,
   reading: SupavisorReading,
-  metricsReadable: boolean
+  reachable: boolean,
+  recognized: boolean
 ): ActivityVerdict<StoredSupavisorCounters | null> {
-  if (!metricsReadable) {
+  if (!reachable) {
     return { used: false, unknown: true, reason: 'Supavisor\'s own metrics endpoint could not be read', nextCounters: previous }
   }
+  if (!recognized) {
+    return { used: false, unknown: true, reason: 'Supavisor\'s own metrics no longer look like what this reads', nextCounters: previous }
+  }
   if (reading.queries === null) {
-    // Never seen this tenant: not evidence of idleness, only that nothing has reached it through
-    // the pooler yet (same "no entry at all" reading auto-sleep-runtime.ts gives a fresh PocketBase
-    // project) - left for the gateway side and the next pass's own first reading to settle.
-    // `queries` alone decides this: a tenant that has run even one query always has a queries
-    // line, so its absence is the reliable "never seen" signal - a network-byte line's own absence
-    // is not, since a tenant with a query but nothing yet to answer could plausibly lack one.
-    return { used: false, unknown: true, reason: 'no Supavisor metrics yet for this tenant', nextCounters: previous }
+    if (previous !== null) {
+      // Had real counters before; gone now, with the pooler's own catalog otherwise healthy - the
+      // pooler itself most likely restarted and lost this tenant's in-memory state, the same shape
+      // of event the gateway's own uptime check catches, just without a comparable uptime number to
+      // read here. Not a real drop to zero: that gets its own confirmed reading once it reappears.
+      return { used: false, unknown: true, reason: 'Supavisor seems to have restarted: this tenant\'s own counters are gone', nextCounters: previous }
+    }
+    // Never had a confirmed reading, and the pooler's own catalog is healthy: a tenant nobody has
+    // ever reached through the pooler reads as a genuine, confirmed zero, not a guess - the same
+    // "no entry at all" reading auto-sleep-runtime.ts gives a fresh PocketBase project. `queries`
+    // alone decides "ever seen": a tenant that has run even one query always has a queries line,
+    // so its absence is reliable - a network-byte line's own absence is not, since a tenant with a
+    // query but nothing yet to answer could plausibly lack one.
+    return { used: false, unknown: false, reason: null, nextCounters: null }
   }
   const nextCounters: StoredSupavisorCounters = { queries: reading.queries, networkBytes: reading.networkBytes ?? 0 }
   if (previous === null) {
