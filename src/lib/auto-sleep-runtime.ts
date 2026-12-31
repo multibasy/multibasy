@@ -62,6 +62,7 @@ import {
   parsePrometheusMetrics,
   readGatewayReading,
   readServerUptimeSeconds,
+  readSupavisorUptimeSeconds,
   SERVER_UPTIME_FILTER,
   type StoredGatewayCounters,
   type StoredSupavisorCounters,
@@ -296,11 +297,15 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
   const poolerOn = await poolerEnabled()
   // Checked once per pass, not once per tenant: the per-tenant endpoint itself gives no way to
   // tell "quiet tenant" from "metrics renamed" (supavisorMetricsRecognized's own doc), and a
-  // renamed-or-gone catalog is the same fact for every tenant this pass, not a per-tenant one.
+  // renamed-or-gone catalog, or the pooler's own restart, is the same fact for every tenant this
+  // pass, not a per-tenant one.
   let poolerRecognized = false
+  let poolerUptimeSeconds: number | null = null
   if (poolerOn) {
     try {
-      poolerRecognized = supavisorMetricsRecognized(await readSupavisorGlobalMetrics())
+      const globalMetrics = await readSupavisorGlobalMetrics()
+      poolerRecognized = supavisorMetricsRecognized(globalMetrics)
+      poolerUptimeSeconds = readSupavisorUptimeSeconds(globalMetrics)
     } catch (error) {
       console.warn('[auto-sleep] could not read Supavisor\'s own global metrics:', error)
     }
@@ -330,11 +335,20 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
               networkBytes: findTenantMetric(stats, 'supavisor_client_network_recv', candidate.slug),
             },
             true,
-            poolerRecognized
+            poolerRecognized,
+            poolerUptimeSeconds,
+            pollIntervalSeconds
           )
         } catch (error) {
           console.warn(`[auto-sleep] could not read Supavisor metrics for ${candidate.slug}:`, error)
-          supavisorVerdict = diffSupavisorActivity(stored.supavisor ?? null, { connectedClients: null, queries: null, networkBytes: null }, false, poolerRecognized)
+          supavisorVerdict = diffSupavisorActivity(
+            stored.supavisor ?? null,
+            { connectedClients: null, queries: null, networkBytes: null },
+            false,
+            poolerRecognized,
+            poolerUptimeSeconds,
+            pollIntervalSeconds
+          )
         }
       }
 

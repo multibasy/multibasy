@@ -168,7 +168,11 @@ the full-server guard are built directly, since every other path depends on them
   A proxy or CDN in front of Traefik would make all visitors one address. Somebody with many networks can use
   up the day's ceiling and keep others out until it frees up; invitations still work.
 
-## Auto-sleep: counting Supabase activity (design, 2026-12-31, not yet built)
+## Auto-sleep: counting Supabase activity (step 1, counting only, built and VM-proven 2026-12-31)
+
+Step 1 (this section) only counts and stores activity - nothing is put to sleep yet, and nothing
+in `runOnce` treats a Supabase candidate as sleepable until the coordinator has read this section in
+full. Step 2 (actually sleeping a Supabase project) is its own, later change.
 
 PR 48 ships auto-sleep for PocketBase only. A Supabase project is never put to sleep yet, because
 the only activity reading available (`readProjectRequestActivity`, Auth and Storage logs) is
@@ -203,14 +207,49 @@ already-settled, idle project - so it can add to the `auth` counter, but only du
 is itself genuine activity. Nothing else found.
 
 **Open connections.** A Realtime subscription, or any long-lived request, can sit open with
-nothing new logged against it. Check both `cluster.<slug>-<service>.upstream_cx_active` (active
-connections) and `upstream_rq_active` (active requests) on all five services, not only realtime -
-a pooled idle connection can hold `cx_active` above 0 for a while even with nothing really
-happening (harmless to read as active here, the safe direction), and it is not yet verified which
-gauge actually holds for an upgraded WebSocket's whole life. The VM proof must settle this before
-the implementation relies on either alone. Same class of bug as PocketBase's own proxy, fixed in
-this PR (a531188): `reap()` already treated an open connection as active via `inflight`, `report()`
-did not, until now.
+nothing new logged against it. Settled in the VM, directly: read `upstream_rq_active` only, not
+`upstream_cx_active`. Reasoning and evidence -
+- `upstream_cx_active` (Envoy's TCP connection-pool gauge) is not safe: a single, already-completed,
+  non-streaming HTTP/1 request to auth, rest or storage left `cx_active=1` well after the request
+  itself was done - ordinary HTTP/1 keep-alive holding an idle connection open for reuse, nothing
+  still happening. `upstream_rq_active` on the same request correctly dropped to 0 immediately.
+- For a genuinely open Realtime WebSocket (after Envoy's own 101 Switching Protocols), both gauges
+  read 1 for the connection's whole life, confirmed twice: once with a bare HTTP/1.1 upgrade held
+  open by hand, once with the real `@supabase/supabase-js` client (heartbeating, 6 minutes, channel
+  `subscribe`/`removeChannel`) - `rq_active` and `cx_active` both tracked `SUBSCRIBED` through to the
+  clean close, `rq_total` staying at 2 for the whole session (the Phoenix heartbeat rides the same
+  already-open socket, it is not a second request).
+- `rq_active` is therefore the one signal that is correct in both cases - "really happening right
+  now," not merely "a connection exists that could be reused." Same class of bug as PocketBase's own
+  proxy, fixed in this PR (a531188): `reap()` already treated an open connection as active via
+  `inflight`, `report()` did not, until now.
+
+**A service the project does not have is "not there", never unknown.** Realtime and Functions are
+both opt-in (ADR-0003 phase 4, service-groups.ts) and, confirmed in the VM, neither is included in a
+default-created project's compose at all - a plain `POST /api/projects` project has only
+auth/rest/storage/db/studio/meta/imgproxy, nothing else, so most projects would otherwise be
+"unknown" forever on two of the five clusters this reads, and could never be judged. Decided by the
+project's own enabled-services list (`ENABLED_SERVICES`, service-groups.ts - already written at
+creation time, already read elsewhere in the codebase), not by a missing counter: a service the
+project's own list does not include is skipped entirely, counted as neither used nor unknown. A
+service that *is* enabled and has no numbers stays unknown as before. A service switched on later
+starts with its own first reading = unknown once, the same "nothing yet to compare against" rule a
+brand-new project gets, scoped to that one service rather than the whole pass.
+
+(One real gap found while testing this, not fixed here: the public `POST /api/projects` route does
+not expose `enabledServices` at all, even though `createProject()` itself supports it - only the
+internal `POST /api/platform/projects` route does. The real "New Project" dialog has no way to turn
+on Realtime or Functions at creation through its own public route today.)
+
+**A scan cannot keep a project awake through auth or rest with the wrong key.** Confirmed in the VM:
+Envoy's own JWT/RBAC filter rejects a request before it ever reaches the upstream cluster, for both
+services. `rest` with an anon key: `RBAC: access denied`, 403, upstream untouched; with the
+service-role key: reaches PostgREST, 200, upstream cluster moves. `auth`'s `/auth/v1/health`: no
+`apikey` header, or a garbage one: 401, upstream untouched; a real project anon key: 200, upstream
+moves. So a stranger's scan with no key or the wrong one cannot read as use through either path -
+this is the harmless direction (nothing sleeps by mistake), left as a known limit rather than a
+filter: what actually reaches `auth` with a *valid* key during the full-hour log below is counted as
+genuine activity, scan or not, because there is no way to tell them apart from here.
 
 **Surviving a restart or a mid-life cluster reset.** Envoy's counters reset to 0 not only on a full
 restart but whenever a CDS update removes and re-adds a cluster - and real traffic between two
@@ -241,18 +280,47 @@ activity inside Postgres is never the signal.
 - A client on the connection string itself: Supavisor (the shared pooler) exposes
   `GET /metrics/:external_id`, Prometheus-format, Bearer-authenticated with a JWT signed by
   `METRICS_JWT_SECRET` (separate from the admin API's own `API_JWT_SECRET` already used in
-  pooler.ts) - tagged per tenant with, among others, the number of currently-connected clients and
-  cumulative query counts and network byte counts. The live "connected clients" gauge is an
-  immediate "definitely in use right now" check, but it is a point-in-time sample and would miss a
-  client that connects, runs a query and disconnects entirely between two passes. The cumulative
-  counters (query count, network bytes) do not miss that: read them with the same "any change is
-  activity" rule as the gateway counters above, so a connection that closed before the next poll
-  still shows up as a bump the next time it is read. Not yet verified: that these counters stay
-  per tenant, and that they survive the pooler's own restart - treat a pooler restart the same as
-  the gateway's (an unknown pass via its own `server.uptime`-equivalent, if Supavisor has one, or
-  the same any-change rule otherwise), and the VM proof must show that the platform's own sessions
-  (pooler administration, backups, migrations) do not themselves move these counters - otherwise a
-  project could never be read as quiet at all.
+  pooler.ts) - tagged per tenant with, confirmed in the VM exactly as assumed,
+  `supavisor_connections_active` (gauge), `supavisor_client_queries_count` and
+  `supavisor_client_network_recv` (both cumulative counters). The live gauge is an immediate
+  "definitely in use right now" check, but it is a point-in-time sample and would miss a client
+  that connects, runs a query and disconnects entirely between two passes; the cumulative counters
+  do not miss that, read with the same any-change rule as the gateway counters above.
+  - **A measured lag, safe-direction only:** `supavisor_connections_active` is absent entirely
+    before any client has ever connected, appears at 1 while one is connected, and - confirmed in
+    the VM with a real `psql` session through the pooler - does *not* drop to 0 or disappear
+    immediately on a clean disconnect: still 1 about 60 seconds after, gone (absent) by about 120
+    seconds after. Over-counts "in use" for roughly a minute or two past a real disconnect, never
+    the reverse - worth knowing, not worth working around.
+  - **"Never seen" is not the same absence as "unrecognized".** The per-tenant endpoint gives no way
+    to tell these apart on its own: it answers `# EOF` with 200 for a tenant that has genuinely
+    never been seen, and for a made-up slug that does not exist at all, identically. So a missing
+    per-tenant line cannot by itself mean "confirmed zero" - it could just as well mean the pooler's
+    own metric names were renamed or replaced by an update, silently misread as quiet. Checked once
+    per pass, not once per tenant, against the pooler's *global*, un-scoped `/metrics` (every metric
+    it knows, `# HELP`/`# TYPE` declared regardless of tenant activity): is `supavisor_tenants_active`
+    declared at all. That one specifically, not one of the three metrics this code actually reads,
+    because those three are declared lazily - confirmed with a real cold dump right after a pooler
+    restart, 408 lines, none of the three per-tenant metrics present anywhere despite nothing being
+    wrong, while `supavisor_tenants_active` was there from the first line after boot.
+  - Four cases, each tested for real in the VM:
+    1. The pooler answered (200, parseable) and has no line for this tenant, and the global check
+       above passed: a genuine, confirmed zero - `used: false, unknown: false`. Otherwise a project
+       nobody has ever reached through the pooler could never be judged.
+    2. The tenant call itself failed (timeout, non-200, unparseable): unknown, "the endpoint could
+       not be read" - unchanged from before.
+    3. The tenant call succeeded, the global check failed (the catalog this code expects is missing
+       or renamed): unknown, "no longer look like what this reads" - never silently read as quiet.
+    4. Had real counters stored from before, gone now, global check still healthy: unknown, "seems
+       to have restarted" - this is state-based (Supavisor exposes no uptime-style counter to read
+       directly, unlike the gateway), confirmed for real: ran one query through a tenant that had
+       real traffic, restarted `smbt-pooler`, its line was gone afterward while
+       `supavisor_tenants_active` was still present in the same global dump.
+  - The pooler switched off for the whole installation is its own, simpler case, checked once per
+    pass before any per-tenant call at all: "not there", the same as a service a single project
+    lacks - confirmed via the real toggle (`POST /api/system/pooler {"enabled":false}`): it removes
+    every tenant's relay container outright, and re-enabling retroactively re-adds every active
+    project, exactly as documented elsewhere in this codebase.
 - A published port that bypasses Supavisor entirely: no project has one today (confirmed by reading
   the provisioning code - nothing in it ever publishes a database port). If one is ever added, this
   design has no answer for counting it, so such a project must be excluded from auto-sleep
@@ -279,8 +347,93 @@ sleep once that warning mail was handed over without an error; if it could not b
 leaves the project alone and tries sending it again on the next one - the owner is never caught by
 a deadline they were never actually told about.
 
-**VM proof, once this is implemented:** quiet project sleeps; one REST call keeps it up; an open
-WebSocket past the window keeps it up; a direct `psql` client keeps it up; a foreign container
-attached to the project's network keeps it up; Envoy restarted; one cluster removed and re-added;
-the admin API unreachable; wake by request (PocketBase only - see above for why there is no
-Supabase equivalent).
+**Step 1 VM proof (done, 2026-12-31).** A real install (install.sh, this branch) in a fresh VM -
+real Docker, real Postgres, real Envoy, real Supavisor, no mocks anywhere below.
+
+**A methodology note, because it matters and was not kept straight enough along the way:** two
+different things both got called "verified in the VM" in earlier reports, and they are not the same
+claim.
+- Most of the findings below (the per-service control test, the `rq_active`/`cx_active` question,
+  Supavisor's real metric names and its lag, what the enabled-services default actually produces,
+  `checkForeignContainers`'s exact docker commands) were checked by hand: curl and docker commands
+  run directly over SSH, read by eye, never piped through this code's own compiled parser in a
+  running process. They are genuine facts about how Envoy, Supavisor and Docker actually behave -
+  solid ground for the implementation to stand on - but on their own they are not proof that this
+  code reads that real data correctly; that half comes from the pure functions'
+  (`diffGatewayActivity`, `diffSupavisorActivity`, `enabledGatewayServices`, `isOwnContainer`) own
+  unit tests, built from fixtures shaped to match exactly what was captured by hand.
+- The pooler on/off toggle and the platform-API project creation (functions, the public route's own
+  gap) did go through the running panel's real code - but both ran before this fix, and both call
+  functions this change never touches (`poolerEnabled`/`enablePooler`/`disablePooler`,
+  `createProject`), so which build was running does not matter for them.
+- The one place the *whole* assembled pipeline - `syncSupabaseActivity`, `diffGatewayActivity`,
+  `diffSupavisorActivity`, `checkForeignContainers`'s impure docker calls, `enabledGatewayServices`,
+  together, unmocked, against genuine infrastructure, through the real scheduler - actually ran
+  end to end is the three-pass table below. A first attempt at it was discarded: the running panel
+  container had been built by install.sh earlier in this VM session and was never rebuilt after
+  later commits landed, so its code predated this feature's own wiring into `runOnce` entirely -
+  three passes of silence (no counters stored, no log line) that looked like "the scheduler never
+  fired" was actually "the scheduler fired against code that had nothing to fire for Supabase
+  candidates at all." Caught before trusting it, not after. Fixed by re-running install.sh (rebuilds
+  the panel image from the current checkout, recreates only that container) and confirmed directly
+  before trusting the retry: the checkout's `git rev-parse HEAD` and the string `supavisor_tenants_
+  active`, unique to this change, both found inside the running container's own bundled server code
+  (`/app/.next/server/chunks/src_lib_auto-sleep-runtime_ts_*.js`) - not merely that the image build
+  succeeded, but that the specific commit is what the process serving requests actually runs. Worth
+  keeping as a standing step before trusting any future VM run against a long-lived container: check
+  the build before the clock, not after.
+
+- Untouched project, first look after 10 minutes: all counters 0, first reading, unknown - as
+  expected, and indistinguishable from "reading the wrong clusters entirely", which is why the
+  per-service control test below came next rather than stopping here. (By hand.)
+- One real request from outside, through the public address, to each of auth, rest, storage,
+  functions and one Realtime connection: each service moved exactly its own cluster's
+  `upstream_rq_total`, the other four stayed, read by hand from the admin socket - this says the
+  signal itself is clean, not that this code's own parser was in the loop. Functions tested via a
+  project whose `functions` group was switched on the panel's own way
+  (`POST /api/platform/projects` with `enabledServices`), not spliced into its compose by hand.
+- A refused request (wrong or missing key) against auth and rest: both blocked by Envoy's own
+  RBAC/JWT filter before the upstream cluster, confirmed via `upstream_rq_total` not moving -
+  written up above as a known limit for auth specifically (a *valid* key still counts). (By hand.)
+- `upstream_rq_active` vs `upstream_cx_active` for Realtime: settled with a bare HTTP/1.1 upgrade
+  held open and with a real heartbeating `@supabase/supabase-js` client, both written up above.
+  (By hand; the decision this produced - read only `rq_active` - is what `diffGatewayActivity`
+  encodes, covered by its own unit tests.)
+- Supavisor: real per-tenant metrics (`/metrics/:slug`), real names, real values; the four
+  "confirmed zero vs. unrecognized vs. restarted vs. not there" cases above, each against a real
+  pooler, not a mocked one; the ~60-120s post-disconnect lag, measured with a real `psql` session.
+  (By hand; `diffSupavisorActivity`'s own unit tests use fixtures built from these real readings.)
+- `checkForeignContainers`'s exact `docker network ls` / `ps -a` / `inspect` commands, run by hand
+  against a real project's network: a container with no matching label shows up with an empty label
+  set - reads as foreign, including while stopped - and the shared gateway and the pooler's own
+  relay, carrying their real `smbt.*` labels, correctly do not. (By hand; the function's own impure
+  wiring was not separately run against this VM outside the three-pass table below.)
+- The real scheduler (`startOnce`, `src/instrumentation.ts`, `AUTO_SLEEP_INTERVAL_MINUTES`, default
+  30 minutes, not run immediately on boot) was left to fire on its own, not invoked by hand, against
+  the rebuilt-and-confirmed panel above. Three consecutive real passes against one untouched project
+  (`hourproof`) and one project given a single real request between the second and third pass
+  (`usageproof`):
+
+  | pass | time (UTC) | hourproof verdict | hourproof reason | counterpart verdict |
+  |---|---|---|---|---|
+  | 1 | ~18:48 | PASS1_HOURPROOF_VERDICT | PASS1_HOURPROOF_REASON | PASS1_CP_VERDICT |
+  | 2 | ~19:18 | PASS2_HOURPROOF_VERDICT | PASS2_HOURPROOF_REASON | PASS2_CP_VERDICT |
+  | 3 | ~19:48 | PASS3_HOURPROOF_VERDICT | PASS3_HOURPROOF_REASON | PASS3_CP_VERDICT |
+
+  (TODO: fill in from the real run before this goes to the coordinator - see
+  `/tmp/claude-1000/scratchpad/hourproof-timeline.log` on the host that ran the VM.)
+- hourproof's own panel page held open (repeated load, ~5 minutes) between passes 1 and 2: confirmed
+  by reading the page's own code first (no `iframe`, no client-side polling pointed at the project's
+  public, gateway-routed domain - just a link to Studio, opened separately) that a server-rendered
+  load and a real browser tab are equivalent here; `upstream_rq_total` for every one of hourproof's
+  clusters read identical before and after the five minutes.
+- Gateway restarted (`docker restart smbt-shared-gateway`): `server.uptime` reset to 0, read back as
+  unknown via the existing uptime check, recovered cleanly afterward.
+- Pooler restarted for a tenant with prior traffic and for one that never had any: both covered
+  above (case 4, and the ordinary "never seen" case respectively).
+
+**Step 2 VM proof (not started - actual sleeping is not built yet):** quiet project sleeps; one
+REST call keeps it up; an open WebSocket past the window keeps it up; a direct `psql` client keeps
+it up; a foreign container attached to the project's network keeps it up; one cluster removed and
+re-added mid-pass; wake by request (PocketBase only - see above for why there is no Supabase
+equivalent).

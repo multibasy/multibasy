@@ -41,7 +41,7 @@ const pooler = vi.hoisted(() => ({
   // Default: the pooler is on, and its catalog is recognized, for every test that doesn't say
   // otherwise - matches how "poolerOn"/"poolerRecognized" below are computed once per pass.
   poolerEnabled: vi.fn(async () => true),
-  readSupavisorGlobalMetrics: vi.fn(async () => '# TYPE supavisor_tenants_active gauge\n'),
+  readSupavisorGlobalMetrics: vi.fn(async () => '# TYPE supavisor_tenants_active gauge\nsupavisor_prom_ex_application_uptime_milliseconds_count{az="nil"} 999999000\n'),
 }))
 vi.mock('@/lib/pooler', () => pooler)
 // Default: no networks found for any slug, so checkForeignContainers reads as "nothing to report"
@@ -286,6 +286,32 @@ describe('runOnce: deciding whom to sleep', () => {
     await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
     const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
     expect(call[0].data.lastActivityUnknownReason).toMatch(/no longer look like/)
+  })
+
+  it('the pooler\'s own uptime is shorter than the poll interval: unknown, "restarted" - a tenant that had real counters before stays unknown, not read as a confirmed drop to zero', async () => {
+    gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
+    pooler.readSupavisorGlobalMetrics.mockResolvedValueOnce('# TYPE supavisor_tenants_active gauge\nsupavisor_prom_ex_application_uptime_milliseconds_count{az="nil"} 1000\n') // 1s uptime, well under the poll interval
+    pooler.readSupavisorTenantMetrics.mockResolvedValueOnce('# EOF\n')
+    await run([candidate({
+      id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
+      activityCounters: { supavisor: { queries: 10, networkBytes: 500 } },
+    })])
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+    expect(call[0].data.lastActivityUnknownReason).toMatch(/restarted/)
+  })
+
+  it('a tenant\'s own line is simply gone (ordinary quiet, not a restart - pooler uptime healthy): a confirmed zero via the pooler, never "restarted"', async () => {
+    gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 5)) // unchanged from the stored reading below - gateway side confirmed quiet too
+    pooler.readSupavisorTenantMetrics.mockResolvedValueOnce('# EOF\n') // this tenant had real counters stored before, now gone
+    await run([candidate({
+      id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
+      activityCounters: {
+        gateway: { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } },
+        supavisor: { queries: 10, networkBytes: 500 },
+      },
+    })])
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+    expect(call[0].data.lastActivityUnknownReason).toBeNull()
   })
 
   it('a foreign container attached straight to the project\'s database (past the gateway and the pooler) counts as used, by label not name, on every one of its networks', async () => {

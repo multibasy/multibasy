@@ -224,6 +224,23 @@ export function supavisorMetricsRecognized(globalMetricsText: string): boolean {
   return globalMetricsText.includes('# TYPE supavisor_tenants_active')
 }
 
+/**
+ * Supavisor's own process uptime, confirmed against the running container's real `StartedAt` (a
+ * fresh reading matched its Docker-reported uptime to within a second). Needed because a tenant's
+ * own per-tenant line disappearing is *not* a safe restart signal on its own - confirmed in the VM:
+ * a tenant's line vanishes within a couple of seconds of an ordinary client disconnecting, long
+ * before any restart, so treating "had counters, now gone" as "the pooler restarted" would misread
+ * perfectly normal quiet-between-connections behaviour as unknown forever, once a tenant had ever
+ * been seen even once. Read this instead, the same way the gateway's own `server.uptime` is read.
+ */
+export function readSupavisorUptimeSeconds(globalMetricsText: string): number | null {
+  const stats = parsePrometheusMetrics(globalMetricsText)
+  for (const [key, value] of stats) {
+    if (key.startsWith('supavisor_prom_ex_application_uptime_milliseconds_count{')) return value / 1000
+  }
+  return null
+}
+
 export interface SupavisorReading {
   /** Live, point-in-time: null only if the metric itself could not be found for this tenant. */
   connectedClients: number | null
@@ -243,12 +260,17 @@ export interface StoredSupavisorCounters {
  * have anything for us"). `recognized`: supavisorMetricsRecognized() on the pooler's *global*
  * `/metrics` this same pass - a renamed or replaced metrics format must not be silently misread
  * as "tenant quiet," so it is its own unknown reason, checked before `reading.queries` is trusted.
+ * `uptimeSeconds`/`pollIntervalSeconds`: readSupavisorUptimeSeconds() on that same global read, and
+ * the pass interval - the real restart signal (see that function's own doc for why a tenant's line
+ * disappearing is not one).
  */
 export function diffSupavisorActivity(
   previous: StoredSupavisorCounters | null,
   reading: SupavisorReading,
   reachable: boolean,
-  recognized: boolean
+  recognized: boolean,
+  uptimeSeconds: number | null,
+  pollIntervalSeconds: number
 ): ActivityVerdict<StoredSupavisorCounters | null> {
   if (!reachable) {
     return { used: false, unknown: true, reason: 'Supavisor\'s own metrics endpoint could not be read', nextCounters: previous }
@@ -256,20 +278,16 @@ export function diffSupavisorActivity(
   if (!recognized) {
     return { used: false, unknown: true, reason: 'Supavisor\'s own metrics no longer look like what this reads', nextCounters: previous }
   }
+  if (uptimeSeconds !== null && uptimeSeconds < pollIntervalSeconds) {
+    return { used: false, unknown: true, reason: 'the pooler restarted since the last pass', nextCounters: previous }
+  }
   if (reading.queries === null) {
-    if (previous !== null) {
-      // Had real counters before; gone now, with the pooler's own catalog otherwise healthy - the
-      // pooler itself most likely restarted and lost this tenant's in-memory state, the same shape
-      // of event the gateway's own uptime check catches, just without a comparable uptime number to
-      // read here. Not a real drop to zero: that gets its own confirmed reading once it reappears.
-      return { used: false, unknown: true, reason: 'Supavisor seems to have restarted: this tenant\'s own counters are gone', nextCounters: previous }
-    }
-    // Never had a confirmed reading, and the pooler's own catalog is healthy: a tenant nobody has
-    // ever reached through the pooler reads as a genuine, confirmed zero, not a guess - the same
-    // "no entry at all" reading auto-sleep-runtime.ts gives a fresh PocketBase project. `queries`
-    // alone decides "ever seen": a tenant that has run even one query always has a queries line,
-    // so its absence is reliable - a network-byte line's own absence is not, since a tenant with a
-    // query but nothing yet to answer could plausibly lack one.
+    // No restart detected above, and the pooler's own catalog is healthy: a tenant with no line
+    // right now reads as a genuine, confirmed zero - whether it has never been seen at all, or was
+    // seen earlier and has simply gone quiet since (the per-tenant endpoint keeps no lasting record
+    // either way, confirmed in the VM: a tenant's own line disappears within seconds of an ordinary
+    // disconnect). `nextCounters: null` either way, so a later reconnection is read fresh rather
+    // than compared against a stale value from before this quiet stretch.
     return { used: false, unknown: false, reason: null, nextCounters: null }
   }
   const nextCounters: StoredSupavisorCounters = { queries: reading.queries, networkBytes: reading.networkBytes ?? 0 }

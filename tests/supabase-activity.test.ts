@@ -12,6 +12,7 @@ import {
   parsePrometheusMetrics,
   readGatewayReading,
   readServerUptimeSeconds,
+  readSupavisorUptimeSeconds,
   supavisorMetricsRecognized,
 } from '@/lib/supabase-activity'
 
@@ -186,62 +187,82 @@ describe('findTenantMetric', () => {
 })
 
 describe('diffSupavisorActivity', () => {
+  const HEALTHY_UPTIME = 999999 // well above any poll interval used below - "no restart detected"
+  const POLL = 1000
+
   it('the tenant endpoint call itself failed: unknown and keeps the old counters', () => {
     const previous = { queries: 5, networkBytes: 100 }
-    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, false, true)
+    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, false, true, HEALTHY_UPTIME, POLL)
     expect(result.unknown).toBe(true)
     expect(result.nextCounters).toBe(previous)
   })
 
   it('the call worked but the pooler\'s own catalog is not recognized (renamed or replaced): unknown, never read as a quiet tenant', () => {
     const previous = { queries: 5, networkBytes: 100 }
-    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, false)
+    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, false, HEALTHY_UPTIME, POLL)
     expect(result.unknown).toBe(true)
     expect(result.reason).toMatch(/no longer look like/)
     expect(result.nextCounters).toBe(previous)
   })
 
-  it('a tenant never seen before, with a healthy and recognized pooler: a genuine confirmed zero, not unknown', () => {
-    const result = diffSupavisorActivity(null, { connectedClients: null, queries: null, networkBytes: null }, true, true)
-    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: null })
-  })
-
-  it('had real counters before, gone now, pooler otherwise healthy: unknown - the pooler itself most likely restarted', () => {
+  it('the pooler\'s own uptime is shorter than the poll interval: unknown, "restarted" - the real signal, not a missing tenant line', () => {
     const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, true)
+    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, 5, POLL)
     expect(result.unknown).toBe(true)
     expect(result.reason).toMatch(/restarted/)
     expect(result.nextCounters).toBe(previous)
   })
 
+  it('a tenant never seen before, with a healthy and recognized pooler: a genuine confirmed zero, not unknown', () => {
+    const result = diffSupavisorActivity(null, { connectedClients: null, queries: null, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL)
+    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: null })
+  })
+
+  it('had real counters before, gone now, pooler NOT restarted (uptime healthy): a genuine confirmed zero, not "restarted" - confirmed in the VM, a tenant\'s own line disappears within seconds of an ordinary disconnect, long before any restart', () => {
+    const previous = { queries: 10, networkBytes: 500 }
+    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL)
+    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: null })
+  })
+
   it('first real reading is unknown, counters stored for the next pass', () => {
-    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true)
+    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL)
     expect(result.unknown).toBe(true)
     expect(result.nextCounters).toEqual({ queries: 10, networkBytes: 500 })
   })
 
   it('unchanged cumulative counters and no live client: nothing happened', () => {
     const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true)
+    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL)
     expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: previous })
   })
 
   it('a live connected client counts as used even with unchanged cumulative counters', () => {
     const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: 1, queries: 10, networkBytes: 500 }, true, true)
+    const result = diffSupavisorActivity(previous, { connectedClients: 1, queries: 10, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL)
     expect(result.used).toBe(true)
   })
 
   it('a cumulative counter that moved since the last pass counts as used even with no live client now', () => {
     const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 11, networkBytes: 500 }, true, true)
+    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 11, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL)
     expect(result.used).toBe(true)
   })
 
   it('queries present but no network-byte line yet: treated as 0, not unknown - queries alone decides "ever seen"', () => {
-    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 0, networkBytes: null }, true, true)
+    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 0, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL)
     expect(result.unknown).toBe(true) // still the first reading
     expect(result.nextCounters).toEqual({ queries: 0, networkBytes: 0 })
+  })
+})
+
+describe('readSupavisorUptimeSeconds', () => {
+  it('reads the application uptime gauge, milliseconds converted to seconds', () => {
+    const text = '# TYPE supavisor_prom_ex_application_uptime_milliseconds_count gauge\nsupavisor_prom_ex_application_uptime_milliseconds_count{az="nil"} 6018710\n'
+    expect(readSupavisorUptimeSeconds(text)).toBeCloseTo(6018.71, 2)
+  })
+
+  it('null when the metric is not present at all', () => {
+    expect(readSupavisorUptimeSeconds('# EOF\n')).toBeNull()
   })
 })
 
