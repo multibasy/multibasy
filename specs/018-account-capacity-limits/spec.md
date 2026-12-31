@@ -272,11 +272,20 @@ activity inside Postgres is never the signal.
   `<project>-db`, past the gateway and past the pooler, so neither of the two signals above ever
   sees it; such a project counts as in use, also while that relay is itself stopped. Look at every
   network the project has (0.5.0 adds `<slug>_private` beside `<slug>_default` - a fixed name
-  misses it after that), listing with `docker ps -a` on each, never `docker network inspect`, which
-  lists only the running ones. "Foreign" is decided by label, never by name: a container carrying
+  misses it after that), with `docker ps -a`, never `docker network inspect`, which lists only the
+  running ones - confirmed again in the VM with a real stopped container, absent from
+  `docker network inspect`'s own output for its network while still showing up in `docker ps -a`.
+  "Foreign" is decided by label, never by name: a container carrying
   `com.docker.compose.project=<slug>` is the project's own stack, and one carrying any `smbt.*`
   label is the platform's own (the pooler's relay, the shared gateway, the mail relay) - anything
   else attached is foreign. An unreadable label list is unknown, not foreign and not excused.
+  Batched once for the whole pass (one `docker network ls`, one `docker ps -a`, one `docker inspect`
+  for only the containers on a network this pass cares about) rather than once per project - the
+  same check, ~500 docker calls a pass down to 3 at 100 projects, since it almost never finds
+  anything. **A known, accepted gap from that:** a container attached and fully detached again
+  within a single interval between two passes (now 15 minutes) is never seen either way - this was
+  already true checking per-project every pass, since a pass is still a point-in-time sample, and
+  checking more often than the interval itself defeats the point of batching it once per pass.
 - A client on the connection string itself: Supavisor (the shared pooler) exposes Prometheus-format
   metrics, Bearer-authenticated with a JWT signed by `METRICS_JWT_SECRET` (separate from the admin
   API's own `API_JWT_SECRET` already used in pooler.ts), at two different endpoints with two

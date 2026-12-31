@@ -388,4 +388,18 @@ describe('runOnce: deciding whom to sleep', () => {
     ])
     await expect(run([candidate({ id: 'p1', slug: 'p1-slug' })])).resolves.toBeUndefined()
   })
+
+  // Found by accident on the real VM, not designed in: three real projects whose owner's own
+  // projectLimit was null (created straight under the install's own account, never self-registered)
+  // produced zero candidates, every pass, with nothing printed anywhere to say so - the real query
+  // is the only thing that can actually enforce this, so pin its shape down directly.
+  it('only ever asks the database for a candidate whose owner has a project limit set - an owner with none is never a candidate, never mailed, never slept', async () => {
+    db.project.findMany.mockImplementation(async () => [])
+    await expect(runOnce({ now })).resolves.toBeUndefined()
+    const activeCall = db.project.findMany.mock.calls.find(([arg]) => (arg as FindManyArgs).where.status === 'active')!
+    expect(activeCall[0].where).toMatchObject({ status: 'active', owner: { projectLimit: { not: null } } })
+    expect(db.project.update).not.toHaveBeenCalled()
+    expect(mail.sendAutoSleepMail).not.toHaveBeenCalled()
+    expect(action.putProjectToSleep).not.toHaveBeenCalled()
+  })
 })

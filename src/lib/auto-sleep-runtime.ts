@@ -463,7 +463,10 @@ export async function runOnce(options: {
   await repairAsleepButRunning()
 
   const candidates = await listCandidates()
-  if (candidates.length === 0) return
+  if (candidates.length === 0) {
+    console.log('[auto-sleep] pass: 0 candidates (no self-registered account owns an active project)')
+    return
+  }
 
   await syncPocketbaseActivity(candidates, now)
   await syncSupabaseActivity(candidates, now, windowMinutes)
@@ -481,6 +484,19 @@ export async function runOnce(options: {
       return { id: c.id, slug: c.slug, lastActiveAt: c.lastActiveAt, hasScheduleOrCron: schedule, activityUnknown: unknown }
     })
   )
+
+  // One line every pass, candidates or not (above) - the silent zero-candidate return above is
+  // exactly what cost a VM run most of an evening: a misconfigured owner made every candidate
+  // vanish with nothing printed anywhere to say so. Mutually exclusive by design, counted in this
+  // order: a project this pass just marked used (whatever its own unknown flag says, e.g. a
+  // Supabase project in step 1 - see syncSupabaseActivity's own doc) counts as used, not unknown.
+  let usedCount = 0, unknownCount = 0, unchangedCount = 0
+  for (const a of activities) {
+    if (a.lastActiveAt?.getTime() === now.getTime()) usedCount++
+    else if (a.activityUnknown) unknownCount++
+    else unchangedCount++
+  }
+  console.log(`[auto-sleep] pass: ${candidates.length} candidate(s) - ${usedCount} used, ${unchangedCount} unchanged, ${unknownCount} unknown`)
 
   const toSleep = decideAutoSleep(activities, { now: now.getTime(), idleDays })
   const bySlug = new Map(candidates.map((c) => [c.slug, c]))
