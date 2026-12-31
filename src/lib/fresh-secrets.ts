@@ -21,6 +21,7 @@ export function freshProjectSecrets(): Record<string, string> {
     DASHBOARD_PASSWORD: secret(16),
     SECRET_KEY_BASE: secret(64),
     VAULT_ENC_KEY: secret(32),
+    REALTIME_DB_ENC_KEY: secret(16),
     POOLER_TENANT_ID: `project-${secret(16)}`,
     LOGFLARE_PUBLIC_ACCESS_TOKEN: secret(64),
     LOGFLARE_PRIVATE_ACCESS_TOKEN: secret(64),

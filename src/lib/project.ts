@@ -402,6 +402,8 @@ export async function createProject(
       DASHBOARD_PASSWORD: generateRandomString(16),
       SECRET_KEY_BASE: generateRandomString(64),
       VAULT_ENC_KEY: generateRandomString(32),
+      // Its own, not the compose file's fallback. Exactly 16: it is an AES-128 key.
+      REALTIME_DB_ENC_KEY: generateRandomString(16),
 
       // Unique ports to prevent conflicts between projects
       POSTGRES_PORT: (basePort + 2000).toString(),
