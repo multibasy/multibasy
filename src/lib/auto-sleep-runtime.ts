@@ -546,9 +546,15 @@ export function startOnce(): (() => void) | null {
   if (started) return null
   started = true
 
-  const intervalMs = Math.max(1, Number(process.env.AUTO_SLEEP_INTERVAL_MINUTES) || 15) * 60 * 1000
+  // Found by a real bug, not a guess: without this, every scheduled pass fell back to runOnce's own
+  // 180-minute default regardless of how often it actually runs, so a gateway or pooler restart -
+  // ordinary, not rare - read as "unknown, restarted" for up to three hours after, not the ~20-30
+  // minutes the real interval should give it. windowMinutes must track the real schedule, not a
+  // default meant for an ad-hoc call with no schedule of its own (a test, a manual run).
+  const intervalMinutes = Math.max(1, Number(process.env.AUTO_SLEEP_INTERVAL_MINUTES) || 15)
+  const intervalMs = intervalMinutes * 60 * 1000
   const timer = setInterval(() => {
-    void runOnce().catch((error) => console.error('[auto-sleep] pass failed:', error))
+    void runOnce({ windowMinutes: intervalMinutes }).catch((error) => console.error('[auto-sleep] pass failed:', error))
   }, intervalMs)
   if (typeof timer.unref === 'function') timer.unref()
 

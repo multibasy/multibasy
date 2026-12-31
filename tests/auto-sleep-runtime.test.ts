@@ -402,4 +402,32 @@ describe('runOnce: deciding whom to sleep', () => {
     expect(mail.sendAutoSleepMail).not.toHaveBeenCalled()
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
   })
+
+  // Found on the VM, not designed in: startOnce's own scheduled tick called runOnce() with no
+  // options at all, so every real pass fell back to runOnce's own 180-minute default regardless of
+  // the real schedule - a gateway restart (ordinary, not rare) then read as "unknown, restarted" for
+  // up to three hours, not the real interval's own ~20-30 minutes. 90 seconds of uptime is well
+  // under the wrong 180-minute default (would still read "restarted") and well over a real 1-minute
+  // interval (should read normally) - the two disagree, which is what pins the fix down.
+  it('startOnce schedules the real pass with the real interval as its own window, not runOnce\'s 180-minute default meant for an ad-hoc call', async () => {
+    vi.useFakeTimers()
+    try {
+      process.env.AUTO_SLEEP_INTERVAL_MINUTES = '1'
+      db.project.findMany.mockImplementation(async ({ where }: FindManyArgs) =>
+        where.status === 'active' ? [candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })] : []
+      )
+      gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 5, 90)) // 90s uptime - over a real 1-minute interval, under the old 180-minute default
+      pooler.poolerEnabled.mockResolvedValue(false) // isolate the gateway signal alone
+      const { startOnce } = await import('@/lib/auto-sleep-runtime')
+      const stop = startOnce()
+      await vi.advanceTimersByTimeAsync(60_000)
+      const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')
+      expect(call).toBeDefined()
+      expect(call?.[0].data.lastActivityUnknownReason).not.toMatch(/restarted/)
+      stop?.()
+    } finally {
+      vi.useRealTimers()
+      delete process.env.AUTO_SLEEP_INTERVAL_MINUTES
+    }
+  })
 })
