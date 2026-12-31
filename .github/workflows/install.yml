@@ -1,0 +1,46 @@
+# Runs install.sh as somebody would on a new server: from a clean checkout, again as an update, and
+# then compose commands with the checkout gone.
+name: Installer
+
+on:
+  push:
+    branches: [main, "release/**"]
+  pull_request:
+    paths: [install.sh, docker-compose.yml, Dockerfile, 'system/**', scripts/check-installed.sh, .github/workflows/install.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: install.sh on a new machine
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Keep the check beside, not inside, the clone
+        run: |
+          cp scripts/check-installed.sh "$RUNNER_TEMP/"
+          cp -a . "$RUNNER_TEMP/clone"
+
+      - name: Install
+        run: sudo "$RUNNER_TEMP/clone/install.sh"
+
+      - name: Healthy, and the sign-in page opens
+        run: sudo "$RUNNER_TEMP/check-installed.sh"
+
+      - name: Run it again, as an update
+        run: sudo "$RUNNER_TEMP/clone/install.sh"
+
+      - name: Healthy after the update
+        run: sudo "$RUNNER_TEMP/check-installed.sh"
+
+      - name: Compose commands go on working without the clone
+        run: |
+          sudo mv "$RUNNER_TEMP/clone" "$RUNNER_TEMP/moved-away"
+          compose() { sudo docker compose --env-file /data/install.env -f /data/docker-compose.yml "$@"; }
+          compose config -q
+          compose build
+          compose up -d --force-recreate rest
+          sudo "$RUNNER_TEMP/check-installed.sh"
