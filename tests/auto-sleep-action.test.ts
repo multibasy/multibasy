@@ -20,6 +20,13 @@ vi.mock('@/lib/engines', () => engines)
 const pb = vi.hoisted(() => ({ syncRoutes: vi.fn() }))
 vi.mock('@/lib/engines/pocketbase', () => pb)
 
+// PocketBase's own stop is never called by putProjectToSleep any more - a candidate must already
+// be RESTING (this is the real, direct Docker query idlestRestingSibling also uses), so by
+// default every mock here is already resting, the normal case for a candidate this function is
+// ever asked to sleep.
+const pbDocker = vi.hoisted(() => ({ containerState: vi.fn() }))
+vi.mock('@/lib/engines/pocketbase/docker', () => pbDocker)
+
 import { putProjectToSleep } from '@/lib/auto-sleep-action'
 
 const project = (overrides: Record<string, unknown> = {}) => ({
@@ -31,6 +38,7 @@ describe('putProjectToSleep', () => {
     vi.clearAllMocks()
     db.project.update.mockResolvedValue({})
     pb.syncRoutes.mockResolvedValue(undefined)
+    pbDocker.containerState.mockResolvedValue({ running: false, oomKilled: false })
   })
 
   it('stops the engine, marks it asleep, and resyncs routes for an engine that has them', async () => {
@@ -38,6 +46,37 @@ describe('putProjectToSleep', () => {
     expect(await putProjectToSleep('p1')).toBe(true)
     expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'p1' }, data: { status: 'asleep' } })
     expect(pb.syncRoutes).toHaveBeenCalled()
+  })
+
+  it('never calls the engine stop for PocketBase - only reclassifies a container already resting', async () => {
+    db.project.findUnique.mockResolvedValue(project())
+    expect(await putProjectToSleep('p1')).toBe(true)
+    expect(engines.engineOf).not.toHaveBeenCalled()
+  })
+
+  it('refuses, with no write at all, when the container is actually running right now', async () => {
+    pbDocker.containerState.mockResolvedValue({ running: true, oomKilled: false })
+    db.project.findUnique.mockResolvedValue(project())
+    expect(await putProjectToSleep('p1')).toBe(false)
+    expect(db.project.update).not.toHaveBeenCalled()
+  })
+
+  it('refuses, with no write at all, when the container cannot be found (unknown is never resting)', async () => {
+    pbDocker.containerState.mockResolvedValue(null)
+    db.project.findUnique.mockResolvedValue(project())
+    expect(await putProjectToSleep('p1')).toBe(false)
+    expect(db.project.update).not.toHaveBeenCalled()
+  })
+
+  it('reverts to active, with no route sync, if a request wakes it between the write and the recheck', async () => {
+    pbDocker.containerState
+      .mockResolvedValueOnce({ running: false, oomKilled: false }) // the write proceeds
+      .mockResolvedValueOnce({ running: true, oomKilled: false }) // woken in the gap, right after
+    db.project.findUnique.mockResolvedValue(project())
+    expect(await putProjectToSleep('p1')).toBe(false)
+    expect(db.project.update).toHaveBeenNthCalledWith(1, { where: { id: 'p1' }, data: { status: 'asleep' } })
+    expect(db.project.update).toHaveBeenNthCalledWith(2, { where: { id: 'p1' }, data: { status: 'active' } })
+    expect(pb.syncRoutes).not.toHaveBeenCalled()
   })
 
   it('does nothing to an engine with no routes to resync', async () => {

@@ -222,7 +222,22 @@ async function stillSafeToSleep(project: Project, idleDays: number): Promise<boo
     return false // unreadable: unknown, not "no schedule" - never safe to sleep on this reading
   }
   if (project.lastActiveAt === null) return false
-  return Date.now() - project.lastActiveAt.getTime() >= idleDays * 24 * 60 * 60 * 1000
+  if (Date.now() - project.lastActiveAt.getTime() < idleDays * 24 * 60 * 60 * 1000) return false
+  if (project.engine === 'pocketbase') {
+    // Never a reason to stop a running container: lastActiveAt can lag the proxy's own, real
+    // tracking by up to one tick (status.json's write, not synchronous with a request closing),
+    // so a project can still look idle here while a request is genuinely in flight right now, or
+    // simply has not been quiet long enough yet for the proxy's own, much shorter idle reap to
+    // have stopped it. RESTING - confirmed running: false by a direct Docker query, immune to the
+    // proxy's or the panel's own restart - already means the proxy saw zero in-flight requests
+    // and stopped it on its own; putProjectToSleep only ever reclassifies a container already
+    // down, never stops one itself. Unknown (containerState returns null: container gone, or a
+    // Docker error) is never treated as resting either - a project with "sleep when idle" off
+    // never reaches this check at all, since such a container is never reaped and so never rests.
+    const state = await containerState(project.slug)
+    if (!state || state.running) return false
+  }
+  return true
 }
 
 export async function runOnce(options: { now?: Date; windowMinutes?: number; baseUrl?: string } = {}): Promise<void> {

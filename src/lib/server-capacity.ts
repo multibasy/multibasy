@@ -85,6 +85,9 @@ function pendingMemoryGb(): number {
   return total
 }
 
+/** Test-only: reads the same total, to tell apart a leftover reservation from a genuinely full server. Not used by product code. */
+export const __pendingMemoryGbForTests = pendingMemoryGb
+
 async function memoryGb(field: 'MemAvailable' | 'MemTotal'): Promise<number> {
   const meminfo = await readFile('/proc/meminfo', 'utf8')
   const match = meminfo.match(new RegExp(`^${field}:\\s+(\\d+) kB`, 'm'))
