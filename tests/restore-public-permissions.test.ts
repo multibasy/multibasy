@@ -29,8 +29,8 @@ import { createDatabaseBackup, restoreDatabaseBackup } from '@/lib/backup'
 import { manifestPath, readManifest, writeManifest } from '@/lib/own-schemas'
 
 const IMAGE = process.env.PG_IMAGE ?? 'supabase/postgres:17.6.1.136'
-const SOURCE = `mb-perm-source-${process.pid}`
-const TARGET = `mb-perm-target-${process.pid}`
+let SOURCE = ''
+let TARGET = ''
 const docker = (args: string[], input?: string) => execFileSync('docker', args, { encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'pipe'] })
 const sql = (slug: string, query: string, user = 'postgres') =>
   docker(['exec', '-i', `${slug}-db`, 'psql', '-h', '127.0.0.1', '-U', user, '-d', 'postgres', '-qAt', '-v', 'ON_ERROR_STOP=1'], query).trim()
@@ -89,14 +89,27 @@ const later = (slug: string) =>
       || ' ' || has_function_privilege('anon', 'public.later_fn()', 'execute');
     rollback;`)
 
-describe.runIf(process.env.PG_TEST === '1')('permissions in public after a restore', { timeout: 120_000 }, () => {
+/** The image's own default privileges give anon everything; a project made by the platform gives it no rows. */
+const AS_A_PROJECT = `
+  alter default privileges in schema public revoke select, insert, update, delete on tables from anon, authenticated, service_role;
+  alter default privileges in schema public revoke all on sequences from anon, authenticated, service_role;
+  alter default privileges in schema public revoke all on functions from anon, authenticated, service_role;
+`
+
+describe.runIf(process.env.PG_TEST === '1').each([
+  { kind: 'permissive', name: 'open', defaults: '' },
+  { kind: "a project's", name: 'strict', defaults: AS_A_PROJECT },
+])('permissions in public after a restore, with $kind default privileges', { timeout: 120_000 }, ({ name, defaults }) => {
   let cwd: string
   let backup: { id: string }
   let before: string
+  let laterBefore: string
 
   beforeAll(async () => {
     process.env.NEXTAUTH_SECRET ??= 'a-test-installation-secret'
     cwd = process.cwd()
+    SOURCE = `mb-perm-source-${name}-${process.pid}`
+    TARGET = `mb-perm-target-${name}-${process.pid}`
     process.chdir(await fs.mkdtemp(path.join(os.tmpdir(), 'mb-perm-')))
     for (const slug of [SOURCE, TARGET]) {
       docker(['run', '-d', '--rm', '--name', `${slug}-db`, '--cpus', '2', '-e', 'POSTGRES_PASSWORD=test-only-password', IMAGE])
@@ -111,12 +124,14 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
       }
       sql(slug, 'create table auth.identities (id uuid primary key); grant all on auth.identities to postgres;', 'supabase_admin')
     }
+    for (const slug of [SOURCE, TARGET]) if (defaults) sql(slug, defaults)
     sql(SOURCE, `
       create table public.closed (body text);
       insert into public.closed values ('not for visitors');
       revoke all on public.closed from anon, authenticated;
       create table public.open (shown text, hidden text);
       revoke select on public.open from anon;
+      grant select on public.open to authenticated;
       grant select (shown) on public.open to anon;
       create sequence public.counter;
       revoke all on sequence public.counter from anon;
@@ -145,6 +160,7 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
     `)
     sql(SOURCE, HOSTILE)
     before = sql(SOURCE, PERMISSIONS)
+    laterBefore = later(SOURCE)
     backup = await createDatabaseBackup({ id: 's', slug: SOURCE })
   }, 400_000)
 
@@ -159,7 +175,7 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
 
   it('starts with the objects closed', () => {
     expect(before.split('\n').filter((line) => !line.startsWith('guarded') && line.includes('true'))).toEqual([])
-    expect(later(SOURCE)).toBe('false true false')
+    expect(laterBefore).toBe(`false ${!defaults} false`)
   })
 
   it('hold when restored into a new project', async () => {
@@ -188,7 +204,7 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
   })
 
   it('hold for what is made after the restore', () => {
-    expect(later(TARGET)).toBe('false true false')
+    expect(later(TARGET)).toBe(laterBefore)
   })
 
   it('leave nothing behind when they cannot be set', async () => {
@@ -223,14 +239,21 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
     delete older.public
     await writeManifest(file, row.sha256 as string, older)
     row.hasPermissions = false
+    // The earlier restores set the source's defaults here; a new project has its own.
+    sql(TARGET, 'alter default privileges grant execute on functions to public')
     const done = await restoreDatabaseBackup(backup.id, { id: 't', slug: TARGET, status: 'active' }, { overwrite: true })
     await fs.writeFile(manifestPath(file), genuine)
     row.hasPermissions = true
-    expect(done.openTables).toContain('public.open')
-    expect(done.openTables).toContain('public.peek')
-    expect(done.openTables).toContain('public.shown')
-    expect(done.openTables).not.toContain('public.asks')
+    // A closed security definer function comes back callable, whatever the defaults say of tables.
+    expect(done.openFunctions).toContain('public.internal()')
     expect(done.openTables).not.toContain('public.guarded')
+    expect(done.openTables).not.toContain('public.asks')
+    for (const reached of ['public.open', 'public.peek', 'public.shown']) {
+      if (defaults) expect(done.openTables).not.toContain(reached)
+      else expect(done.openTables).toContain(reached)
+    }
+    // And with the project's defaults the app has lost what it had.
+    expect(sql(TARGET, "select has_table_privilege('authenticated', 'public.open', 'select')")).toBe(defaults ? 'f' : 't')
   })
 
   it('come back with a table that has been dropped since', async () => {

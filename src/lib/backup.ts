@@ -666,7 +666,7 @@ export async function restoreDatabaseBackup(
   backupId: string,
   target: { id: string; slug: string; status: string },
   options: { overwrite?: boolean } = {}
-): Promise<{ restoredFrom: string; target: string; tables: number; openTables?: string[] }> {
+): Promise<{ restoredFrom: string; target: string; tables: number; openTables?: string[]; openFunctions?: string[] }> {
   const backup = await prisma.projectBackup.findUnique({ where: { id: backupId } })
   if (!backup) throw new Error(`Backup ${backupId} not found`)
 
@@ -778,24 +778,29 @@ export async function restoreDatabaseBackup(
     restoredFrom: backup.fileName,
     target: target.slug,
     tables: await publicTableCount(target.slug),
-    ...(own?.public ? {} : { openTables: await openPublicTables(container, database) }),
+    ...(own?.public ? {} : await openInPublic(container, database)),
   }
 }
 
 /**
- * What a visitor or a signed-in user reaches in `public` with no row level security in the way: tables
- * without it, and views that run with their owner's rights (all but security_invoker ones).
+ * What a visitor or a signed-in user reaches in `public` past row level security: tables without it,
+ * views that run with their owner's rights (all but security_invoker ones), and security definer
+ * functions they may call.
  */
-async function openPublicTables(container: string, database: string): Promise<string[]> {
+async function openInPublic(container: string, database: string): Promise<{ openTables: string[]; openFunctions: string[] }> {
   const found = await tenantSql(container, database, 'postgres', `
-    select coalesce(json_agg(c.oid::regclass::text order by 1), '[]') from pg_class c
+    select json_build_object('openTables', (select coalesce(json_agg(c.oid::regclass::text order by 1), '[]') from pg_class c
     where c.relnamespace = 'public'::regnamespace
       and (c.relkind in ('m', 'f') or (c.relkind in ('r', 'p') and not c.relrowsecurity)
         or (c.relkind = 'v' and not coalesce(c.reloptions::text[] && array['security_invoker=true', 'security_invoker=on', 'security_invoker=1', 'security_invoker=yes'], false)))
       and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')
       and exists (select 1 from unnest(array['anon', 'authenticated']) r
-        where has_table_privilege(r, c.oid, 'select, insert, update, delete') or has_any_column_privilege(r, c.oid, 'select, insert, update'))`)
-  return JSON.parse(found) as string[]
+        where has_table_privilege(r, c.oid, 'select, insert, update, delete') or has_any_column_privilege(r, c.oid, 'select, insert, update'))),
+    'openFunctions', (select coalesce(json_agg(p.oid::regprocedure::text order by 1), '[]') from pg_proc p
+    where p.pronamespace = 'public'::regnamespace and p.prosecdef and p.prorettype not in ('trigger'::regtype, 'event_trigger'::regtype)
+      and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+      and exists (select 1 from unnest(array['anon', 'authenticated']) r where has_function_privilege(r, p.oid, 'execute'))))`)
+  return JSON.parse(found) as { openTables: string[]; openFunctions: string[] }
 }
 
 /**

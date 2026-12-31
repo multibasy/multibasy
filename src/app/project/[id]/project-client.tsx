@@ -327,7 +327,7 @@ export function ProjectClient({
   async function restore({ id: backupId, kind, fileName, hasPermissions }: BackupRow) {
     const note =
       kind === 'database' && !hasPermissions
-        ? '\n\nThis backup does not hold the permissions of `public`: every restored table and function gets the defaults, which anon and authenticated can use. Check them afterwards.'
+        ? '\n\nThis backup does not hold the permissions of `public`. Afterwards, tables may have lost access that your app needs, and functions you had closed may be open again. Check both.'
         : ''
     if (!confirm(`Restore ${fileName} into this project? Current data will be replaced.${note}`)) return
     setBusy(backupId)
@@ -341,10 +341,12 @@ export function ProjectClient({
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error ?? 'Restore failed.')
-      const open: string[] = json.restore?.openTables ?? []
+      const open: string[] = [...(json.restore?.openTables ?? []), ...(json.restore?.openFunctions ?? [])]
       setNotice(
-        open.length
-          ? `Restore complete. Check these tables and views now: anon or authenticated reaches them past row level security: ${open.join(', ')}`
+        json.restore?.openTables
+          ? `Restore complete, without the permissions of \`public\`: check that your app still has the access it needs.${
+              open.length ? ` anon or authenticated reaches these past row level security: ${open.join(', ')}` : ''
+            }`
           : 'Restore complete.'
       )
       router.refresh()
