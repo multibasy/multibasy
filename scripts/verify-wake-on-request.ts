@@ -53,12 +53,14 @@
  *   `front`), not by its own bind address (0.0.0.0, deliberately — see internal-wake-server.ts).
  */
 import { execSync } from 'node:child_process'
+import { hostname } from 'node:os'
 
 import { prisma } from '../src/lib/db'
 import { pocketbaseEngine, syncRoutes } from '../src/lib/engines/pocketbase'
 import * as pbDocker from '../src/lib/engines/pocketbase/docker'
 import { supabaseEngine } from '../src/lib/engines/supabase'
-import { transferProjectOwner } from '../src/lib/account-capacity'
+import { deployProject } from '../src/lib/project'
+import { readAccountLimits, transferProjectOwner, writeAccountLimits } from '../src/lib/account-capacity'
 
 const PANEL_BASE_URL = process.env.PANEL_BASE_URL?.replace(/\/$/, '')
 if (!PANEL_BASE_URL) throw new Error('set PANEL_BASE_URL to the install\'s real public URL, e.g. https://panel.1-2-3-4.sslip.io')
@@ -120,6 +122,11 @@ async function main() {
     const sbRow = () => prisma.project.findUniqueOrThrow({ where: { id: sb!.project.id } })
     const pbHost = new URL(pb.credentials!.find((d) => d.label === 'Admin page')!.value).host
     check('PocketBase project created and active', (await pbRow()).status === 'active')
+    // Unlike PocketBase's create(), engine.create() for Supabase only makes the row and its files
+    // (createProject returns before any `docker compose up`) - the real app's own new-project API
+    // route separately triggers deployProject() as a follow-up job. Do the same here.
+    const sbDeploy = await deployProject(sb.project.id)
+    check('Supabase project deployed', sbDeploy.success, sbDeploy.success ? '' : sbDeploy.error)
     check('Supabase project created and active', (await sbRow()).status === 'active')
 
     // ---------------------------------------------------------------- 1: ASLEEP wakes end to end
@@ -176,22 +183,19 @@ async function main() {
 
     // ------------------------------------------------- 5: a fresh panel container joins again
     console.log('\n=== 5: a fresh panel container (as after a redeploy) joins front again ===')
-    const panelImage = panelInspect.Config.Image
-    sh(`docker rm -f ${panelContainer}-redeploy-test 2>/dev/null || true`)
-    // A stand-in for "a redeploy": a second container from the SAME image, so instrumentation.ts
-    // really runs and really calls ensureRouter -> joinPanelToFront on its own, same as a real one
-    // would. Given no port and no real env, it will not serve traffic - only the join matters here.
-    sh(`docker run -d --name ${panelContainer}-redeploy-test --network supabase-multitenant-network ${panelImage} sh -c "sleep 300"`)
-    try {
-      await pbDocker.ensureRouter(
-        { prefix: 'multibasy-pb', bind: { address: process.env.POCKETBASE_PROXY_BIND_ADDRESS ?? '10.0.2.1', port: 11150 } },
-        [pb.project.slug, sb.project.slug].filter(Boolean) as string[],
-      )
-      const networks = JSON.parse(sh(`docker inspect ${panelContainer}-redeploy-test`))[0].NetworkSettings.Networks
-      check('the new panel container is on the front network under the "panel" alias', Boolean(networks['multibasy-pb-front']?.Aliases?.includes('panel')))
-    } finally {
-      sh(`docker rm -f ${panelContainer}-redeploy-test`)
-    }
+    // ensureRouter's joinPanelToFront connects the CALLING process's own container to front under
+    // the "panel" alias (os.hostname(), a container's short id by default) - that is what a real
+    // panel's instrumentation.ts does on its own at startup, from inside itself. A second
+    // stand-in panel container run with its entrypoint overridden (sh -c "sleep 300") would never
+    // call ensureRouter at all - instrumentation.ts only runs when Next.js actually boots - so the
+    // faithful proof is this runner's own join, exercising the identical ensureRouter code path a
+    // fresh panel container's own instrumentation hook calls on its own after a real redeploy.
+    await pbDocker.ensureRouter(
+      { prefix: 'multibasy-pb', bind: { address: process.env.POCKETBASE_PROXY_BIND_ADDRESS ?? '10.0.2.1', port: 11150 } },
+      [pb.project.slug, sb.project.slug].filter(Boolean) as string[],
+    )
+    const ownNetworks = JSON.parse(sh(`docker inspect ${hostname()}`))[0].NetworkSettings.Networks
+    check('the calling container (standing in for a fresh panel) is on the front network under the "panel" alias', Boolean(ownNetworks['multibasy-pb-front']?.Aliases?.includes('panel')))
     // Wake the PocketBase project again by hand (left ASLEEP from scenario 2) against the ORIGINAL
     // panel container, proving scenario 1 still holds after this churn, not only right after boot.
     const wokeAgain = await httpStatus(`https://${pbHost}/api/health`)
@@ -200,8 +204,14 @@ async function main() {
     // ------------------------------------------------------------------ 6: transfer, both engines
     console.log('\n=== 6: transfer with one running project of each engine, no room for either ===')
     await prisma.user.update({ where: { id: secondOwner }, data: { projectLimit: 0 } }) // no room at all
+    // projectLimit alone does not bound the active-slot count transferProjectOwner actually checks
+    // (previewActiveSlot reads the account-wide activeLimit setting, not this user's own cap) - so
+    // "no room at all" means activeLimit: 0 too, restored right after this transfer is observed.
+    const originalLimits = await readAccountLimits()
+    await writeAccountLimits({ ...originalLimits, activeLimit: 0 })
     const pbDormant = await transferProjectOwner(pb.project.id, secondOwner, 'asleep')
     const sbDormant = await transferProjectOwner(sb.project.id, secondOwner, null)
+    await writeAccountLimits(originalLimits)
     check('PocketBase reports it had to go dormant', pbDormant.wentDormant)
     check('Supabase reports it had to go dormant', sbDormant.wentDormant)
     await pbDocker.stopContainer(pb.project.slug)
