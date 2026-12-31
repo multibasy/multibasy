@@ -10,6 +10,7 @@ import { startServices, stopServices } from './service-groups'
 import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { receiveDump, parseSha256, isGzipArchive } from './backup-upload'
 import { filterRestoreList, listingHasEndUsers, listingHasStorageObjects } from './backup-restore-list'
+import { CAPTURE_QUERY, manifestPath, readManifest, rolesSql, tenantSql, writeManifest, type OwnObjects } from './own-schemas'
 
 /**
  * Per-project backup and restore.
@@ -27,7 +28,7 @@ export const BACKUP_KINDS = ['database', 'storage'] as const
 export type BackupKind = (typeof BACKUP_KINDS)[number]
 
 /**
- * Schemas dumped by default: the application's own, plus `auth` (the people who signed up) and
+ * Schemas always dumped by default, beside every schema the project made itself (own-schemas.ts): `public`, `auth` (the people who signed up) and
  * `storage` (their uploaded files' bucket/object rows — the file bytes themselves are a separate,
  * `storage`-kind backup of the volume). A restore replays only specific tables' data out of each
  * platform schema (see backup-restore-list.ts); neither schema's DDL/ownership is ever touched.
@@ -207,7 +208,7 @@ export function validateRestoreTarget(opts: {
   }
   if (targetPublicTableCount > 0 && !overwrite) {
     throw new Error(
-      `Target project already has ${targetPublicTableCount} table(s) in the public schema. ` +
+      `Target project already has ${targetPublicTableCount} table(s) of its own. ` +
         `Pass overwrite=true to replace its contents deliberately.`
     )
   }
@@ -292,6 +293,14 @@ export async function tenantDatabaseName(slug: string): Promise<string> {
   return databaseFromContainerEnv(stdout.split('\n'))
 }
 
+/** Tables a restore would replace in the schemas the project made itself. */
+async function ownTableCount(slug: string, schemas: string[]): Promise<number> {
+  const names = schemas.map((s) => `'${s.replace(/'/g, "''")}'`).join(', ')
+  const out = await tenantSql(dbContainerName(slug), await tenantDatabaseName(slug), 'supabase_admin',
+    `select count(*) from information_schema.tables where table_type = 'BASE TABLE' and table_schema in (${names}) and table_schema <> 'supabase_migrations'`)
+  return Number(out)
+}
+
 /** Names of tables the application itself owns in a project's public schema. */
 export async function publicTableCount(slug: string): Promise<number> {
   const database = await tenantDatabaseName(slug)
@@ -359,7 +368,6 @@ export async function createDatabaseBackup(
   project: { id: string; slug: string },
   options: { schemas?: string[] } = {}
 ): Promise<{ id: string; fileName: string; sizeBytes: number; sha256: string }> {
-  const schemas = options.schemas ?? DEFAULT_SCHEMAS
   const at = new Date()
   const fileName = backupFileName(project.slug, 'database', at)
   const dir = backupDirectory(project.slug)
@@ -389,8 +397,24 @@ export async function createDatabaseBackup(
   })
 
   const database = await tenantDatabaseName(project.slug)
+
+  // Without a list of schemas this is the whole project: its own schemas, and beside the dump the
+  // roles, owners and grants that a dump does not carry.
+  let own: OwnObjects | null = null
+  if (!options.schemas) {
+    try {
+      own = JSON.parse(await tenantSql(container, database, 'supabase_admin', CAPTURE_QUERY)) as OwnObjects
+    } catch (error) {
+      const message = `Could not read the project's own schemas and roles: ${error instanceof Error ? error.message : error}`
+      await prisma.projectBackup.update({ where: { id: row.id }, data: { status: 'failed', error: message.slice(-2000) } })
+      throw new Error(message)
+    }
+  }
+  const schemas = options.schemas ?? [...DEFAULT_SCHEMAS, ...own!.schemas]
+
   const args = [
     'exec',
+    ...PINNED_SEARCH_PATH,
     '-i',
     dbContainerName(project.slug),
     'pg_dump',
@@ -398,12 +422,13 @@ export async function createDatabaseBackup(
     '--no-owner',
     '--no-acl',
     '-U',
-    'postgres',
+    'supabase_admin',
     '-d',
     database,
   ]
   for (const schema of schemas) {
-    args.push(`--schema=${schema}`)
+    // Quoted, so that a name is a name and never a pattern.
+    args.push(options.schemas ? `--schema=${schema}` : `--schema="${schema.replace(/"/g, '""')}"`)
   }
 
   const { code, stderr } = await pipeToFile('docker', args, filePath)
@@ -436,6 +461,7 @@ export async function createDatabaseBackup(
   }
 
   const sha256 = await sha256File(filePath)
+  if (own) await writeManifest(filePath, sha256, own)
   await prisma.projectBackup.update({
     where: { id: row.id },
     data: { status: 'completed', sizeBytes: BigInt(stat.size), sha256, completedAt: new Date() },
@@ -533,6 +559,7 @@ export async function importDatabaseBackup(
   await fs.mkdir(dir, { recursive: true })
   const fileName = backupFileName(project.slug, 'database', new Date())
   const filePath = path.join(dir, fileName)
+  await fs.rm(manifestPath(filePath), { force: true })
 
   const { sizeBytes, sha256 } = await receiveDump(body, filePath, {
     maxBytes: options.maxBytes ?? DEFAULT_IMPORT_MAX_BYTES,
@@ -628,7 +655,10 @@ export async function restoreDatabaseBackup(
   const backup = await prisma.projectBackup.findUnique({ where: { id: backupId } })
   if (!backup) throw new Error(`Backup ${backupId} not found`)
 
-  const tableCount = await publicTableCount(target.slug)
+  // Read first: a file that was changed stops the restore before anything is touched.
+  const own = await readManifest(backup.filePath, await sha256File(backup.filePath))
+
+  const tableCount = (await publicTableCount(target.slug)) + (own?.schemas.length ? await ownTableCount(target.slug, own.schemas) : 0)
   validateRestoreTarget({
     backupKind: backup.kind,
     targetStatus: target.status,
@@ -692,6 +722,12 @@ export async function restoreDatabaseBackup(
       'exec', ...PINNED_SEARCH_PATH, container, 'psql', '-U', 'supabase_admin', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c', HAND_TO_POSTGRES,
     ])
     if (handOver.code !== 0) throw new Error(`Could not prepare ${target.slug} for the restore: ${handOver.stderr.slice(-300)}`)
+    // Before the dump: its policies name the roles, its columns may need the extensions.
+    if (own) {
+      await tenantSql(container, database, 'postgres', rolesSql(own)).catch((error: Error) => {
+        throw new Error(`Could not create the roles of ${backup.fileName} in ${target.slug}: ${error.message}`)
+      })
+    }
     const restore = await run('docker', [
       'exec', container, 'pg_restore', '-U', 'postgres', '-d', database,
       '--no-owner', '--no-acl', '--clean', '--if-exists', '--single-transaction',
@@ -699,6 +735,11 @@ export async function restoreDatabaseBackup(
     ])
     if (restore.code !== 0) {
       throw new Error(`pg_restore failed for ${target.slug}: ${restore.stderr.slice(-600)}`)
+    }
+    if (own?.statements.length) {
+      await tenantSql(container, database, 'postgres', own.statements.map((s) => `${s};`).join('\n')).catch((error: Error) => {
+        throw new Error(`The data of ${backup.fileName} is in ${target.slug}, but its owners and grants are not: ${error.message}`)
+      })
     }
   } finally {
     await fs.rm(hostList, { force: true })
@@ -879,7 +920,7 @@ export async function pruneBackups(
 
   for (const backup of doomed) {
     const filePath = filePaths.get(backup.id)
-    if (filePath) await fs.rm(filePath, { force: true })
+    if (filePath) await Promise.all([fs.rm(filePath, { force: true }), fs.rm(manifestPath(filePath), { force: true })])
     await prisma.projectBackup.delete({ where: { id: backup.id } })
   }
 
@@ -908,6 +949,7 @@ export async function deleteBackup(backupId: string, projectId: string): Promise
   if (!row) return false
 
   await fs.rm(row.filePath, { force: true })
+  await fs.rm(manifestPath(row.filePath), { force: true })
   await prisma.projectBackup.delete({ where: { id: row.id } })
   return true
 }
