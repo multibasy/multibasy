@@ -41,6 +41,6 @@ jobs:
           sudo mv "$RUNNER_TEMP/clone" "$RUNNER_TEMP/moved-away"
           compose() { sudo docker compose --env-file /data/install.env -f /data/docker-compose.yml "$@"; }
           compose config -q
-          compose build rest
+          compose build
           compose up -d --force-recreate rest
           sudo "$RUNNER_TEMP/check-installed.sh"
