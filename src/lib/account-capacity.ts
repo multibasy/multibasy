@@ -147,13 +147,6 @@ export async function claimActiveSlot(ownerId: string, projectId: string): Promi
 }
 
 /**
- * Moves a project's `ownerId` — organization ownership transfer, not the active (2) check's own
- * concern, calls this for each project the departing owner personally held (specs/018). Never
- * refuses the move itself: the new owner's active limit is only ever the reason the project lands
- * ASLEEP instead of keeping whatever it was, not a reason the transfer as a whole fails halfway.
- * An unlimited new owner (`projectLimit` null) always just keeps the project's status as it was.
- */
-/**
  * Moves ownership and, if the new owner has no room, decides the project must go dormant - but
  * never pretends to have stopped anything itself. `dormantStatus: null` means an engine with no
  * wake-on-request of its own (Supabase): the caller must run that engine's own real stop, which
