@@ -235,12 +235,6 @@ async function fetchGatewayStats(): Promise<Map<string, number> | null> {
   }
 }
 
-/**
- * Every Docker network on the host carrying `com.docker.compose.project=<slug>`, parsed from one
- * `docker network ls` call for the whole pass - not one `--filter`'d call per Supabase candidate.
- * `docker network ls --format '{{.Name}}|{{.Labels}}'` lists every network with its labels already
- * attached, so there is nothing to filter on the Docker side at all.
- */
 /** Splits only on the first "|" - a label's own value can contain one too (a Traefik rule such as
  * `Host(\`a\`) || Host(\`b\`)`), and `.split('|')` would cut it apart as if it were the delimiter. */
 function splitOnce(line: string): [string, string] {
@@ -248,6 +242,12 @@ function splitOnce(line: string): [string, string] {
   return at === -1 ? [line, ''] : [line.slice(0, at), line.slice(at + 1)]
 }
 
+/**
+ * Every Docker network on the host carrying `com.docker.compose.project=<slug>`, parsed from one
+ * `docker network ls` call for the whole pass - not one `--filter`'d call per Supabase candidate.
+ * `docker network ls --format '{{.Name}}|{{.Labels}}'` lists every network with its labels already
+ * attached, so there is nothing to filter on the Docker side at all.
+ */
 async function listAllComposeNetworks(): Promise<Map<string, string[]> | null> {
   const result = await run('docker', ['network', 'ls', '--format', '{{.Name}}|{{.Labels}}'], { full: true })
   if (result.code !== 0) return null

@@ -343,7 +343,7 @@ describe('runOnce: deciding whom to sleep', () => {
       if (args[0] === 'ps') {
         return {
           code: 0,
-          stdout: 'p2-slug-db|p2-slug_default\nsmbt-relay-p2-slug|p2-slug_default\nwebboxes-relay|p2-slug_default\np2-slug-auth|p2-slug_private\n',
+          stdout: 'p2-slug-db|p2-slug_default\nsmbt-relay-p2-slug|p2-slug_default\nother-app-relay|p2-slug_default\np2-slug-auth|p2-slug_private\n',
           stderr: '',
         }
       }
@@ -351,7 +351,7 @@ describe('runOnce: deciding whom to sleep', () => {
         const labelsFor = (name: string) =>
           name === 'p2-slug-db' || name === 'p2-slug-auth' ? { 'com.docker.compose.project': 'p2-slug' }
           : name === 'smbt-relay-p2-slug' ? { 'smbt.relay': 'p2-slug' }
-          : {} // webboxes-relay: no matching label at all - foreign
+          : {} // other-app-relay: no matching label at all - foreign
         const names = args.slice(1, -2)
         return { code: 0, stdout: names.map((name) => `/${name}|${JSON.stringify(labelsFor(name))}`).join('\n'), stderr: '' }
       }
@@ -391,12 +391,12 @@ describe('runOnce: deciding whom to sleep', () => {
     gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
     shell.run.mockImplementation(async (_cmd: string, args: string[]) => {
       if (args[0] === 'network') return { code: 0, stdout: 'p2-slug_default|com.docker.compose.project=p2-slug\n', stderr: '' }
-      if (args[0] === 'ps') return { code: 0, stdout: 'webboxes-relay|p2-slug_default\n', stderr: '' }
+      if (args[0] === 'ps') return { code: 0, stdout: 'other-app-relay|p2-slug_default\n', stderr: '' }
       if (args[0] === 'inspect') {
         // A genuinely foreign container (no compose/smbt label) whose OWN labels still carry a
         // pipe-bearing value - the line as a whole has more than one "|" in it.
         const labels = { 'traefik.http.routers.app.rule': 'Host(`a`) || Host(`b`)' }
-        return { code: 0, stdout: `/webboxes-relay|${JSON.stringify(labels)}`, stderr: '' }
+        return { code: 0, stdout: `/other-app-relay|${JSON.stringify(labels)}`, stderr: '' }
       }
       return { code: 0, stdout: '', stderr: '' }
     })
@@ -467,9 +467,10 @@ describe('runOnce: deciding whom to sleep', () => {
   // Found on the VM, not designed in: startOnce's own scheduled tick called runOnce() with no
   // options at all, so every real pass fell back to runOnce's own 180-minute default regardless of
   // the real schedule - a gateway restart (ordinary, not rare) then read as "unknown, restarted" for
-  // up to three hours, not the real interval's own ~20-30 minutes. 90 seconds of uptime is well
-  // under the wrong 180-minute default (would still read "restarted") and well over a real 1-minute
-  // interval (should read normally) - the two disagree, which is what pins the fix down.
+  // up to three hours, not the real interval's own ~20-30 minutes. 200 seconds of uptime is well
+  // under the wrong 180-minute default (would still read "restarted") and well clear of a real
+  // 1-minute interval's own margin (should read normally) - the two disagree, which is what pins
+  // the fix down.
   it('startOnce schedules the real pass with the real interval as its own window, not runOnce\'s 180-minute default meant for an ad-hoc call', async () => {
     vi.useFakeTimers()
     try {
@@ -477,7 +478,7 @@ describe('runOnce: deciding whom to sleep', () => {
       db.project.findMany.mockImplementation(async ({ where }: FindManyArgs) =>
         where.status === 'active' ? [candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })] : []
       )
-      gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 5, 90)) // 90s uptime - over a real 1-minute interval, under the old 180-minute default
+      gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 5, 200)) // 200s uptime - clear of a real 1-minute interval's margin, under the old 180-minute default
       pooler.poolerEnabled.mockResolvedValue(false) // isolate the gateway signal alone
       const { startOnce } = await import('@/lib/auto-sleep-runtime')
       const stop = startOnce()

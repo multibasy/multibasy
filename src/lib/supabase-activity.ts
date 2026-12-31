@@ -126,8 +126,8 @@ export interface ActivityVerdict<Counters> {
   nextCounters: Counters
 }
 
-/** A small buffer on the restart check below, for ordinary timing jitter between reading the
- * gateway's own uptime and taking `now` - not a safety margin against anything real. */
+/** When genuinely ambiguous, the restart check below prefers to call it a restart: one extra
+ * unknown pass costs nothing, a missed restart risks reading real use as if it never happened. */
 const GATEWAY_RESTART_MARGIN_SECONDS = 60
 
 /**
@@ -136,7 +136,8 @@ const GATEWAY_RESTART_MARGIN_SECONDS = 60
  * against the real time since this project was last read, not the configured interval, so a slow,
  * delayed or missed pass is judged against reality (a restart that happened sometime in a longer
  * real gap must not read as "no restart" just because the gap happened to be longer than the
- * setting).
+ * setting). A difference that proves use counts as used whatever else about the pass is unknown -
+ * unknown only ever replaces a *quiet* reading, never a used one.
  */
 export function diffGatewayActivity(
   previous: StoredGatewayCounters | null,
@@ -151,17 +152,23 @@ export function diffGatewayActivity(
   let firstReading = false
   let openNow = false
   let changed = false
+  let anyNonZero = false
 
   for (const service of GATEWAY_COUNTED_SERVICES) {
     // A service the project does not have is "not there," not "unknown" - see enabledGatewayServices.
     if (!enabledServices.has(service)) continue
     const entry = reading[service]
+    const before = previous?.requestTotal[service]
     if (!entry || entry.requestTotal === null) {
       missing = true
+      // Unreadable for one pass keeps its last known number rather than dropping it - a real
+      // difference seen once this service's own reading recovers must still be compared against
+      // real history, not treated as a brand new first reading.
+      if (before !== undefined) nextRequestTotal[service] = before
       continue
     }
     nextRequestTotal[service] = entry.requestTotal
-    const before = previous?.requestTotal[service]
+    if (entry.requestTotal > 0) anyNonZero = true
     // Undefined (not 0) either on this project's very first reading, or the first one after this
     // particular service was switched on later - both are "nothing yet to compare against" for
     // this service specifically, not a project-wide `previous === null` check.
@@ -170,17 +177,32 @@ export function diffGatewayActivity(
     if ((entry.requestsActive ?? 0) > 0) openNow = true
   }
 
+  if (uptimeSeconds === null) {
+    // The whole admin read failed - nothing fresh at all this pass, so keep whatever baseline
+    // already existed rather than overwrite it with an empty one: real traffic during the outage
+    // must still be seen once the read recovers, not treated as a brand new first reading.
+    return {
+      used: false,
+      unknown: true,
+      reason: 'the gateway\'s admin API could not be read',
+      nextCounters: previous ?? { requestTotal: {}, lastReadAt: now.toISOString() },
+    }
+  }
+
   // Whatever this pass actually read is good data regardless of the verdict below - stored with a
   // fresh lastReadAt either way, so a project is never stuck comparing against one old baseline
   // forever just because one pass in between came back unknown.
   const nextCounters: StoredGatewayCounters = { requestTotal: nextRequestTotal, lastReadAt: now.toISOString() }
 
-  if (uptimeSeconds === null) return { used: false, unknown: true, reason: 'the gateway\'s admin API could not be read', nextCounters }
-  if (missing) return { used: false, unknown: true, reason: 'a counter was missing from the gateway\'s own stats', nextCounters }
   const realElapsedSeconds = previous !== null ? (now.getTime() - new Date(previous.lastReadAt).getTime()) / 1000 : pollIntervalSeconds
-  if (uptimeSeconds + GATEWAY_RESTART_MARGIN_SECONDS < realElapsedSeconds) {
-    return { used: false, unknown: true, reason: 'the gateway restarted since the last pass', nextCounters }
+  if (uptimeSeconds < realElapsedSeconds + GATEWAY_RESTART_MARGIN_SECONDS) {
+    // A restart erases what happened before it, not what happened since: any counter already above
+    // zero, or a request genuinely still open, this soon after one is real evidence of use in that
+    // short window - discarding it just because the time *before* the restart is unknown would
+    // throw away proof the pass actually has.
+    return { used: anyNonZero || openNow, unknown: true, reason: 'the gateway restarted since the last pass', nextCounters }
   }
+  if (missing) return { used: changed || openNow, unknown: true, reason: 'a counter was missing from the gateway\'s own stats', nextCounters }
   if (firstReading) return { used: false, unknown: true, reason: 'first reading: nothing yet to compare against', nextCounters }
   return { used: changed || openNow, unknown: false, reason: null, nextCounters }
 }
@@ -287,11 +309,17 @@ export interface StoredSupavisorCounters {
  */
 const SUPAVISOR_SAFE_ELAPSED_SECONDS = 25 * 60
 
+/** Same reasoning as the gateway's own restart margin: when genuinely ambiguous, call it a
+ * restart - one extra unknown pass costs nothing, a missed one risks losing real evidence. */
+const SUPAVISOR_RESTART_MARGIN_SECONDS = 60
+
 /**
  * `reachable`/`recognized`: whether the pooler's own global `/metrics` call worked this pass, and
  * whether supavisorMetricsRecognized() still recognizes its shape - either failing is its own
  * unknown reason, checked before `reading.queries` is trusted. `now` is compared only against
- * `previous.lastReadAt`, never a configured interval (see SUPAVISOR_SAFE_ELAPSED_SECONDS).
+ * `previous.lastReadAt`, never a configured interval (see SUPAVISOR_SAFE_ELAPSED_SECONDS). A
+ * difference that proves use counts as used whatever else about the pass is unknown - unknown only
+ * ever replaces a *quiet* reading, never a used one.
  */
 export function diffSupavisorActivity(
   previous: StoredSupavisorCounters | null,
@@ -325,17 +353,24 @@ export function diffSupavisorActivity(
     networkBytes: reading.queries === null ? 0 : (reading.networkBytes ?? 0),
     lastReadAt: now.toISOString(),
   }
+  const openNow = (reading.connectedClients ?? 0) > 0
 
-  if (uptimeSeconds < pollIntervalSeconds) {
-    return { used: false, unknown: true, reason: 'the pooler restarted since the last pass', nextCounters }
+  // Judged against the real gap since this project was last read, not the configured interval -
+  // same reasoning, and the same corrected margin direction, as the gateway's own check above.
+  const realElapsedSeconds = previous !== null ? (now.getTime() - new Date(previous.lastReadAt).getTime()) / 1000 : pollIntervalSeconds
+  if (uptimeSeconds < realElapsedSeconds + SUPAVISOR_RESTART_MARGIN_SECONDS) {
+    // A restart erases what happened before it, not since - any query already counted, or a client
+    // already connected, this soon after one is real evidence of use in that short window.
+    const usedSinceRestart = (reading.queries ?? 0) > 0 || openNow
+    return { used: usedSinceRestart, unknown: true, reason: 'the pooler restarted since the last pass', nextCounters }
   }
   if (previous !== null) {
     const elapsedSeconds = (now.getTime() - new Date(previous.lastReadAt).getTime()) / 1000
     if (elapsedSeconds > SUPAVISOR_SAFE_ELAPSED_SECONDS) {
-      // Too long since this project's own pooler reading was last trustworthy: a quiet reading now
-      // could mean "never used since" just as easily as "used, then swept before we checked again" -
-      // this stays unknown either way, never read as a confirmed zero on the strength of a gap this
-      // stale, and never slept on it.
+      // Too long to trust a *quiet* reading specifically - a real difference, or a client connected
+      // right now, is still unambiguous evidence of use regardless of how long the gap was.
+      const changedDespiteStale = reading.queries !== null && (previous.queries !== nextCounters.queries || previous.networkBytes !== nextCounters.networkBytes)
+      if (changedDespiteStale || openNow) return { used: true, unknown: false, reason: null, nextCounters }
       return { used: false, unknown: true, reason: 'too long since Supavisor was last read successfully to trust a quiet reading', nextCounters }
     }
   }
@@ -351,7 +386,6 @@ export function diffSupavisorActivity(
     return { used: false, unknown: true, reason: 'first reading: nothing yet to compare against', nextCounters }
   }
   const changed = previous.queries !== nextCounters.queries || previous.networkBytes !== nextCounters.networkBytes
-  const openNow = (reading.connectedClients ?? 0) > 0
   return { used: changed || openNow, unknown: false, reason: null, nextCounters }
 }
 
@@ -360,9 +394,10 @@ export function diffSupavisorActivity(
 // -----------------------------------------------------------------------------------------------
 
 /**
- * A real case, not a hypothetical one (specs/018): webboxes.ai attaches a small relay container to
- * a project's network and connects it straight to `<project>-db`, past the gateway and past the
- * pooler, so neither of the two sources above ever sees it. Such a project is in use, also while
+ * A real case, not a hypothetical one (specs/018): another app on the same server attaches a small
+ * relay container to a project's network and connects it straight to `<project>-db`, past the
+ * gateway and past the pooler, so neither of the two sources above ever sees it. Such a project is
+ * in use, also while
  * that relay is itself stopped - `docker ps -a`, never `docker network inspect`, which lists only
  * the running ones. Decided by label, never by name: `com.docker.compose.project=<slug>` is the
  * project's own stack, any `smbt.*` label is the platform's own (the pooler's relay, the shared

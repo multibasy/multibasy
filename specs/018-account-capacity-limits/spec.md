@@ -257,20 +257,54 @@ polls can already push a reset counter back above the last-seen value before the
 "current < stored means a reset" is not reliable on its own. Rule: persist the last-seen value per
 project; treat *any* change since the last pass, up or down, as activity (bump `lastActiveAt`) -
 only an exact match across a whole pass is trusted as "nothing happened." Also read `server.uptime`
-each pass: shorter than the poll interval means Envoy restarted since the last read, and that pass
-is marked unknown regardless of what the counters show. On an unknown pass, still store whatever
-the counters currently read, so the next pass's comparison is against something real; never move
-`lastActiveAt` on an unknown pass.
+each pass: shorter than the real elapsed time since this project's own last successful read (never
+the configured interval - a slow or missed pass must not forgive a restart that genuinely happened
+in a longer-than-usual gap) means Envoy restarted since the last read, and that pass is marked
+unknown regardless of what the counters show.
+
+**Evidence of use is never thrown away just because something else about the same pass is
+unknown.** The general rule, found missing on the coordinator's review of the first cut of this
+code: a difference that proves use counts as used, whatever else about the pass is unknown -
+"unknown" only ever replaces what would otherwise be a *quiet* reading, never a used one. Four
+places this mattered in practice:
+- A restart is still marked unknown (the counters before it are gone, so the full picture is
+  genuinely incomplete) - but any counter already above 0, or a connection already open, since that
+  restart is real use that happened after it, not before it, and is reported as used all the same.
+  Reading it as "unknown, nothing used" the way an earlier cut of this code did would have
+  discarded a real request simply for landing moments after a redeploy.
+- A single enabled service the gateway could not read for one pass keeps its own last known number
+  (not dropped to empty) while the services that *were* read still update normally - and if one of
+  those still-readable services shows a real change, the pass reads as used even though the one
+  unreadable service stays its own kind of unknown.
+- The gateway's admin API failing to answer at all now keeps the previous baseline completely
+  untouched, rather than replacing it with an empty one - an earlier cut of this code did the
+  latter, which would have silently thrown away a real baseline and let traffic during the outage
+  go unnoticed forever after. (This also fixed a bug of the same shape in an existing unit test,
+  below.)
+- The pooler's own 25-minute too-stale-to-trust guard (below) is itself an "unknown" branch for the
+  same reason - but if the tenant's own counters moved anyway, or a client is connected right now,
+  that is used, not unknown, regardless of how long the gap was.
+On an unknown pass that is not itself overridden by one of the cases above, still store whatever the
+counters currently read, so the next pass's comparison is against something real; only move
+`lastActiveAt` when the pass itself read as used.
+
+**The restart margin's sign.** `GATEWAY_RESTART_MARGIN_SECONDS`/`SUPAVISOR_RESTART_MARGIN_SECONDS`
+(both 60s) bias toward calling a borderline case a restart, not away from it:
+`uptimeSeconds < realElapsedSeconds + MARGIN`, not `uptimeSeconds + MARGIN < realElapsedSeconds`.
+An earlier cut of this code had the sign the other way round, which forgives a restart that happened
+in the first minute after the last reading - exactly the minute most likely to hold real use the old
+code would then have missed entirely. One extra unknown pass costs nothing; a missed restart risks
+reading real use as if it never happened.
 
 **Direct Postgres access.** A client using the connection string never passes Envoy at all - a
 published port, or (the shared infrastructure's own expected path) a foreign container attached to
 the project's Docker network. auto-sleep must never sleep a project a working app is actually using
 this way, and `pg_stat_activity` cannot tell that apart from the stack's own sessions, so query
 activity inside Postgres is never the signal.
-- A foreign container on the project's network: a real case, not a hypothetical one - webboxes.ai
-  attaches a small relay container to a project's network and connects it straight to
-  `<project>-db`, past the gateway and past the pooler, so neither of the two signals above ever
-  sees it; such a project counts as in use, also while that relay is itself stopped. Look at every
+- A foreign container on the project's network: a real case, not a hypothetical one - another app
+  on the same server attaches a small relay container to a project's network and connects it
+  straight to `<project>-db`, past the gateway and past the pooler, so neither of the two signals
+  above ever sees it; such a project counts as in use, also while that relay is itself stopped. Look at every
   network the project has (0.5.0 adds `<slug>_private` beside `<slug>_default` - a fixed name
   misses it after that), with `docker ps -a`, never `docker network inspect`, which lists only the
   running ones - confirmed again in the VM with a real stopped container, absent from
@@ -341,9 +375,14 @@ activity inside Postgres is never the signal.
     2. If it answers but does not declare `supavisor_tenants_active` at all, the catalog this code
        expects is missing or renamed: unknown for every candidate, "no longer look like what this
        reads" - never silently misread as quiet.
-    3. The pooler's own uptime, read from this same dump, shorter than the pass interval: the real
-       restart signal, the same shape as the gateway's own uptime check - unknown, "the pooler
-       restarted since the last pass." Read this way, not inferred from a vanished line (the bug
+    3. The pooler's own uptime, read from this same dump, shorter than the real elapsed time since
+       *this* project's own last successful pooler read (never the configured interval alone, the
+       same correction the gateway's own check got - a pass running late, against a longer real
+       gap than the setting implies, must still catch a restart that happened somewhere in it): the
+       real restart signal, the same shape as the gateway's own uptime check - unknown, "the pooler
+       restarted since the last pass," though any queries already counted, or network bytes moved,
+       or a client already connected since that restart still read as used (see "Evidence of use is
+       never thrown away," above). Read this way, not inferred from a vanished line (the bug
        above), because an ordinary quiet tenant and a real restart cannot otherwise be told apart.
     4. Per project, not per the installation's setting: if more than 25 minutes (5 minutes under the
        real ~30-minute minimum above) have really passed since *this* project's own pooler reading
@@ -512,6 +551,23 @@ claim.
   joined per candidate (grows without bound, would eventually be refused by the admin API at enough
   projects) into one fixed pattern for every project at once, matched the same way the pooler's
   global dump already is.
+- A sixth round, from the coordinator's own read of the fifth round's fix: evidence of use was
+  still being thrown away on several of the very unknown passes the fifth round introduced - see
+  "Evidence of use is never thrown away," in the design section above, for the four cases this
+  covers and the reasoning behind each. Besides that general fix, two more, both pinned down with a
+  test that fails first: (1) `diffSupavisorActivity`'s own restart check still compared the
+  pooler's uptime against the *configured* interval, the exact bug the fifth round had already
+  fixed on the gateway's side alone - now uses the real elapsed time since this project's own last
+  read, the same as the gateway. (2) The restart margin on both sides had its sign backwards
+  (`uptime + margin < elapsed`, forgiving a restart in the margin's own first minute) - flipped to
+  `uptime < elapsed + margin`, so a genuinely ambiguous case now reads as a restart rather than as
+  "nothing happened." Also, while fixing this round's own points: the existing unit test asserting
+  an unreadable gateway "still stores whatever it saw" was itself pinning the bug in point (3) of
+  the evidence rule above - rewritten to assert the corrected behavior (the old baseline, kept
+  untouched) instead. About 11,900 lines of raw, unedited dumps across `tests/fixtures/supavisor/`
+  were cut down to the lines each test actually reads plus a few real neighbouring lines (down to
+  124 lines total) - the "real raw captures" tests above still run the same real, unedited bytes
+  through the real parsers, just a shorter real excerpt of them, not a hand-shaped stand-in.
 
 - Untouched project, first look after 10 minutes: all counters 0, first reading, unknown - as
   expected, and indistinguishable from "reading the wrong clusters entirely", which is why the
@@ -599,6 +655,50 @@ claim.
   separately) that a server-rendered load and a real browser tab are equivalent here;
   `upstream_rq_total` for every one of hourproof's clusters read identical before and after the
   five minutes.
+- **The two-user / two-port case, measured for real (requested by the coordinator's own review -
+  the spec had this only as a reason, never as a result).** One project (`hourproof`), two real
+  database roles each sending one real query through a different port: `postgres` via
+  `postgres.hourproof-1798735436996`, `sslmode=require`, through 16543 (transaction mode, port
+  6543 inside the VM); `authenticator` via `authenticator.hourproof-1798735436996`, same mode,
+  through 15432 (session mode, port 5432). The real global dump taken right after shows two
+  separate lines for the same tenant, one per user/mode pair - this is `findTenantMetric`'s own
+  reason for summing rather than taking the first line it finds:
+  ```
+  supavisor_client_queries_count{...,mode="transaction",...,tenant="hourproof-1798735436996",...,user="postgres"} 1
+  supavisor_client_queries_count{...,mode="session",...,tenant="hourproof-1798735436996",...,user="authenticator"} 1
+  supavisor_client_network_recv{...,mode="transaction",...,tenant="hourproof-1798735436996",...,user="postgres"} 785
+  supavisor_client_network_recv{...,mode="session",...,tenant="hourproof-1798735436996",...,user="authenticator"} 790
+  ```
+  Run through the real `parsePrometheusMetrics`/`findTenantMetric` functions against this exact
+  dump, not just added by hand: `findTenantMetric(stats, 'supavisor_client_queries_count',
+  'hourproof-1798735436996')` → **2**; `findTenantMetric(stats, 'supavisor_client_network_recv',
+  'hourproof-1798735436996')` → **1575** - the real sum of both real lines, confirming the fix from
+  the fifth round above against real multi-line output, not only its own unit tests.
+- **A restart with one real request right after it, measured for real (requested by the
+  coordinator's own review, point A).** `smbt-shared-gateway` and `smbt-pooler` restarted together;
+  one real `rest` request sent through the gateway and one real query sent through the pooler, both
+  landing 4 seconds after the restart. Read back immediately after: the gateway's own
+  `server.uptime` was 25s, `cluster.hourproof-1798735436996-rest.upstream_rq_total` was **1** (the
+  one real post-restart request, a fresh counter that would have been invisible at 0 under the
+  pre-fix code); the pooler's own uptime was 6.883s,
+  `supavisor_client_queries_count{tenant="hourproof-1798735436996",...}` was **1** (the one real
+  post-restart query). Both real readings, run through the real `diffGatewayActivity`/
+  `diffSupavisorActivity` against a representative `previous` (a quiet baseline from ten minutes
+  before the restart, the shape a real prior pass would have stored): both verdicts came back
+  `unknown: true` (correctly still flagging the restart - what came before it is genuinely lost) and
+  **`used: true`** (correctly not losing the real request and query that happened after it) -
+  confirming the fix is not only consistent with the gateway/pooler's real post-restart behavior in
+  the abstract, but reads this exact real scenario the way the design intends.
+
+**Step 2 design note (write this down now, do not build it yet - the coordinator's own direction):**
+the time a project has gone without use is not measured from the last pass alone - it counts from
+the *later* of the last pass that read used and the last pass that read unknown. A project is only
+a candidate to sleep once the full run of days required has passed with every single pass in that
+run reading quiet - one unknown pass anywhere in the run resets the clock, the same way one used
+pass would. This is the reason "unknown" must stay rare and short: a design where an occasional
+unknown pass is cheap to absorb would let real use hide behind it; a design where unknown passes are
+rare (this section's whole point) makes that an acceptable price instead of a loophole. Step 2 is
+its own, later change - nothing above puts a Supabase project to sleep yet.
 
 **Step 2 VM proof (not started - actual sleeping is not built yet):** quiet project sleeps; one
 REST call keeps it up; an open WebSocket past the window keeps it up; a direct `psql` client keeps
