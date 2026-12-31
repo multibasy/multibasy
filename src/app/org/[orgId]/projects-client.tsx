@@ -26,7 +26,12 @@ function statusLabel(status: string) {
   if (status === 'missing') return 'Containers missing'
   if (status === 'down') return 'Not running'
   if (status === 'degraded') return 'Degraded'
-  if (status === 'sleeping') return 'Asleep'
+  // RESTING (specs/018): an active database whose container the proxy's own idle reap stopped
+  // for now. It still holds its account slot and wakes on the next request; "Asleep" alone would
+  // read as off, so it says it is still active.
+  if (status === 'sleeping') return 'Active, resting'
+  // ASLEEP (specs/018): gave its slot back; only a panel-mediated wake can bring it up again.
+  if (status === 'asleep') return 'Asleep'
   if (status === 'active') return 'Active'
   return status
 }

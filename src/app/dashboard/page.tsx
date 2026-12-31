@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { apiUrlFor } from '@/lib/project-endpoints'
 import ServerMetricsCards from '@/components/dashboard/ServerMetricsCard'
+import { isDormantOnPurpose } from '@/lib/project-status'
 
 interface Project {
   id: string
@@ -285,7 +286,7 @@ export default function DashboardPage() {
                       <div className="flex justify-between items-start">
                         <CardTitle className="text-lg text-white">{project.name}</CardTitle>
                         <div className={`px-2.5 py-1 rounded-full text-xs font-medium ${project.status === 'active' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' :
-                          project.status === 'paused' ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' :
+                          isDormantOnPurpose(project.status) ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' :
                             'bg-slate-500/20 text-slate-400 border border-slate-500/30'
                           }`}>
                           {project.status}

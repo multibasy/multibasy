@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 
 import { prisma } from './db'
 import { tenantContainerName } from './gateway'
+import { isDormantOnPurpose } from './project-status'
 
 const execAsync = promisify(exec)
 
@@ -131,7 +132,7 @@ export function percentFrom(stages: ProgressStage[]): number {
 export function blockReasonFor(stages: ProgressStage[], status: string): string | null {
   const first = stages.find((s) => !s.done)
   if (!first) return null
-  if (status === 'paused') return 'The project is paused — resume it first.'
+  if (isDormantOnPurpose(status)) return 'The project is paused — resume it first.'
   switch (first.key) {
     case 'containers':
       return 'The project has no containers yet — deploy it first.'

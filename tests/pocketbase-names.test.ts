@@ -21,9 +21,18 @@ describe('PocketBase names and files', () => {
     const row = (slug: string, status: string, idleMinutes: number | null) => ({ slug, status, idleMinutes, domain: null, host: `${slug}.localhost` })
     const file = JSON.parse(routesFile([row('a', 'active', null), row('b', 'paused', 0), row('c', 'active', 5)], 's', new Set(['c'])))
     expect(file.projects).toEqual([
-      { container: 'a-pb', hosts: ['a.localhost'], paused: false },
-      { container: 'b-pb', hosts: ['b.localhost'], idleMinutes: 0, paused: true },
-      { container: 'c-pb', hosts: ['c.localhost'], idleMinutes: 5, paused: true },
+      { container: 'a-pb', hosts: ['a.localhost'], paused: false, asleep: false },
+      { container: 'b-pb', hosts: ['b.localhost'], idleMinutes: 0, paused: true, asleep: false },
+      { container: 'c-pb', hosts: ['c.localhost'], idleMinutes: 5, paused: true, asleep: false },
+    ])
+  })
+
+  it('an asleep project is its own flag, never paused too, and held always wins (a restore in progress)', () => {
+    const row = (slug: string, status: string) => ({ slug, status, idleMinutes: null, domain: null, host: `${slug}.localhost` })
+    const file = JSON.parse(routesFile([row('d', 'asleep'), row('e', 'asleep')], 's', new Set(['e'])))
+    expect(file.projects).toEqual([
+      { container: 'd-pb', hosts: ['d.localhost'], paused: false, asleep: true },
+      { container: 'e-pb', hosts: ['e.localhost'], paused: true, asleep: false },
     ])
   })
 

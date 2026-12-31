@@ -5,6 +5,7 @@ import { ProjectDomain } from '@/components/project-domain'
 import { AddressNotice, useProjectAddress } from '@/components/project-address'
 import { DeployNotice, useDeployment } from '@/components/deploy-progress'
 import { ProjectSleep } from '@/components/project-sleep'
+import { isDormantOnPurpose } from '@/lib/project-status'
 import type { Capability, Detail } from '@/lib/engines/types'
 import { RequestActivityChart } from '@/components/request-activity'
 import type { RequestActivity } from '@/lib/project-requests'
@@ -766,7 +767,7 @@ export function ProjectClient({
               <Settings className="h-4 w-4" /> Configure
             </Link>
           )}
-          {can('project:deploy') && project.status !== 'paused' && (
+          {can('project:deploy') && !isDormantOnPurpose(project.status) && (
             <button
               onClick={() => void pause()}
               disabled={busy === 'pause'}
@@ -777,7 +778,7 @@ export function ProjectClient({
               Pause
             </button>
           )}
-          {can('project:deploy') && project.status === 'paused' && (
+          {can('project:deploy') && isDormantOnPurpose(project.status) && (
             <button
               onClick={() => void resume()}
               disabled={busy === 'resume'}

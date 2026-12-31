@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
-  project: { count: vi.fn(), update: vi.fn() },
+  project: { count: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
   panelSettings: { findMany: vi.fn(), upsert: vi.fn() },
 }))
 vi.mock('@/lib/db', () => ({ prisma: db }))
@@ -16,6 +16,7 @@ import {
   withinTotalLimit,
   previewActiveSlot,
   claimActiveSlot,
+  transferProjectOwner,
   DEFAULT_ACCOUNT_ACTIVE_LIMIT,
   DEFAULT_ACCOUNT_TOTAL_LIMIT,
 } from '@/lib/account-capacity'
@@ -107,7 +108,7 @@ describe('account database limits', () => {
       })
       const result = await claimActiveSlot('limited-1', 'p-3')
       expect(result.ok).toBe(false)
-      expect(seenStatus).toEqual({ notIn: ['paused', 'stopped', 'failed'] })
+      expect(seenStatus).toEqual({ notIn: ['paused', 'stopped', 'failed', 'asleep'] })
     })
 
     it('allows a database under the limit, and claims it by writing provisioning', async () => {
@@ -160,6 +161,55 @@ describe('account database limits', () => {
       db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
       db.project.count.mockResolvedValue(0)
       await expect(claimActiveSlot('limited-1', 'p-1')).resolves.toEqual({ ok: true })
+    })
+  })
+
+  describe('transferProjectOwner (organization ownership transfer, specs/018)', () => {
+    it('an unlimited new owner always just moves the project, status untouched', async () => {
+      db.project.findUniqueOrThrow.mockResolvedValue({ status: 'active' })
+      db.user.findUnique.mockResolvedValue({ projectLimit: null })
+      await transferProjectOwner('p-1', 'new-owner')
+      expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { ownerId: 'new-owner' } })
+      expect(db.project.count).not.toHaveBeenCalled()
+    })
+
+    it('a project that was already dormant just moves, never gains an active-limit check', async () => {
+      db.project.findUniqueOrThrow.mockResolvedValue({ status: 'paused' })
+      db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
+      await transferProjectOwner('p-1', 'new-owner')
+      expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { ownerId: 'new-owner' } })
+      expect(db.project.count).not.toHaveBeenCalled()
+    })
+
+    it('an active project moves and stays active when the new owner has room', async () => {
+      db.project.findUniqueOrThrow.mockResolvedValue({ status: 'active' })
+      db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
+      db.project.count.mockResolvedValue(0)
+      await transferProjectOwner('p-1', 'new-owner')
+      expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { ownerId: 'new-owner' } })
+    })
+
+    it('an active project moves but lands asleep when the new owner has no room — never refused', async () => {
+      db.project.findUniqueOrThrow.mockResolvedValue({ status: 'active' })
+      db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
+      db.project.count.mockResolvedValue(2) // already at the new owner's limit
+      expect(await transferProjectOwner('p-1', 'new-owner')).toEqual({ wentDormant: true })
+      expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { ownerId: 'new-owner', status: 'asleep' } })
+    })
+
+    it('reports wentDormant: false when there was room, so the caller never stops a running container', async () => {
+      db.project.findUniqueOrThrow.mockResolvedValue({ status: 'active' })
+      db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
+      db.project.count.mockResolvedValue(0)
+      expect(await transferProjectOwner('p-1', 'new-owner')).toEqual({ wentDormant: false })
+    })
+
+    it('dormantStatus: null (an engine with no wake-on-request, e.g. Supabase) moves ownership but writes no status — the caller\'s own stop decides it', async () => {
+      db.project.findUniqueOrThrow.mockResolvedValue({ status: 'active' })
+      db.user.findUnique.mockResolvedValue({ projectLimit: 2 })
+      db.project.count.mockResolvedValue(2)
+      expect(await transferProjectOwner('p-1', 'new-owner', null)).toEqual({ wentDormant: true })
+      expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { ownerId: 'new-owner' } })
     })
   })
 })
