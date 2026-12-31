@@ -220,10 +220,12 @@ published port, or (the shared infrastructure's own expected path) a foreign con
 the project's Docker network. auto-sleep must never sleep a project a working app is actually using
 this way, and `pg_stat_activity` cannot tell that apart from the stack's own sessions, so query
 activity inside Postgres is never the signal.
-- A foreign container on the project's network: `docker network inspect <slug>_default`, diffed
-  against the project's own known service container names. Attaching is a deliberate, persistent
-  setup action, not a thing that comes and goes in seconds, so a point-in-time check each pass is
-  enough here.
+- A foreign container on the project's network: `docker ps -a --filter network=<slug>_default`,
+  not `docker network inspect`, which lists only the running ones - a webboxes.ai box that sleeps
+  for ten days (a foreign container stopped, not removed) must not find its database gone when it
+  wakes. Diffed against the project's own known service container names. Attaching is a
+  deliberate, persistent setup action, not a thing that comes and goes in seconds, so a
+  point-in-time check each pass is enough here, running or not.
 - A client on the connection string itself: Supavisor (the shared pooler) exposes
   `GET /metrics/:external_id`, Prometheus-format, Bearer-authenticated with a JWT signed by
   `METRICS_JWT_SECRET` (separate from the admin API's own `API_JWT_SECRET` already used in
@@ -233,7 +235,15 @@ activity inside Postgres is never the signal.
   client that connects, runs a query and disconnects entirely between two passes. The cumulative
   counters (query count, network bytes) do not miss that: read them with the same "any change is
   activity" rule as the gateway counters above, so a connection that closed before the next poll
-  still shows up as a bump the next time it is read.
+  still shows up as a bump the next time it is read. Not yet verified: that these counters stay
+  per tenant, and that they survive the pooler's own restart - treat a pooler restart the same as
+  the gateway's (an unknown pass via its own `server.uptime`-equivalent, if Supavisor has one, or
+  the same any-change rule otherwise), and the VM proof must show that the platform's own sessions
+  (pooler administration, backups, migrations) do not themselves move these counters - otherwise a
+  project could never be read as quiet at all.
+- A published port that bypasses Supavisor entirely, if a project has one: this design has no
+  answer for counting it. When in doubt, exclude - such a project is left out of auto-sleep
+  candidacy altogether until that is built, not sometimes misread as idle.
 - When in doubt, exclude: if either signal cannot be read for a project, that project's activity is
   unknown for the pass, same as every other unreadable source in this feature.
 
@@ -245,6 +255,16 @@ a wake at the gateway either, since it never reaches the gateway - this is exact
 still reachable that way must never be slept in the first place, not a case to design a wake path
 for. What a client sees while a Supabase project is down, and how long a resume actually takes, are
 to be measured in the VM proof below, not guessed here.
+
+Because there is no self-wake, PocketBase's own 2-day default is too short for this engine - it
+would put a database down for however long until somebody happens to notice, with no request of
+theirs ever bringing it back. Supabase gets its own setting, separate from PocketBase's
+(`autoSleepDays` on the registration settings page, specs/018 above), default **7 days**. Two days
+before the deadline, a mail goes to the owner naming the date it will sleep and how to keep it
+awake (the "sleep when idle" style switch, or simply using it again). The project is only put to
+sleep once that warning mail was handed over without an error; if it could not be sent, the pass
+leaves the project alone and tries sending it again on the next one - the owner is never caught by
+a deadline they were never actually told about.
 
 **VM proof, once this is implemented:** quiet project sleeps; one REST call keeps it up; an open
 WebSocket past the window keeps it up; a direct `psql` client keeps it up; a foreign container
