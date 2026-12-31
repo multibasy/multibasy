@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { ensureFunctionsEnvFile, ensureFunctionsReadOnly, ensureStudioAiEnv, namespaceContainerNames } from './compose'
 import { getCoreBasePath } from './paths'
+import { separateServices } from './private-network'
 import { withResourceLimits } from './resource-limits'
 import { PER_PROJECT_OPTIONAL, parseCompose, slimProjectCompose, type OptionalService } from './slim-compose'
 import { RETAINED_SHARED_SERVICES } from './tenant-provisioning'
@@ -118,7 +119,7 @@ export async function ensureOptionalServicesInCompose(options: {
   if (added.length > 0) {
     await fs.writeFile(`${composeFile}.bak-${Date.now()}`, current)
     // Only the new ones: a changed block would recreate a running container, the database included.
-    await fs.writeFile(composeFile, withResourceLimits(compose, added))
+    await fs.writeFile(composeFile, separateServices(withResourceLimits(compose, added)))
   }
   return added
 }
