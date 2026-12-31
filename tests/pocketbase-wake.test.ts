@@ -155,6 +155,21 @@ describe('decideWake', () => {
     expect(engineModule.syncRoutes).toHaveBeenCalledTimes(2) // once for the sleep, once for giving it back
   })
 
+  it('the start throws but the container actually came up: the sibling stays asleep, not one slot too many', async () => {
+    db.project.findUnique
+      .mockResolvedValueOnce(project()) // the asked-for project, at the top of decideWake
+      .mockResolvedValueOnce({ status: 'active' }) // re-checked after the throw: it landed anyway
+    capacity.previewActiveSlot.mockResolvedValue({ ok: false, status: 403, error: 'no slot' })
+    db.project.findMany.mockResolvedValue([{ id: 'sib-older', slug: 'older-slug', idleMinutes: null }])
+    docker.containerState.mockResolvedValue({ running: false, oomKilled: false })
+    db.project.updateMany.mockResolvedValue({ count: 1 })
+    engineModule.pocketbaseEngine.start.mockRejectedValue(new Error('a later step failed, but it is up'))
+
+    expect(await decideWake('p1-slug')).toEqual({ ok: false })
+    expect(db.project.updateMany).toHaveBeenCalledTimes(1) // only the sleep - never given back
+    expect(db.project.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'active' } }))
+  })
+
   it('another call already claimed this exact sibling: this attempt fails rather than steal it twice', async () => {
     db.project.findUnique.mockResolvedValue(project())
     capacity.previewActiveSlot.mockResolvedValue({ ok: false, status: 403, error: 'no slot' })
