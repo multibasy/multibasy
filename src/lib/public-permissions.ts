@@ -119,8 +119,6 @@ $smbt$;`
 /** To run after the dump's own statements, in their transaction. */
 export function publicPermissionsSql(saved: PublicPermissions): string {
   return [
-    // The dump's script leaves the search path empty.
-    'set search_path = pg_catalog, pg_temp;',
     'create temporary table smbt_saved (j jsonb) on commit drop;',
     `insert into smbt_saved values ('${JSON.stringify(saved).replace(/'/g, "''")}');`,
     APPLY,

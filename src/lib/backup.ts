@@ -11,7 +11,8 @@ import { PINNED_SEARCH_PATH } from './pinned-search-path'
 import { receiveDump, parseSha256, isGzipArchive } from './backup-upload'
 import { filterRestoreList, listingHasEndUsers, listingHasStorageObjects } from './backup-restore-list'
 import { publicPermissionsSql } from './public-permissions'
-import { guardTableDrops } from './restore-script'
+import { freeDiskGb, readCapacityFloors } from './server-capacity'
+import { restoreInOneTransaction, RestoreFailed } from './restore-script'
 import { CAPTURE_QUERY, manifestPath, readManifest, rolesSql, tenantSql, writeManifest, type OwnObjects } from './own-schemas'
 
 /**
@@ -691,12 +692,6 @@ export async function restoreDatabaseBackup(
   const inContainer = '/tmp/smbt-restore.dump'
   const listInContainer = '/tmp/smbt-restore.list'
   const hostList = `${backup.filePath}.restore.list`
-  const hostBefore = `${backup.filePath}.restore.before.sql`
-  const hostAfter = `${backup.filePath}.restore.after.sql`
-  const hostScript = `${backup.filePath}.restore.sql`
-  const beforeInContainer = '/tmp/smbt-restore-before.sql'
-  const scriptInContainer = '/tmp/smbt-restore.sql'
-  const afterInContainer = '/tmp/smbt-restore-after.sql'
 
   const cp = await run('docker', ['cp', backup.filePath, `${container}:${inContainer}`])
   if (cp.code !== 0) throw new Error(`Could not hand the backup to ${target.slug}: ${cp.stderr.slice(-300)}`)
@@ -723,17 +718,9 @@ export async function restoreDatabaseBackup(
 
     // The backup's end users and bucket rows replace whoever is there now; loading them next to existing
     // rows would collide on id. CASCADE also clears sessions/tokens, which belonged to those users.
-    const wipes: [string, string][] = []
-    if (listingHasEndUsers(listing.stdout)) wipes.push(['end users', 'TRUNCATE auth.users, auth.identities CASCADE'])
-    if (listingHasStorageObjects(listing.stdout)) wipes.push(['storage rows', 'TRUNCATE storage.buckets, storage.objects CASCADE'])
-    // With saved permissions everything below is one transaction, so nothing is ever seen without them.
-    const saved = own?.public
-    if (!saved) {
-      for (const [what, statement] of wipes) {
-        const wipe = await run('docker', ['exec', container, 'psql', '-U', 'postgres', '-d', database, '-v', 'ON_ERROR_STOP=1', '-c', statement])
-        if (wipe.code !== 0) throw new Error(`Could not clear the ${what} of ${target.slug}: ${wipe.stderr.slice(-300)}`)
-      }
-    }
+    const wipes: string[] = []
+    if (listingHasEndUsers(listing.stdout)) wipes.push('TRUNCATE auth.users, auth.identities CASCADE')
+    if (listingHasStorageObjects(listing.stdout)) wipes.push('TRUNCATE storage.buckets, storage.objects CASCADE')
 
     // As `postgres`, which is what the SQL editor runs as and not a superuser: a dump may be an upload,
     // and a superuser would let it run programs in the database's container. Tables an older Studio
@@ -750,62 +737,36 @@ export async function restoreDatabaseBackup(
         throw new Error(`Could not create the roles of ${backup.fileName} in ${target.slug}: ${error.message}`)
       })
     }
-    const statements = own?.statements.map((st) => `${st};`).join('\n') ?? ''
-    if (saved) {
-      await fs.writeFile(hostBefore, wipes.map(([, statement]) => `${statement};`).join('\n'), { mode: 0o600 })
-      await fs.writeFile(hostAfter, `${statements}\n${publicPermissionsSql(saved)}\n`, { mode: 0o600 })
-      for (const [from, to] of [[hostBefore, beforeInContainer], [hostAfter, afterInContainer]]) {
-        const copied = await run('docker', ['cp', from, `${container}:${to}`])
-        if (copied.code !== 0) throw new Error(`Could not hand the restore plan to ${target.slug}: ${copied.stderr.slice(-300)}`)
-      }
-      // The whole script first: a pg_restore that stops half way must not leave something to commit.
-      const script = await run('docker', [
-        'exec', container, 'pg_restore', '--no-owner', '--no-acl', '--clean', '--if-exists',
-        '-L', listInContainer, '-f', scriptInContainer, inContainer,
-      ])
-      if (script.code !== 0) throw new Error(`pg_restore failed for ${target.slug}: ${script.stderr.slice(-600)}`)
-      // psql knows commands of its own, one of which starts programs. pg_restore fences its script against
-      // them with \restrict, and the script runs as nobody, without the container's secrets.
-      const out = await run('docker', ['cp', `${container}:${scriptInContainer}`, hostScript])
-      if (out.code !== 0) throw new Error(`Could not prepare the restore of ${target.slug}: ${out.stderr.slice(-300)}`)
-      await fs.chmod(hostScript, 0o600)
-      await fs.writeFile(hostScript, guardTableDrops(await fs.readFile(hostScript, 'utf8')))
-      const back = await run('docker', ['cp', hostScript, `${container}:${scriptInContainer}`])
-      if (back.code !== 0) throw new Error(`Could not prepare the restore of ${target.slug}: ${back.stderr.slice(-300)}`)
-      // Whatever modes this process writes with, nobody has to read them.
-      const readable = await run('docker', ['exec', container, 'chmod', '644', beforeInContainer, scriptInContainer, afterInContainer])
-      if (readable.code !== 0) throw new Error(`Could not prepare the restore of ${target.slug}: ${readable.stderr.slice(-300)}`)
-      const first = await run('docker', ['exec', container, 'grep', '-m1', '-v', '-E', '^(--|$)', scriptInContainer])
-      if (!first.stdout.startsWith('\\restrict ')) {
-        throw new Error(`This database image writes restore scripts without \\restrict: update ${target.slug}. Nothing was changed.`)
-      }
-      const restore = await run('docker', [
-        'exec', '-u', 'nobody', ...PINNED_SEARCH_PATH, container,
-        'sh', '-c', 'exec env -i PATH="$PATH" PGPORT="${PGPORT:-5432}" PGOPTIONS="$PGOPTIONS" psql "$@"', 'psql',
-        '-X', '-h', '127.0.0.1', '-q', '-U', 'postgres', '-d', database, '-v', 'ON_ERROR_STOP=1',
-        '--single-transaction', '-o', '/dev/null', '-f', beforeInContainer, '-f', scriptInContainer, '-f', afterInContainer,
-      ])
-      if (restore.code !== 0) {
-        throw new Error(`Nothing of ${backup.fileName} was restored into ${target.slug}: ${restore.stderr.slice(-600)}`)
-      }
-    } else {
-      const restore = await run('docker', [
-        'exec', container, 'pg_restore', '-U', 'postgres', '-d', database,
-        '--no-owner', '--no-acl', '--clean', '--if-exists', '--single-transaction',
-        '-L', listInContainer, inContainer,
-      ])
-      if (restore.code !== 0) {
-        throw new Error(`pg_restore failed for ${target.slug}: ${restore.stderr.slice(-600)}`)
-      }
-      if (statements) {
-        await tenantSql(container, database, 'postgres', statements).catch((error: Error) => {
-          throw new Error(`The data of ${backup.fileName} is in ${target.slug}, but its owners and grants are not: ${error.message}`)
-        })
-      }
-    }
+    // A small dump can unpack to a full disk, so the restore gives up below the floor new projects need.
+    const floor = await readCapacityFloors().then((floors) => floors.diskFloorGb).catch(() => 0)
+    // All of it is one transaction: emptying, the dump, then owners, grants and permissions.
+    await restoreInOneTransaction({
+      container,
+      database,
+      dump: ['--no-owner', '--no-acl', '--clean', '--if-exists', '-L', listInContainer, inContainer],
+      before: wipes.map((statement) => `${statement};`).join('\n'),
+      after: [
+        // The dump's script leaves the search path empty.
+        'set search_path = pg_catalog, pg_temp;',
+        "set client_encoding = 'UTF8';",
+        ...(own?.statements.map((statement) => `${statement};`) ?? []),
+        own?.public ? publicPermissionsSql(own.public) : '',
+      ].join('\n'),
+      stop: async () =>
+        (await freeDiskGb()) < floor ? `The server has less than ${floor} GB of disk left, so the restore was stopped.` : null,
+    }).catch(async (error: Error) => {
+      // A file from elsewhere can hold a `commit` of its own, so the server is asked what became of it.
+      const xid = error instanceof RestoreFailed ? error.xid : null
+      const kept = xid && (await tenantSql(container, database, 'postgres', `select pg_xact_status('${xid}'::xid8)`).catch(() => 'unknown')) !== 'aborted'
+      throw new Error(
+        kept
+          ? `The restore of ${backup.fileName} failed, and part of it may be in ${target.slug}: check the project. ${error.message}`
+          : `Nothing of ${backup.fileName} was restored into ${target.slug}: ${error.message}`
+      )
+    })
   } finally {
-    for (const file of [hostList, hostBefore, hostAfter, hostScript]) await fs.rm(file, { force: true })
-    await run('docker', ['exec', container, 'rm', '-f', inContainer, listInContainer, beforeInContainer, scriptInContainer, afterInContainer]).catch(() => undefined)
+    await fs.rm(hostList, { force: true })
+    await run('docker', ['exec', container, 'rm', '-f', inContainer, listInContainer]).catch(() => undefined)
   }
 
   await prisma.projectBackup.update({

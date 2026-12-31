@@ -188,7 +188,7 @@ jobs:
           cache: "npm"
       - run: npm ci
       - name: Run it
-        run: npx vitest run tests/readonly-sql.test.ts tests/own-schemas.test.ts tests/database-query-transactions.test.ts
+        run: npx vitest run tests/readonly-sql.test.ts tests/own-schemas.test.ts tests/database-query-transactions.test.ts tests/restore-public-permissions.test.ts tests/restore-stream.test.ts
         env:
           PG_TEST: "1"
 

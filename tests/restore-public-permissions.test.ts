@@ -4,6 +4,7 @@
  * Runs with PG_TEST=1 (needs docker): two containers of its own, no published port.
  */
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -67,7 +68,15 @@ const HOSTILE = `
   grant usage on schema "${bad(8)}" to "${bad(7)}";
   grant select on "${bad(8)}"."${bad(9)}" to "${bad(7)}";
   grant select on public."${bad(1)}" to "${bad(7)}";
+  create table public.words (w text);
+  insert into public.words values ('DROP POLICY IF EXISTS x ON public.y;');
+  create function public.says() returns text language sql as $$ select 'DROP POLICY IF EXISTS x ON public.y;'::text $$;
+  create function public.stamp2() returns trigger language plpgsql as 'begin return new; end';
+  create trigger stamp2 before insert on public.words for each row execute function public.stamp2();
+  create policy readers on public.words using (true);
 `
+const USERS = "select count(*) from auth.users"
+
 const ran = (slug: string) => docker(['exec', `${slug}-db`, 'ls', '/tmp']).split('\n').filter((f) => f.startsWith('hostile'))
 
 /** What something made after the restore gets. */
@@ -114,6 +123,8 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
       create function public.internal() returns int language sql security definer as 'select 1';
       revoke all on function public.internal() from public, anon, authenticated;
       create view public.peek as select body from public.closed;
+      create view public.hole as select body as aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa from public.closed;
+      revoke all on public.hole from anon, authenticated;
       create view public.shown as select body from public.closed;
       create view public.asks with (security_invoker = true) as select body from public.closed;
       revoke all on public.asks from anon;
@@ -227,6 +238,44 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
     await restoreDatabaseBackup(backup.id, { id: 't', slug: TARGET, status: 'active' }, { overwrite: true })
     expect(sql(TARGET, "select count(*) from pg_policies where tablename = 'guarded'")).toBe('1')
     expect(sql(TARGET, PERMISSIONS).split('\n')).toEqual(before.split('\n'))
+  })
+
+  it('leave words that look like drops as they are', () => {
+    for (const query of ['select w from public.words', 'select public.says()']) expect(sql(TARGET, query)).toBe('DROP POLICY IF EXISTS x ON public.y;')
+  })
+
+  it('keeps the end users when an uploaded file fails, also one that ends the transaction itself', async () => {
+    const own = rows.get(backup.id)!
+    const file = await fs.readFile(own.filePath as string)
+    // A view's definition is stored as text: the same length of other text in its place.
+    const hole = 'a'.repeat(40)
+    const at = file.indexOf(`AS ${hole}`)
+    expect(at).toBeGreaterThan(0)
+    const upload = async (name: string, text: string) => {
+      const bytes = Buffer.from(file)
+      bytes.write(`AS ${text}`.padEnd(3 + hole.length), at, 'latin1')
+      await fs.writeFile(name, bytes)
+      rows.set(name, { ...own, id: name, filePath: path.resolve(name), sha256: createHash('sha256').update(bytes).digest('hex'), hasRoles: false, hasPermissions: false })
+      return name
+    }
+    sql(TARGET, "insert into auth.users (id, email) values (gen_random_uuid(), 'kept@example.test') on conflict do nothing", 'supabase_admin')
+    const users = sql(TARGET, USERS, 'supabase_admin')
+    expect(users).not.toBe('0')
+    const into = { id: 't', slug: TARGET, status: 'active' }
+
+    await expect(restoreDatabaseBackup(await upload('fails.dump', 'b from public.closed; select 1/0;'), into, { overwrite: true })).rejects.toThrow(/^Nothing of /)
+    expect(sql(TARGET, USERS, 'supabase_admin')).toBe(users)
+
+    await expect(restoreDatabaseBackup(await upload('commits.dump', 'b from public.closed;commit;select 1/0;'), into, { overwrite: true })).rejects.toThrow(/part of it may be in/)
+  })
+
+  it('takes an upload of the same dump over a project whose table was dropped', async () => {
+    const own = rows.get(backup.id)!
+    await fs.writeFile('same.dump', await fs.readFile(own.filePath as string))
+    rows.set('same', { ...own, id: 'same', filePath: path.resolve('same.dump'), hasRoles: false, hasPermissions: false })
+    sql(TARGET, 'drop table if exists public.words', 'supabase_admin')
+    await restoreDatabaseBackup('same', { id: 't', slug: TARGET, status: 'active' }, { overwrite: true })
+    expect(sql(TARGET, 'select count(*) from public.words', 'supabase_admin')).toBe('1')
   })
 
   it('hold when restored over the same project', async () => {
