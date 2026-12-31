@@ -14,6 +14,7 @@ export function v1<P extends Record<string, string> = Record<string, never>>(
     let actor: TokenActor | null = null
     const params = ((await context?.params) ?? {}) as P
     let response: Response
+    let allowed = true // false for a TokenError, or a refusal the handler answered without throwing one
     try {
       actor = await resolveAccessToken(request)
       const body = await handler(actor, request, params)
@@ -22,6 +23,7 @@ export function v1<P extends Record<string, string> = Record<string, never>>(
       if (error instanceof TokenError) {
         actor ??= error.known ?? null
         response = Response.json({ message: error.message }, { status: error.status })
+        allowed = false
       } else {
         console.error(`/v1 ${route} failed: ${error instanceof Error ? error.name : 'unknown error'}`)
         response = Response.json({ message: 'Something went wrong' }, { status: 500 })
@@ -32,7 +34,12 @@ export function v1<P extends Record<string, string> = Record<string, never>>(
       await recordTokenUse(actor, { method: request.method, route, ...(params.ref ? { project: params.ref.slice(0, 20) } : {}), status: response.status, changes })
       // Here, not per route (specs/018): the CLI and MCP server reach a project only through
       // /v1, never through its own tenant gateway, so nothing else ever records this as use.
-      if (params.ref) {
+      // Only when the token was genuinely allowed on this project - a refused, expired or
+      // cross-organization call must never keep someone else's project awake just by being
+      // turned away. A bad SQL statement from an allowed token still counts: that is a real use
+      // of the token, just a failing one, so only the refusal codes themselves are excluded here,
+      // not every non-2xx status.
+      if (allowed && params.ref && ![401, 403, 404, 429].includes(response.status)) {
         const row = await prisma.projectRef.findUnique({ where: { ref: params.ref }, select: { projectId: true } }).catch(() => null)
         if (row) await recordProjectActivity(row.projectId)
       }

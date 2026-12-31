@@ -59,15 +59,44 @@ describe('v1(): recording a project\'s own use through the CLI/MCP token path', 
     expect(activity.recordProjectActivity).not.toHaveBeenCalled()
   })
 
-  it('an invalid token resolves to no actor, so nothing is recorded even with a ref in the path', async () => {
-    tokens.resolveAccessToken.mockRejectedValue(new tokens.TokenError('bad token', 401))
+  it('an expired token resolves to no actor, so nothing is recorded even with a ref in the path', async () => {
+    tokens.resolveAccessToken.mockRejectedValue(new tokens.TokenError('token expired', 401))
     const route = v1<{ ref: string }>('/v1/projects/{ref}', async () => ({ ok: true }))
     await route(new Request('https://p.example.test'), { params: Promise.resolve({ ref: 'abcdefgh' }) })
     expect(db.projectRef.findUnique).not.toHaveBeenCalled()
     expect(activity.recordProjectActivity).not.toHaveBeenCalled()
   })
 
-  it('the handler itself failing still records activity - a malformed query is still a real use of the token', async () => {
+  it('a foreign token (another organization\'s, or any refusal) records nothing, even though resolveAccessToken itself succeeded', async () => {
+    const route = v1<{ ref: string }>('/v1/projects/{ref}/database/query', async () => {
+      // The real tokenProject/reached() always throws here - another org's ref looks "not found".
+      throw new tokens.TokenError('Project not found', 404, actor)
+    })
+    const res = await route(new Request('https://p.example.test'), { params: Promise.resolve({ ref: 'someone-elses-ref' }) })
+    expect(res.status).toBe(404)
+    expect(db.projectRef.findUnique).not.toHaveBeenCalled()
+    expect(activity.recordProjectActivity).not.toHaveBeenCalled()
+  })
+
+  it('an allowed token whose own handler answers with a refusal status (401/403/404/429) records nothing, even without throwing', async () => {
+    db.projectRef.findUnique.mockResolvedValue({ projectId: 'proj-1' })
+    const route = v1<{ ref: string }>('/v1/projects/{ref}/database/query', async () => new Response(null, { status: 429 }))
+    await route(new Request('https://p.example.test'), { params: Promise.resolve({ ref: 'abcdefgh' }) })
+    expect(activity.recordProjectActivity).not.toHaveBeenCalled()
+  })
+
+  it('an allowed token with a failing query still counts - that is a real use of the token, just a failing one', async () => {
+    db.projectRef.findUnique.mockResolvedValue({ projectId: 'proj-1' })
+    const route = v1<{ ref: string }>(
+      '/v1/projects/{ref}/database/query',
+      async () => new Response(JSON.stringify({ message: 'syntax error' }), { status: 400 })
+    )
+    const res = await route(new Request('https://p.example.test'), { params: Promise.resolve({ ref: 'abcdefgh' }) })
+    expect(res.status).toBe(400)
+    expect(activity.recordProjectActivity).toHaveBeenCalledWith('proj-1')
+  })
+
+  it('the handler throwing an unrelated error still records activity - a real, allowed attempt that happened to fail', async () => {
     db.projectRef.findUnique.mockResolvedValue({ projectId: 'proj-1' })
     const route = v1<{ ref: string }>('/v1/projects/{ref}/database/query', async () => {
       throw new Error('boom')
