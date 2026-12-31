@@ -100,4 +100,24 @@ describe('POST /api/organizations/[orgId]/transfer', () => {
     expect(body.sleptProjects.sort()).toEqual(['First', 'Second'])
     expect(pbDocker.stopContainer).toHaveBeenCalledTimes(2)
   })
+
+  it('one project failing to move at all does not 500 the whole transfer or stop the rest from moving, and is named', async () => {
+    db.project.findMany.mockResolvedValue([
+      { id: 'p-1', slug: 'p-1-slug', name: 'First', engine: 'pocketbase' },
+      { id: 'p-2', slug: 'p-2-slug', name: 'Second', engine: 'pocketbase' },
+    ])
+    capacity.transferProjectOwner
+      .mockRejectedValueOnce(new Error('database briefly unreachable'))
+      .mockResolvedValueOnce({ wentDormant: true })
+
+    const res = await post('org-1', 'member-1')
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.success).toBe(true)
+    expect(body.failedProjects).toEqual(['First'])
+    expect(body.sleptProjects).toEqual(['Second'])
+    expect(capacity.transferProjectOwner).toHaveBeenCalledTimes(2)
+    expect(pbDocker.stopContainer).toHaveBeenCalledWith('p-2-slug')
+    expect(pbDocker.stopContainer).not.toHaveBeenCalledWith('p-1-slug')
+  })
 })
