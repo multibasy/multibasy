@@ -85,8 +85,8 @@ must('an organization', panel('/api/organizations', {'name': 'Separation'}))
 org = panel('/api/organizations')['body']
 org = (org.get('organizations', org) if isinstance(org, dict) else org)[0]['id']
 must('the core files', panel('/api/projects/initialize', {}))
-must('a project', panel('/api/projects', {'name': 'separated', 'organizationId': org, 'engine': 'supabase', 'deploy': True, 'services': ['storage', 'functions']}))
-NEEDED = ('db', 'meta', 'studio', 'storage', 'imgproxy', 'functions')
+made = must('a project', panel('/api/projects', {'name': 'separated', 'organizationId': org, 'engine': 'supabase', 'deploy': True}))
+NEEDED = ['db', 'meta', 'studio', 'storage', 'imgproxy']
 
 
 def project():
@@ -97,14 +97,20 @@ def project():
     return slug if ready else None
 
 
-slug = None
-for _ in range(240):
-    slug = project()
-    if slug:
-        break
-    time.sleep(5)
-if not slug:
+def up():
+    for _ in range(240):
+        slug = project()
+        if slug:
+            return slug
+        time.sleep(5)
     sys.exit('SEPARATION FAILED: the project did not come up\n' + out('docker', 'ps', '-a', '--format', '{{.Names}} {{.Status}}'))
+
+
+slug = up()
+# The database runs the owner's code; Edge Functions do too.
+must('functions are switched on', panel(f"/api/projects/{made['project']['id']}/services", {'groups': ['storage', 'functions']}))
+NEEDED.append('functions')
+slug = up()
 
 
 def name(service):
