@@ -85,7 +85,7 @@ must('an organization', panel('/api/organizations', {'name': 'Separation'}))
 org = panel('/api/organizations')['body']
 org = (org.get('organizations', org) if isinstance(org, dict) else org)[0]['id']
 must('the core files', panel('/api/projects/initialize', {}))
-must('a project', panel('/api/projects', {'name': 'separated', 'organizationId': org, 'engine': 'supabase', 'deploy': True}))
+must('a project', panel('/api/projects', {'name': 'separated', 'organizationId': org, 'engine': 'supabase', 'deploy': True, 'services': ['storage', 'functions']}))
 NEEDED = ('db', 'meta', 'studio', 'storage', 'imgproxy', 'functions')
 
 
