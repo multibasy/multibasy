@@ -159,3 +159,95 @@ the full-server guard are built directly, since every other path depends on them
   networks) can write the header and dodge the address and network limits, not the installation's ceiling.
   A proxy or CDN in front of Traefik would make all visitors one address. Somebody with many networks can use
   up the day's ceiling and keep others out until it frees up; invitations still work.
+
+## Auto-sleep: counting Supabase activity (design, 2026-12-31, not yet built)
+
+PR 48 ships auto-sleep for PocketBase only. A Supabase project is never put to sleep yet, because
+the only activity reading available (`readProjectRequestActivity`, Auth and Storage logs) is
+structurally incomplete - REST, Realtime and Functions never show up in it - and "unknown" must
+never be treated as "unused" (this spec, above). This section is the design for closing that gap,
+agreed in outline with the platform agent; it is its own PR after 0.5.0, not part of PR 48.
+Registration stays invited-only for Supabase accounts until it ships.
+
+**Gateway traffic.** Every tenant service has its own Envoy cluster
+(`tenantClusterName(slug, service)`, gateway.ts). Sum
+`cluster.<slug>-<service>.upstream_rq_total` across auth, rest, storage, realtime and functions,
+read through the existing `gatewayAdminRequest('/stats?filter=...')` helper
+(tenant-gateway-apply.ts). `studio` is left out: a person actually in Studio already writes
+`lastActiveAt` directly (project-activity.ts), so counting its own traffic too would be redundant,
+not wrong. `meta` needs no exclusion once the platform agent's own gateway change (unmerged, in
+progress) removes it from the gateway entirely - this design will be rebased onto that and onto
+whatever else they change in gateway.ts/tenant-gateway-apply.ts before it is implemented.
+
+Anchor the `/stats` filter to the full stat name, not a bare slug fragment, so one tenant's slug
+cannot match inside another's cluster name. A cluster or counter missing from the answer is
+unknown, never 0 - the same rule as an unreadable PocketBase proxy status.
+
+Health checks: confirmed with the platform agent that the generated `cds.yaml` carries no
+`health_checks` at all; Docker health checks go straight to the containers, never through Envoy.
+Nothing to filter out on that account.
+
+Panel's own probes: searched the panel for anything that calls a project through its own public,
+gateway-routed host. Found one - `project-progress.ts`'s `statusOf()`, which hits
+`<host>/auth/v1/health` on the real domain. It only runs while a deploy is being followed
+(provisioning, failed, within 10 minutes of creation, or after a retry) - never against an
+already-settled, idle project - so it can add to the `auth` counter, but only during a window that
+is itself genuine activity. Nothing else found.
+
+**Open connections.** A Realtime subscription, or any long-lived request, can sit open with
+nothing new logged against it. Check both `cluster.<slug>-<service>.upstream_cx_active` (active
+connections) and `upstream_rq_active` (active requests) on all five services, not only realtime -
+a pooled idle connection can hold `cx_active` above 0 for a while even with nothing really
+happening (harmless to read as active here, the safe direction), and it is not yet verified which
+gauge actually holds for an upgraded WebSocket's whole life. The VM proof must settle this before
+the implementation relies on either alone. Same class of bug as PocketBase's own proxy, fixed in
+this PR (a531188): `reap()` already treated an open connection as active via `inflight`, `report()`
+did not, until now.
+
+**Surviving a restart or a mid-life cluster reset.** Envoy's counters reset to 0 not only on a full
+restart but whenever a CDS update removes and re-adds a cluster - and real traffic between two
+polls can already push a reset counter back above the last-seen value before the next read, so
+"current < stored means a reset" is not reliable on its own. Rule: persist the last-seen value per
+project; treat *any* change since the last pass, up or down, as activity (bump `lastActiveAt`) -
+only an exact match across a whole pass is trusted as "nothing happened." Also read `server.uptime`
+each pass: shorter than the poll interval means Envoy restarted since the last read, and that pass
+is marked unknown regardless of what the counters show. On an unknown pass, still store whatever
+the counters currently read, so the next pass's comparison is against something real; never move
+`lastActiveAt` on an unknown pass.
+
+**Direct Postgres access.** A client using the connection string never passes Envoy at all - a
+published port, or (the shared infrastructure's own expected path) a foreign container attached to
+the project's Docker network. auto-sleep must never sleep a project a working app is actually using
+this way, and `pg_stat_activity` cannot tell that apart from the stack's own sessions, so query
+activity inside Postgres is never the signal.
+- A foreign container on the project's network: `docker network inspect <slug>_default`, diffed
+  against the project's own known service container names. Attaching is a deliberate, persistent
+  setup action, not a thing that comes and goes in seconds, so a point-in-time check each pass is
+  enough here.
+- A client on the connection string itself: Supavisor (the shared pooler) exposes
+  `GET /metrics/:external_id`, Prometheus-format, Bearer-authenticated with a JWT signed by
+  `METRICS_JWT_SECRET` (separate from the admin API's own `API_JWT_SECRET` already used in
+  pooler.ts) - tagged per tenant with, among others, the number of currently-connected clients and
+  cumulative query counts and network byte counts. The live "connected clients" gauge is an
+  immediate "definitely in use right now" check, but it is a point-in-time sample and would miss a
+  client that connects, runs a query and disconnects entirely between two passes. The cumulative
+  counters (query count, network bytes) do not miss that: read them with the same "any change is
+  activity" rule as the gateway counters above, so a connection that closed before the next poll
+  still shows up as a bump the next time it is read.
+- When in doubt, exclude: if either signal cannot be read for a project, that project's activity is
+  unknown for the pass, same as every other unreadable source in this feature.
+
+**After a Supabase project sleeps.** Unlike PocketBase, nothing at the gateway wakes it again on
+the next request - there is no wake-on-request path for this engine (specs/018, wake-on-request's
+own scope). A person must open it in the panel and resume it by hand; the mail already says this
+plainly (`sendAutoSleepMail`, `engine: 'supabase'` branch). A direct Postgres client cannot trigger
+a wake at the gateway either, since it never reaches the gateway - this is exactly why a project
+still reachable that way must never be slept in the first place, not a case to design a wake path
+for. What a client sees while a Supabase project is down, and how long a resume actually takes, are
+to be measured in the VM proof below, not guessed here.
+
+**VM proof, once this is implemented:** quiet project sleeps; one REST call keeps it up; an open
+WebSocket past the window keeps it up; a direct `psql` client keeps it up; a foreign container
+attached to the project's network keeps it up; Envoy restarted; one cluster removed and re-added;
+the admin API unreachable; wake by request (PocketBase only - see above for why there is no
+Supabase equivalent).
