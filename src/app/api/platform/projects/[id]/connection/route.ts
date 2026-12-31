@@ -9,7 +9,8 @@ import { version } from '../../../../../../../package.json'
  *
  * The answer is deliberately small: the ref and slug it was asked about, the database name and the
  * port Postgres listens on inside the container, the panel's stored status word, and the panel
- * version. There is no host, password or key here; those stay behind the credentials endpoint.
+ * version, plus the expiry of the calling token itself (`token_expires_at`, null if it has no
+ * end). There is no host, password or key here; those stay behind the credentials endpoint.
  *
  * Only a FULL personal access token (`sbp_`) is accepted. The route runs through the same /v1
  * guard as every other personal-token route, so no token, an unknown or revoked token, a platform
@@ -23,7 +24,12 @@ export interface ConnectionProject {
   envVars: Array<{ key: string; value: string }>
 }
 
-export function connectionInfo(ref: string, project: ConnectionProject) {
+export function connectionInfo(
+  ref: string,
+  project: ConnectionProject,
+  /** The calling token's own expiry, or null when it has none. Never another token's. */
+  tokenExpiresAt: Date | null = null
+) {
   const env = Object.fromEntries(project.envVars.map((row) => [row.key, row.value]))
   return {
     ref,
@@ -33,6 +39,7 @@ export function connectionInfo(ref: string, project: ConnectionProject) {
     // The stored word, not a live probe: active, paused, stopped, asleep, provisioning, failed.
     status: project.status,
     version,
+    token_expires_at: tokenExpiresAt ? tokenExpiresAt.toISOString() : null,
   }
 }
 
@@ -43,7 +50,7 @@ const personal = v1<{ ref: string }>('/api/platform/projects/{ref}/connection', 
   if (actor.access !== 'full') {
     throw new TokenError('This token is read-only; a full access token is required', 403)
   }
-  return connectionInfo(params.ref, project)
+  return connectionInfo(params.ref, project, actor.expiresAt ?? null)
 })
 
 export async function GET(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {

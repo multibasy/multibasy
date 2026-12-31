@@ -58,6 +58,8 @@ export interface TokenActor {
   email: string
   organizationId: string
   projectId: string | null
+  /** When the calling token itself expires, or null for a token with no end. */
+  expiresAt?: Date | null
 }
 
 // --- Rate limit: in memory, one panel process. -------------------------------
@@ -115,13 +117,14 @@ export async function resolveAccessToken(request: Request, now = Date.now()): Pr
     email: user?.email ?? '',
     organizationId: record.organizationId,
     projectId: record.projectId,
+    expiresAt: record.expiresAt ?? null,
   }
   const refuse = (message: string, status = 401): never => {
     count(address, now)
     throw new TokenError(message, status, known)
   }
   if (record.revokedAt) return refuse('This token has been revoked')
-  if (record.expiresAt.getTime() <= now) return refuse('This token has expired')
+  if (record.expiresAt && record.expiresAt.getTime() <= now) return refuse('This token has expired')
   if (!user || user.disabled || user.approval !== 'approved') return refuse('The account of this token cannot use it', 403)
   if (!(await loadOrgAccess(user.id, record.organizationId))) return refuse('The account of this token is no longer in its organization', 403)
 

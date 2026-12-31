@@ -49,6 +49,7 @@ import { GET } from '@/app/api/platform/projects/[id]/connection/route'
 import { version } from '../package.json'
 
 const minted = mintAccessToken()
+const TOKEN_ENDS_AT = new Date('2027-01-15T12:34:56.000Z')
 const REF_OWN = 'a'.repeat(20)
 const REF_SECOND = 'b'.repeat(20)
 const REF_OTHER_ORG = 'c'.repeat(20)
@@ -77,7 +78,7 @@ beforeEach(() => {
     organizationId: 'o1',
     projectId: null,
     revokedAt: null,
-    expiresAt: new Date(Date.now() + 600_000),
+    expiresAt: TOKEN_ENDS_AT,
   }
   db.user = { id: 'u1', email: 'a@example.test', disabled: false, approval: 'approved' }
   db.organization = { id: 'o1', ownerId: 'someone-else' }
@@ -121,8 +122,9 @@ describe('GET /api/platform/projects/<ref>/connection', () => {
       port: 5433,
       status: 'asleep',
       version,
+      token_expires_at: '2027-01-15T12:34:56.000Z',
     })
-    expect(Object.keys(body).sort()).toEqual(['database', 'port', 'ref', 'slug', 'status', 'version'])
+    expect(Object.keys(body).sort()).toEqual(['database', 'port', 'ref', 'slug', 'status', 'token_expires_at', 'version'])
     expect(JSON.stringify(body)).not.toContain('do-not-return-this')
   })
 
@@ -137,7 +139,19 @@ describe('GET /api/platform/projects/<ref>/connection', () => {
       port: 5432,
       status: 'paused',
       version,
+      token_expires_at: '2027-01-15T12:34:56.000Z',
     })
+  })
+
+  it('reports token_expires_at as null for a token with no end', async () => {
+    // The stored column is currently required, but the guard tolerates a token without an end and
+    // the answer says null rather than inventing a date.
+    db.token.expiresAt = null
+    const response = await call(personal())
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.token_expires_at).toBeNull()
+    expect(Object.keys(body).sort()).toEqual(['database', 'port', 'ref', 'slug', 'status', 'token_expires_at', 'version'])
   })
 
   it('refuses a read token with 403', async () => {
