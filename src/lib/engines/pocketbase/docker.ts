@@ -10,7 +10,7 @@ import { dockerClientEnv } from '@/lib/compose-env'
 import { runWithStdin } from '@/lib/exec-stdin'
 import { getProjectsBasePath } from '@/lib/paths'
 import { withProjectLock } from '@/lib/project-lock'
-import { readCapacityFloors } from '@/lib/server-capacity'
+import { POCKETBASE_CONTAINER_MEMORY_MB, readCapacityFloors } from '@/lib/server-capacity'
 import { must, run } from '@/lib/shell'
 import { containerName, contentTag, ENGINE_LABEL, INTERNAL_WAKE_PORT, networkName, type Platform, volumeName } from './names'
 
@@ -18,7 +18,7 @@ export const DEFAULT_VERSION: string = catalogue.default
 const CATALOGUE: Record<string, { sha256: string }> = catalogue.versions
 
 const HARDENED = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp', '--pids-limit', '128']
-export const LIMITS = ['--memory', '256m', '--memory-swap', '256m', '--cpus', '0.5']
+export const LIMITS = ['--memory', `${POCKETBASE_CONTAINER_MEMORY_MB}m`, '--memory-swap', `${POCKETBASE_CONTAINER_MEMORY_MB}m`, '--cpus', '0.5']
 
 /** A docker command that must work; the failure says what was being done. */
 const cli = (args: string[]) => must(`docker ${args[0]} ${args[1] ?? ''}`.trim(), 'docker', args)

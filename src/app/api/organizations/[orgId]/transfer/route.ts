@@ -106,6 +106,12 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         if (!wentDormant) continue
         sleptProjects.push(project)
         try {
+          // A container briefly unreachable must not be the reason the transfer itself fails - one
+          // attempt, best-effort, and move on either way. If this fails for PocketBase, the new
+          // owner has one active project too many (specs/018) until auto-sleep's own repair pass
+          // finds the row asleep with its container still genuinely running and puts it back to
+          // active - simply counted, nothing stopped a second time, no mail, no audit note of its
+          // own. Acceptable for a rare Docker error; never retried here.
           if (sleepable) await pbDocker.stopContainer(project.slug)
           else await engineOf(project).stop({ ...project, ownerId: target!.userId })
         } catch (error) {

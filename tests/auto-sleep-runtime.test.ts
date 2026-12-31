@@ -1,15 +1,16 @@
 /**
- * The live half of auto-sleep (specs/018). One describe block covers the reconciliation step
- * added for the transfer route's own best-effort stop; the other covers what runOnce actually
- * decides to sleep - the pure decision itself (decideAutoSleep) is covered in auto-sleep.test.ts,
- * this is about feeding it a trustworthy reading per engine.
+ * The live half of auto-sleep (specs/018). One describe block covers repairAsleepButRunning - the
+ * single rule for every owner, self-registered or not, that a PocketBase project found asleep with
+ * its container genuinely running goes back to active rather than being stopped; the other covers
+ * what runOnce actually decides to sleep - the pure decision itself (decideAutoSleep) is covered in
+ * auto-sleep.test.ts, this is about feeding it a trustworthy reading per engine.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const db = vi.hoisted(() => ({ project: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() }, user: { findUnique: vi.fn() } }))
 vi.mock('@/lib/db', () => ({ prisma: db }))
 
-const docker = vi.hoisted(() => ({ containerState: vi.fn(), readProxyStatusChecked: vi.fn(), stopContainer: vi.fn() }))
+const docker = vi.hoisted(() => ({ containerState: vi.fn(), readProxyStatusChecked: vi.fn() }))
 vi.mock('@/lib/engines/pocketbase/docker', () => docker)
 
 const capacity = vi.hoisted(() => ({ readAutoSleepDays: vi.fn() }))
@@ -34,14 +35,10 @@ vi.mock('node:fs/promises', () => ({ default: fsp, ...fsp }))
 
 import { runOnce } from '@/lib/auto-sleep-runtime'
 
-type FindManyArgs = { where: { status?: string; owner?: { projectLimit?: null | { not: null } } } }
-// stopStrandedAsleepContainers (any owner but a self-registered one) and repairAutoSleepRace (only
-// a self-registered one) share the same status: 'asleep' filter now - told apart here by the one
-// thing that differs between their two queries, same as the product code itself tells them apart.
-const isStrandedQuery = (where: FindManyArgs['where']) => where.status === 'asleep' && where.owner?.projectLimit === null
-const isRepairQuery = (where: FindManyArgs['where']) => where.status === 'asleep' && typeof where.owner?.projectLimit === 'object'
+type FindManyArgs = { where: { status?: string } }
+const isAsleepQuery = (where: FindManyArgs['where']) => where.status === 'asleep'
 
-describe('runOnce: reconciling an asleep row whose container is still running', () => {
+describe('runOnce: repairAsleepButRunning - the one rule for every owner', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     capacity.readAutoSleepDays.mockResolvedValue(2)
@@ -50,73 +47,44 @@ describe('runOnce: reconciling an asleep row whose container is still running', 
     db.project.findUnique.mockResolvedValue({ status: 'asleep' })
   })
 
-  it('stops a container left running under an asleep row (a transfer whose own stop failed)', async () => {
+  it('a transfer whose own stop failed: the row goes back to active, routes resync, one audit note, no mail', async () => {
     db.project.findMany.mockImplementation(async ({ where }: FindManyArgs) =>
-      isStrandedQuery(where) ? [{ id: 'stranded-id', slug: 'stranded-slug' }] : [])
+      isAsleepQuery(where) ? [{ id: 'stranded-id', slug: 'stranded-slug', organizationId: 'org1' }] : [])
     docker.containerState.mockResolvedValue({ running: true })
 
     await runOnce()
 
-    expect(db.project.findUnique).toHaveBeenCalledWith({ where: { id: 'stranded-id' }, select: { status: true } })
-    expect(docker.stopContainer).toHaveBeenCalledWith('stranded-slug')
+    expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'stranded-id' }, data: { status: 'active' } })
+    expect(pb.syncRoutes).toHaveBeenCalled()
+    expect(access.recordAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'project.auto_sleep_repair', targetId: 'stranded-id' }))
+    expect(mail.sendAutoSleepMail).not.toHaveBeenCalled()
+  })
+
+  it('an owner with no active-slot limit at all is treated the same way - this rule never checks it', async () => {
+    db.project.findMany.mockImplementation(async ({ where }: FindManyArgs) =>
+      isAsleepQuery(where) ? [{ id: 'invited-id', slug: 'invited-slug', organizationId: 'org1' }] : [])
+    docker.containerState.mockResolvedValue({ running: true })
+
+    await runOnce()
+
+    expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'invited-id' }, data: { status: 'active' } })
   })
 
   it('leaves an asleep project alone once its container is already stopped', async () => {
     db.project.findMany.mockImplementation(async ({ where }: FindManyArgs) =>
-      isStrandedQuery(where) ? [{ id: 'already-down-id', slug: 'already-down-slug' }] : [])
+      isAsleepQuery(where) ? [{ id: 'already-down-id', slug: 'already-down-slug', organizationId: 'org1' }] : [])
     docker.containerState.mockResolvedValue({ running: false })
 
     await runOnce()
 
     expect(db.project.findUnique).not.toHaveBeenCalled() // never running: no need to re-check at all
-    expect(docker.stopContainer).not.toHaveBeenCalled()
+    expect(db.project.update).not.toHaveBeenCalled()
   })
 
-  it('a wake lands in the gap: the row is active by the time it is re-checked, so it is left running', async () => {
+  it('never touches it when the container cannot be found - unknown is never running', async () => {
     db.project.findMany.mockImplementation(async ({ where }: FindManyArgs) =>
-      isStrandedQuery(where) ? [{ id: 'woken-id', slug: 'woken-slug' }] : [])
-    docker.containerState.mockResolvedValue({ running: true })
-    db.project.findUnique.mockResolvedValue({ status: 'active' }) // decideWake already claimed it
-
-    await runOnce()
-
-    expect(docker.stopContainer).not.toHaveBeenCalled()
-  })
-
-  it('one project failing to check or stop does not break the pass for the rest, or auto-sleep itself', async () => {
-    db.project.findMany.mockImplementation(async ({ where }: FindManyArgs) =>
-      isStrandedQuery(where) ? [{ id: 'broken-id', slug: 'broken-slug' }] : [])
-    docker.containerState.mockRejectedValue(new Error('docker unreachable'))
-
-    await expect(runOnce()).resolves.toBeUndefined()
-  })
-})
-
-describe('runOnce: repairing a self-registered account\'s own asleep-but-running race', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    capacity.readAutoSleepDays.mockResolvedValue(2)
-    docker.readProxyStatusChecked.mockResolvedValue({ entries: {}, generatedAt: new Date() })
-    db.project.findUnique.mockResolvedValue({ status: 'asleep' })
-  })
-
-  it('a self-registered candidate missed by putProjectToSleep own recheck: row goes back to active, routes resync, one audit note, no mail', async () => {
-    db.project.findMany.mockImplementation(async ({ where }: FindManyArgs) =>
-      isRepairQuery(where) ? [{ id: 'raced-id', slug: 'raced-slug', organizationId: 'org1' }] : [])
-    docker.containerState.mockResolvedValue({ running: true })
-
-    await runOnce()
-
-    expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'raced-id' }, data: { status: 'active' } })
-    expect(pb.syncRoutes).toHaveBeenCalled()
-    expect(access.recordAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'project.auto_sleep_repair', targetId: 'raced-id' }))
-    expect(mail.sendAutoSleepMail).not.toHaveBeenCalled()
-  })
-
-  it('never touches it when the container is not running, or unknown', async () => {
-    db.project.findMany.mockImplementation(async ({ where }: FindManyArgs) =>
-      isRepairQuery(where) ? [{ id: 'resting-id', slug: 'resting-slug', organizationId: 'org1' }] : [])
-    docker.containerState.mockResolvedValue(null) // unknown: never guess
+      isAsleepQuery(where) ? [{ id: 'gone-id', slug: 'gone-slug', organizationId: 'org1' }] : [])
+    docker.containerState.mockResolvedValue(null)
 
     await runOnce()
 
@@ -125,13 +93,21 @@ describe('runOnce: repairing a self-registered account\'s own asleep-but-running
 
   it('leaves it asleep if the row already changed (resumed or re-slept) by the time of the re-check', async () => {
     db.project.findMany.mockImplementation(async ({ where }: FindManyArgs) =>
-      isRepairQuery(where) ? [{ id: 'changed-id', slug: 'changed-slug', organizationId: 'org1' }] : [])
+      isAsleepQuery(where) ? [{ id: 'changed-id', slug: 'changed-slug', organizationId: 'org1' }] : [])
     docker.containerState.mockResolvedValue({ running: true })
-    db.project.findUnique.mockResolvedValue({ status: 'active' }) // already repaired or resumed since
+    db.project.findUnique.mockResolvedValue({ status: 'active' }) // already repaired, resumed, or re-slept since
 
     await runOnce()
 
     expect(db.project.update).not.toHaveBeenCalled()
+  })
+
+  it('one project failing to check does not break the pass for the rest, or auto-sleep itself', async () => {
+    db.project.findMany.mockImplementation(async ({ where }: FindManyArgs) =>
+      isAsleepQuery(where) ? [{ id: 'broken-id', slug: 'broken-slug', organizationId: 'org1' }] : [])
+    docker.containerState.mockRejectedValue(new Error('docker unreachable'))
+
+    await expect(runOnce()).resolves.toBeUndefined()
   })
 })
 

@@ -104,6 +104,14 @@ organization it owns), with reasonable rate limits by default.
   Restoring or upgrading a project that was not active when the operation started must end in the
   state it started in (ASLEEP stays ASLEEP, RESTING may end RESTING or running, but never ACTIVE
   with no slot ever claimed for it).
+- **Asleep but genuinely running is never forced back down**: a PocketBase project found ASLEEP
+  with its container actually running - the transfer above, whose own best-effort stop can fail and
+  simply moves on, is the one case known to produce this, but the rule holds regardless of how it
+  happened - is read as in use, not as a state to correct by stopping it. auto-sleep's very next
+  pass puts it back to ACTIVE instead: over the owner's own limit or not (then simply counted,
+  nothing else started meanwhile until it rests on its own), one audit note, no mail, as if that
+  pass were the one that found it active all along. `status: 'asleep'` never means anything keeps
+  trying to enforce the container's own state past that one attempt.
 
 ## Design choices
 

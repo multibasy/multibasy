@@ -46,57 +46,32 @@ import { hasCronDatabase } from '@/lib/cron-database'
 import { getProjectsBasePath } from '@/lib/paths'
 import { withProjectLock } from '@/lib/project-lock'
 import { syncRoutes } from '@/lib/engines/pocketbase'
-import { containerState, readProxyStatusChecked, stopContainer } from '@/lib/engines/pocketbase/docker'
+import { containerState, readProxyStatusChecked } from '@/lib/engines/pocketbase/docker'
 import { containerName } from '@/lib/engines/pocketbase/names'
 import { readProjectRequestActivity } from '@/lib/project-requests'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
 /**
- * A project can land `asleep` with its container still running: the ownership-transfer route
- * tries its own stop once, best-effort, and moves on if it fails (a container briefly unreachable
- * must not be the reason the transfer itself fails). Caught here on every pass, not only the one
- * the transfer happened on, so it is corrected as soon as the container is reachable again - any
- * owner but a self-registered one, since "asleep means stopped" has to hold regardless of how a
- * project got there. A self-registered account's own candidates are repairAutoSleepRace's job
- * instead, just below: there, a running container under an asleep row is evidence the row is
- * wrong, not evidence the container should be stopped - the opposite reading this function gives
- * it, and the reason the two must never compete for the same project.
+ * One rule, for every owner: a PocketBase project found `asleep` with its container genuinely
+ * running is in use, so it goes back to `active` - never the container stopped, since whatever
+ * started it (a real visitor, through either wake path, or a stop that simply failed) had every
+ * right to. The ownership-transfer route is the one case known to produce this on its own - its
+ * own best-effort stop can fail and it just moves on (a container briefly unreachable must not be
+ * the reason the transfer itself fails) - but the rule holds regardless of how it happened, which
+ * is also why this is one function, not two with opposite readings of the same observation.
+ * `putProjectToSleep`'s own wait and recheck (auto-sleep-action.ts) are a best effort too, not a
+ * guarantee, for a self-registered account's own candidates specifically: a loaded host, or a
+ * request still mid-start when that recheck runs, can slip past them. This pass repairs whatever
+ * either source missed. Going over the owner's own active-slot limit, where one applies, is not a
+ * reason to leave it asleep; the container is already up and already serving something, so this
+ * only ever counts it, same as a request that wakes a resting sibling with no free slot does. One
+ * audit note, no mail: this did not just happen, the pass is only now noticing that it already
+ * did.
  */
-async function stopStrandedAsleepContainers(): Promise<void> {
-  const stranded = await prisma.project.findMany({
-    where: { status: 'asleep', engine: 'pocketbase', owner: { projectLimit: null } },
-    select: { id: true, slug: true },
-  })
-  for (const project of stranded) {
-    try {
-      const state = await containerState(project.slug)
-      if (!state?.running) continue
-      // A legitimate wake (decideWake) can land between the query above and here - re-read right
-      // before acting, so this never stops a project a real visitor just woke for.
-      const fresh = await prisma.project.findUnique({ where: { id: project.id }, select: { status: true } })
-      if (fresh?.status === 'asleep') await stopContainer(project.slug)
-    } catch (error) {
-      console.warn(`[auto-sleep] could not reconcile asleep-but-running ${project.slug}:`, error)
-    }
-  }
-}
-
-/**
- * putProjectToSleep's own wait and recheck are a best effort, not a guarantee - a loaded host, or
- * a request that read the routes file before syncRoutes() wrote it and is still mid-start when the
- * recheck runs, can both slip past them, leaving a self-registered account's PocketBase project
- * asleep in the row while its container is genuinely, legitimately running. This pass repairs what
- * that one missed: found here, the row goes back to active - never the container stopped, since
- * whatever started it (a real visitor, through either wake path) had every right to. Going over
- * the account's own active-slot limit is not a reason to leave it asleep either; the container is
- * already up and already serving something, so this only ever counts it, same as a request that
- * wakes a resting sibling with no free slot does. One audit note, no mail: this did not just
- * happen, the pass is only now noticing that it already did.
- */
-async function repairAutoSleepRace(): Promise<void> {
+async function repairAsleepButRunning(): Promise<void> {
   const stuck = await prisma.project.findMany({
-    where: { status: 'asleep', engine: 'pocketbase', owner: { projectLimit: { not: null } } },
+    where: { status: 'asleep', engine: 'pocketbase' },
     select: { id: true, slug: true, organizationId: true },
   })
   for (const project of stuck) {
@@ -298,8 +273,7 @@ export async function runOnce(options: {
   const windowMinutes = options.windowMinutes ?? 180
   const idleDays = await readAutoSleepDays()
 
-  await stopStrandedAsleepContainers()
-  await repairAutoSleepRace()
+  await repairAsleepButRunning()
 
   const candidates = await listCandidates()
   if (candidates.length === 0) return

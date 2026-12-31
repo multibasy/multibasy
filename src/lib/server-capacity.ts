@@ -21,14 +21,19 @@ export const MAX_FLOOR_GB = 100_000
 const MEMORY_FLOOR_KEY = 'serverMemoryFloorGb'
 const DISK_FLOOR_KEY = 'serverDiskFloorGb'
 
+// The container's own hard cap (docker.ts's LIMITS, built from this): a PocketBase project
+// measured mid-request in the VM walk used about 8 MiB of it, so the cap itself - not that small a
+// number - is the honest, generous upper bound for a guard meant to protect the whole host.
+export const POCKETBASE_CONTAINER_MEMORY_MB = 256
+
 // A conservative per-start estimate, used only until the container's own memory use is visible in
 // /proc/meminfo. Generous on purpose: undercounting a guard meant to protect the whole host is the
 // wrong direction to be wrong in. Supabase's figure (1.2 GiB) is measured on a live idle project;
-// PocketBase's (0.5 GiB) is a placeholder pending the same measurement in the VM walk — flagged,
-// not claimed as checked.
+// PocketBase's is its own container's hard memory cap, never exceeded regardless of what is
+// actually measured running inside it.
 export const ESTIMATED_START_MEMORY_GB: Record<EngineId, number> = {
   supabase: 1.2,
-  pocketbase: 0.5,
+  pocketbase: POCKETBASE_CONTAINER_MEMORY_MB / 1024,
 }
 
 // How long after a start lands to keep counting its memory, before /proc/meminfo is trusted to
