@@ -265,7 +265,9 @@ acceptance('after-update', cookies)
 unchanged(before, emails, 'after the update')
 now = started()
 restarted = sorted(n for n in containers if now.get(n) != containers[n])
-check('only the functions containers were recreated', all(n.endswith('functions') for n in restarted), ' '.join(restarted))
+MOVES = ('functions', 'studio', 'meta', 'imgproxy', 'storage')
+check('only the services that move were recreated, no database', all(n.endswith(MOVES) for n in restarted), ' '.join(restarted))
+check('each project has its private network', all(run('docker', 'network', 'inspect', f'{s}_private').returncode == 0 for s in slugs() if '-sb-' in s))
 settings = panel('/api/admin/registration')['body']
 check('registration is still invited only', settings.get('mode') == 'invited', str(settings.get('mode')))
 stranger = panel('/api/auth/register', {'email': f'stranger-{stamp}@rehearsal.test', 'password': secrets.token_urlsafe(18)}, account=None)
@@ -282,6 +284,15 @@ deploy(args.old, 'way back')
 logs = run('docker', 'logs', container('panel'))
 check('the old release says the schema sync was refused, and starts', 'schema sync was refused' in logs.stdout + logs.stderr)
 unchanged(after, emails, 'on the old release')
+
+
+def shares_a_network(one, other):
+    of = lambda name: set(run('docker', 'inspect', '-f', '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}', name).stdout.split())
+    return bool(of(one) & of(other))
+
+
+check('on the old release the gateway still reaches Studio and Storage',
+      all(shares_a_network('smbt-shared-gateway', f'{s}-{part}') for s in slugs() if '-sb-' in s for part in ('studio', 'storage')))
 check('the account made on the new release signs in', panel('/api/auth/session', account=late)['body'].get('user', {}).get('email') == late['email'])
 old_row = invite(f'old-{stamp}@rehearsal.test')
 emails.append(old_row['email'])
