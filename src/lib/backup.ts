@@ -461,10 +461,19 @@ export async function createDatabaseBackup(
   }
 
   const sha256 = await sha256File(filePath)
-  if (own) await writeManifest(filePath, sha256, own)
+  const hasRoles = !!own && own.schemas.length + own.roles.length + own.statements.length > 0
+  try {
+    if (own) await writeManifest(filePath, sha256, own)
+  } catch (error) {
+    // Half a backup is none: not left as running, and not as one that looks complete.
+    const message = `Could not save the roles and grants of the backup: ${error instanceof Error ? error.message : error}`
+    await fs.rm(filePath, { force: true })
+    await prisma.projectBackup.update({ where: { id: row.id }, data: { status: 'failed', error: message.slice(-2000) } })
+    throw new Error(message)
+  }
   await prisma.projectBackup.update({
     where: { id: row.id },
-    data: { status: 'completed', sizeBytes: BigInt(stat.size), sha256, completedAt: new Date() },
+    data: { status: 'completed', sizeBytes: BigInt(stat.size), sha256, completedAt: new Date(), hasRoles },
   })
 
   return { id: row.id, fileName, sizeBytes: stat.size, sha256 }
@@ -657,6 +666,12 @@ export async function restoreDatabaseBackup(
 
   // Read first: a file that was changed stops the restore before anything is touched.
   const own = await readManifest(backup.filePath, await sha256File(backup.filePath))
+  if (!own && backup.hasRoles) {
+    throw new Error(
+      `${backup.fileName} was saved with the project's roles and grants, and that file is missing, so nothing was restored. ` +
+        'To restore the data without them, download the backup and upload it as an import.'
+    )
+  }
 
   const tableCount = (await publicTableCount(target.slug)) + (own?.schemas.length ? await ownTableCount(target.slug, own.schemas) : 0)
   validateRestoreTarget({
@@ -679,7 +694,8 @@ export async function restoreDatabaseBackup(
     // Replay the project's own schema and the end users, never the auth schema's DDL.
     const listing = await run('docker', ['exec', container, 'pg_restore', '-l', inContainer])
     if (listing.code !== 0) throw new Error(`Not a readable backup: ${listing.stderr.slice(-300)}`)
-    await fs.writeFile(hostList, filterRestoreList(listing.stdout))
+    const there = await tenantSql(container, database, 'postgres', "select coalesce(json_agg(nspname), '[]') from pg_namespace where nspname !~ '^pg_'")
+    await fs.writeFile(hostList, filterRestoreList(listing.stdout, JSON.parse(there) as string[]))
     const cpList = await run('docker', ['cp', hostList, `${container}:${listInContainer}`])
     if (cpList.code !== 0) throw new Error(`Could not hand the restore plan to ${target.slug}: ${cpList.stderr.slice(-300)}`)
 
