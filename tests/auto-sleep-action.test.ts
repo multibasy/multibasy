@@ -68,7 +68,7 @@ describe('putProjectToSleep', () => {
     expect(db.project.update).not.toHaveBeenCalled()
   })
 
-  it('reverts to active, with no route sync, if a request wakes it between the write and the recheck', async () => {
+  it('reverts to active and resyncs routes a second time, if a request wakes it between the write and the recheck', async () => {
     pbDocker.containerState
       .mockResolvedValueOnce({ running: false, oomKilled: false }) // the write proceeds
       .mockResolvedValueOnce({ running: true, oomKilled: false }) // woken in the gap, right after
@@ -76,7 +76,29 @@ describe('putProjectToSleep', () => {
     expect(await putProjectToSleep('p1')).toBe(false)
     expect(db.project.update).toHaveBeenNthCalledWith(1, { where: { id: 'p1' }, data: { status: 'asleep' } })
     expect(db.project.update).toHaveBeenNthCalledWith(2, { where: { id: 'p1' }, data: { status: 'active' } })
-    expect(pb.syncRoutes).not.toHaveBeenCalled()
+    // Synced once right after the asleep write itself (so a request from this point on is never
+    // self-woken on a stale, pre-asleep route entry) and once more after reverting, so nothing is
+    // left believing the asleep write that was just undone.
+    expect(pb.syncRoutes).toHaveBeenCalledTimes(2)
+  })
+
+  it('calls the test-only onAsleepWritten hook right after the write, before syncRoutes and the recheck', async () => {
+    const order: string[] = []
+    pbDocker.containerState.mockImplementation(async () => {
+      order.push('containerState')
+      return { running: false, oomKilled: false }
+    })
+    db.project.update.mockImplementation(async (args: { data: { status: string } }) => {
+      order.push(`update:${args.data.status}`)
+      return {}
+    })
+    pb.syncRoutes.mockImplementation(async () => { order.push('syncRoutes') })
+    db.project.findUnique.mockResolvedValue(project())
+
+    const hook = vi.fn(async () => { order.push('hook') })
+    expect(await putProjectToSleep('p1', undefined, hook)).toBe(true)
+    expect(hook).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['containerState', 'update:asleep', 'hook', 'syncRoutes', 'containerState'])
   })
 
   it('does nothing to an engine with no routes to resync', async () => {

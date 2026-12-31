@@ -44,6 +44,8 @@ import { recordAudit } from '@/lib/access'
 import { sendAutoSleepMail } from '@/lib/panel-mail'
 import { hasCronDatabase } from '@/lib/cron-database'
 import { getProjectsBasePath } from '@/lib/paths'
+import { withProjectLock } from '@/lib/project-lock'
+import { syncRoutes } from '@/lib/engines/pocketbase'
 import { containerState, readProxyStatusChecked, stopContainer } from '@/lib/engines/pocketbase/docker'
 import { containerName } from '@/lib/engines/pocketbase/names'
 import { readProjectRequestActivity } from '@/lib/project-requests'
@@ -55,12 +57,15 @@ import path from 'node:path'
  * tries its own stop once, best-effort, and moves on if it fails (a container briefly unreachable
  * must not be the reason the transfer itself fails). Caught here on every pass, not only the one
  * the transfer happened on, so it is corrected as soon as the container is reachable again - any
- * owner, not only a self-registered one, since "asleep means stopped" has to hold regardless of
- * how a project got there.
+ * owner but a self-registered one, since "asleep means stopped" has to hold regardless of how a
+ * project got there. A self-registered account's own candidates are repairAutoSleepRace's job
+ * instead, just below: there, a running container under an asleep row is evidence the row is
+ * wrong, not evidence the container should be stopped - the opposite reading this function gives
+ * it, and the reason the two must never compete for the same project.
  */
 async function stopStrandedAsleepContainers(): Promise<void> {
   const stranded = await prisma.project.findMany({
-    where: { status: 'asleep', engine: 'pocketbase' },
+    where: { status: 'asleep', engine: 'pocketbase', owner: { projectLimit: null } },
     select: { id: true, slug: true },
   })
   for (const project of stranded) {
@@ -73,6 +78,45 @@ async function stopStrandedAsleepContainers(): Promise<void> {
       if (fresh?.status === 'asleep') await stopContainer(project.slug)
     } catch (error) {
       console.warn(`[auto-sleep] could not reconcile asleep-but-running ${project.slug}:`, error)
+    }
+  }
+}
+
+/**
+ * putProjectToSleep's own wait and recheck are a best effort, not a guarantee - a loaded host, or
+ * a request that read the routes file before syncRoutes() wrote it and is still mid-start when the
+ * recheck runs, can both slip past them, leaving a self-registered account's PocketBase project
+ * asleep in the row while its container is genuinely, legitimately running. This pass repairs what
+ * that one missed: found here, the row goes back to active - never the container stopped, since
+ * whatever started it (a real visitor, through either wake path) had every right to. Going over
+ * the account's own active-slot limit is not a reason to leave it asleep either; the container is
+ * already up and already serving something, so this only ever counts it, same as a request that
+ * wakes a resting sibling with no free slot does. One audit note, no mail: this did not just
+ * happen, the pass is only now noticing that it already did.
+ */
+async function repairAutoSleepRace(): Promise<void> {
+  const stuck = await prisma.project.findMany({
+    where: { status: 'asleep', engine: 'pocketbase', owner: { projectLimit: { not: null } } },
+    select: { id: true, slug: true, organizationId: true },
+  })
+  for (const project of stuck) {
+    try {
+      const state = await containerState(project.slug)
+      if (!state || !state.running) continue // not running, or unknown: leave it - never guess
+      await withProjectLock(project.id, async () => {
+        const fresh = await prisma.project.findUnique({ where: { id: project.id }, select: { status: true } })
+        if (fresh?.status !== 'asleep') return // already repaired, resumed, or re-slept since
+        const recheck = await containerState(project.slug)
+        if (!recheck?.running) return // stopped again since the outer read - nothing to repair
+        await prisma.project.update({ where: { id: project.id }, data: { status: 'active' } })
+        await syncRoutes()
+        await recordAudit({
+          action: AUTO_SLEEP_REPAIR_ACTION, organizationId: project.organizationId,
+          targetType: 'project', targetId: project.id, metadata: {},
+        })
+      })
+    } catch (error) {
+      console.warn(`[auto-sleep] could not repair asleep-but-running ${project.slug}:`, error)
     }
   }
 }
@@ -207,6 +251,7 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
 }
 
 const AUTO_SLEEP_ACTION = 'project.auto_sleep'
+const AUTO_SLEEP_REPAIR_ACTION = 'project.auto_sleep_repair'
 
 /**
  * specs/018, point 6: re-checked inside putProjectToSleep's own lock, right before the real stop
@@ -240,12 +285,21 @@ async function stillSafeToSleep(project: Project, idleDays: number): Promise<boo
   return true
 }
 
-export async function runOnce(options: { now?: Date; windowMinutes?: number; baseUrl?: string } = {}): Promise<void> {
+export async function runOnce(options: {
+  now?: Date
+  windowMinutes?: number
+  baseUrl?: string
+  // Test-only seam, never set in production: called for each candidate this pass has already
+  // decided to sleep, right before its own stillSafeToSleep re-check runs - the real window a
+  // request lands in between the two, with no mock of any kind needed to put it there.
+  beforeSleepAttempt?: (candidate: { id: string; slug: string }) => Promise<void>
+} = {}): Promise<void> {
   const now = options.now ?? new Date()
   const windowMinutes = options.windowMinutes ?? 180
   const idleDays = await readAutoSleepDays()
 
   await stopStrandedAsleepContainers()
+  await repairAutoSleepRace()
 
   const candidates = await listCandidates()
   if (candidates.length === 0) return
@@ -274,6 +328,7 @@ export async function runOnce(options: { now?: Date; windowMinutes?: number; bas
     const candidate = bySlug.get(activity.slug)
     if (!candidate) continue
     try {
+      if (options.beforeSleepAttempt) await options.beforeSleepAttempt(candidate)
       const didSleep = await putProjectToSleep(candidate.id, (project) => stillSafeToSleep(project, idleDays))
       if (!didSleep) continue
 
