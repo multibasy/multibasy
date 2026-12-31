@@ -124,7 +124,9 @@ Storage was verified separately: an object placed in the source volume
 
 The per-project dumps above are for undoing a mistake inside a project. They hold `public`, the
 rows of the users and stored files, and every schema the project made itself, with those schemas'
-roles (password hashes included), owners and grants. Those are kept beside the dump in a signed file
+roles (password hashes included), owners and grants. Permissions you changed by hand on tables or
+functions in `public` are not in a backup yet: check them after a restore. The roles, owners and
+grants of your own schemas are kept beside the dump in a signed file
 the panel writes: a restore of a downloaded and uploaded dump brings the data only and creates no
 role and no grant. Roles come back with login and connection limit and nothing else: no other
 attribute, no role setting such as `search_path`, and no membership in a platform role. A role the
