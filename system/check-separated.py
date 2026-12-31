@@ -5,6 +5,8 @@
 
 Only for a throwaway machine: it registers the first account and creates a project. It needs
 Docker and the panel of the compose project in the current directory.
+
+With `--project <slug>` it only checks a project that is already up, and creates nothing.
 """
 import json
 import secrets
@@ -76,16 +78,6 @@ def must(label, answer):
     return answer['body']
 
 
-for _ in range(120):
-    if run('docker', 'inspect', '-f', '{{.State.Health.Status}}', PANEL).stdout.strip() == 'healthy':
-        break
-    time.sleep(5)
-must('the first account registers', panel('/api/auth/register', {**account, 'name': 'Owner'}, signed_in=False))
-must('an organization', panel('/api/organizations', {'name': 'Separation'}))
-org = panel('/api/organizations')['body']
-org = (org.get('organizations', org) if isinstance(org, dict) else org)[0]['id']
-must('the core files', panel('/api/projects/initialize', {}))
-made = must('a project', panel('/api/projects', {'name': 'separated', 'organizationId': org, 'engine': 'supabase', 'deploy': True}))
 NEEDED = ['db', 'meta', 'studio', 'storage', 'imgproxy']
 
 
@@ -106,13 +98,28 @@ def up():
     sys.exit('SEPARATION FAILED: the project did not come up\n' + out('docker', 'ps', '-a', '--format', '{{.Names}} {{.Status}}'))
 
 
-slug = up()
-# The database runs the owner's code; Edge Functions do too.
-services = f"/api/projects/{made['project']['id']}/services"
-enabled = must('what is switched on', panel(services))['enabled']
-must('functions are switched on', panel(services, {'groups': sorted(set(enabled) | {'storage', 'functions'})}))
-NEEDED.append('edge-functions')
-slug = up()
+def new_project():
+    for _ in range(120):
+        if run('docker', 'inspect', '-f', '{{.State.Health.Status}}', PANEL).stdout.strip() == 'healthy':
+            break
+        time.sleep(5)
+    must('the first account registers', panel('/api/auth/register', {**account, 'name': 'Owner'}, signed_in=False))
+    must('an organization', panel('/api/organizations', {'name': 'Separation'}))
+    org = panel('/api/organizations')['body']
+    org = (org.get('organizations', org) if isinstance(org, dict) else org)[0]['id']
+    must('the core files', panel('/api/projects/initialize', {}))
+    made = must('a project', panel('/api/projects', {'name': 'separated', 'organizationId': org, 'engine': 'supabase', 'deploy': True}))
+
+    slug = up()
+    # The database runs the owner's code; Edge Functions do too.
+    services = f"/api/projects/{made['project']['id']}/services"
+    enabled = must('what is switched on', panel(services))['enabled']
+    must('functions are switched on', panel(services, {'groups': sorted(set(enabled) | {'dashboard', 'storage', 'functions'})}))
+    NEEDED.append('edge-functions')
+    return up()
+
+
+slug = sys.argv[2] if sys.argv[1:2] == ['--project'] else new_project()
 
 
 def name(service):
