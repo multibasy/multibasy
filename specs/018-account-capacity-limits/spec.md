@@ -464,6 +464,54 @@ claim.
   (count, used, unchanged, unknown), and a unit test pins the real query's own `where` shape down
   directly, since a project-level mock cannot otherwise simulate what a missing owner limit does to
   it.
+- A third, found testing the foreign-container fix against the VM: `src/lib/shell.ts`'s shared
+  `run()` kept only the last 20,000 characters of a command's stdout, unconditionally - fine for a
+  short log or an error message, silently wrong for the batched `docker inspect` call over every
+  container on a pass's networks, which `docker ps -a` lists newest-first, so the freshly attached
+  foreign container (exactly what the check exists to catch) was the one most likely cut. First fix
+  (raise the cap) was rejected on review: a bigger fixed cap still drops the beginning without
+  saying so, just at a bigger size - the pooler's own global dump and `docker inspect`'s own output
+  both grow with the install, so the same silent drop would recur. Settled instead on two modes:
+  the short tail stays the default, right for an error message; an opt-in `full` mode never
+  truncates and fails outright past a generous 32 MB limit instead, with a clear stderr message -
+  for the counting pass a failure already means unknown via the ordinary `code !== 0` path, never a
+  silent quiet. Three tests pin this down (the default still truncates; `full` survives past the old
+  cap; `full` fails outright past the new one).
+- A fourth: `startOnce`'s own scheduled tick called `runOnce()` with no options at all, so every
+  real pass fell back to `runOnce`'s own 180-minute default `windowMinutes` regardless of
+  `AUTO_SLEEP_INTERVAL_MINUTES` - found live, not guessed, when a gateway and pooler restart during
+  the fast 3-minute VM test still read "restarted" two full passes later, well past the point a
+  3-minute-real interval should have cleared it. In production, at the real 15-minute interval, an
+  ordinary gateway or pooler redeploy would have read every Supabase project as unknown for up to
+  three hours, not ~20-30 minutes. Fixed by having `startOnce` pass its own computed interval
+  through as `runOnce`'s `windowMinutes`, pinned down with a test using fake timers that fails
+  without the fix and passes with it (confirmed both ways before trusting it).
+- A fifth round, from a read of the counting code itself rather than a VM run - five more real
+  bugs, each given a failing test first: (1) `diffSupavisorActivity`'s restart and
+  too-stale-to-trust branches stored `nextCounters: previous` unchanged, so `lastReadAt` never
+  advanced and a project once flagged could never be judged again - both now store the pass's own
+  real reading with a fresh `lastReadAt`, verdict unknown once, same as the owner-limit and
+  `startOnce` fixes above in spirit: never stuck forever on one bad pass. (2) `findTenantMetric`
+  returned only the first matching Prometheus line for a tenant; a real dump carries one line per
+  label combination (user, pool mode), so a tenant with two users or both transaction and session
+  mode already has more than one line for the same metric - now summed. (3) The batched
+  `docker inspect` line parsing split on every `|`, but a container's own label can contain one (a
+  Traefik rule such as `` Host(`a`) || Host(`b`) ``) - `JSON.parse` then got a truncated fragment and
+  threw, uncaught, outside any per-project try/catch, ending the whole pass, PocketBase candidates
+  included. Splits on the first `|` only now; a parse failure anywhere in the batch makes the
+  foreign-container signal unknown for everyone that pass instead of throwing past the function at
+  all. (4) `diffGatewayActivity`'s restart check compared the gateway's own uptime against the
+  *configured* interval, not the real gap since this project was last read - `StoredGatewayCounters`
+  now carries its own `lastReadAt`, the same pattern Supavisor's side already had. (5) Supavisor
+  uptime `null` was silently read as "no restart" (`null < interval` is `false`); fixed to its own
+  explicit unknown reason, matching what the gateway side already did. An active Supabase project
+  missing from the network map entirely (no entry at all for its own slug, as opposed to the map
+  itself failing to read) read as "nothing foreign" - a real project always has at least one
+  network, so a missing entry means the map did not cover it, not that it found nothing; now
+  unknown. Also simplified the gateway's own per-project stats filter, previously one alternation
+  joined per candidate (grows without bound, would eventually be refused by the admin API at enough
+  projects) into one fixed pattern for every project at once, matched the same way the pooler's
+  global dump already is.
 
 - Untouched project, first look after 10 minutes: all counters 0, first reading, unknown - as
   expected, and indistinguishable from "reading the wrong clusters entirely", which is why the
@@ -496,49 +544,61 @@ claim.
   set - reads as foreign, including while stopped - and the shared gateway and the pooler's own
   relay, carrying their real `smbt.*` labels, correctly do not. (By hand; the function's own impure
   wiring was not separately run against this VM outside the three-pass table below.)
-- The real scheduler (`startOnce`, `src/instrumentation.ts`, `AUTO_SLEEP_INTERVAL_MINUTES`, default
-  **15 minutes** - see the design section above for why 30 was not a safe default) was left to fire
-  on its own, not invoked by hand, against the rebuilt-and-confirmed panel (commit `4dbc195`,
-  restarted 2026-12-31T19:18:26Z, build verified against the checkout before trusting the run - same
-  check as every earlier attempt). Three consecutive real passes, about 45 minutes, against one
-  untouched project (`hourproof`), one project given a single real request through the gateway
-  between the second and third pass (`usageproof`), and a second counterpart given one query through
-  the pooler only (`poolerproof`) - this time timed on purpose at the real worst case rather than
-  with time to spare: the shortest kind of query (connect, one `select 1`, disconnect), sent so the
-  tenant's pool's own ~120-second idle shutdown (`lib/supavisor/manager.ex`) would land just before
-  one of Supavisor's own 30-minute mark ticks (computed from `smbt-pooler`'s real container start
-  time, 2026-12-31T16:52:11Z, giving ticks at :22:11/:52:11 past every hour) - the tightest real
-  timing this design has to survive, not a comfortable one. A side log, separate from the three-pass
-  table, polled the real global dump once a minute from the moment of that query through the
-  following mark *and* sweep tick, to measure the real moment the line actually disappeared rather
-  than relying on the calculated one (see `/tmp/claude-1000/scratchpad/poolerproof-sidelog.log`).
+- The worst-cased ~45-minute real-time timing attempt above this bullet in an earlier draft (timed
+  deliberately against Supavisor's own ~30-minute mark-and-sweep tick) was abandoned on the
+  coordinator's own direction: it already had a reliable number from an earlier, separate measured
+  run (the global dump holding a closed connection's line for ~32-33 minutes, well past
+  `SUPAVISOR_SAFE_ELAPSED_SECONDS`'s own 25-minute margin), and what a fast run at a shortened
+  interval can check - the pipeline's correctness, not Supavisor's own timing, already proven - is
+  worth more per minute spent. Replaced with the table below.
+- The real scheduler (`startOnce`, `src/instrumentation.ts`), left to fire on its own at a
+  shortened `AUTO_SLEEP_INTERVAL_MINUTES=3` for this run only (never 3 in production - see the
+  design section above for why even 15, not 30, is the production default), against the
+  rebuilt-and-confirmed panel, build verified against the checkout before trusting each run (the
+  same check as every earlier attempt) - five candidates sharing one account
+  (`vmtest@example.test`, given a real `projectLimit` for this test, see the owner-limit bullet
+  above): `hourproof` (untouched throughout), `usageproof` (one real gateway request between
+  passes 2 and 3), `poolerproof` (one real `select 1` through the pooler between passes 2 and 3),
+  and `fnproof`/`rtproof` (sharing the same owner, so also candidates, left alone throughout - a
+  check that correctly finding more candidates than intended changes nothing for the ones that
+  were not touched).
 
-  | pass | time (UTC) | hourproof verdict | hourproof reason | usageproof (gateway) verdict | poolerproof (pooler-only, worst-cased) verdict |
-  |---|---|---|---|---|---|
-  | 1 | ~19:34 | PASS1_HOURPROOF_VERDICT | PASS1_HOURPROOF_REASON | PASS1_CP_VERDICT | PASS1_PP_VERDICT |
-  | 2 | ~19:49 | PASS2_HOURPROOF_VERDICT | PASS2_HOURPROOF_REASON | PASS2_CP_VERDICT | PASS2_PP_VERDICT |
-  | 3 | ~20:04 | PASS3_HOURPROOF_VERDICT | PASS3_HOURPROOF_REASON | PASS3_CP_VERDICT | PASS3_PP_VERDICT |
+  | pass | gateway/pooler (usageproof) | pooler (poolerproof) | untouched (hourproof) |
+  |---|---|---|---|
+  | 1 (first reading) | unknown, first reading | unknown, first reading | unknown, first reading |
+  | 2 (confirmed quiet) | unchanged | unchanged | unchanged |
+  | 3 (real traffic sent before this pass) | **used** - gateway `requestTotal` auth:1, rest:3 | **used** - supavisor queries:1, networkBytes:753 | unchanged |
+  | 4 (confirmed quiet again) | unchanged (counters held, no further use) | unchanged | unchanged |
 
-  Expected: hourproof unknown then unchanged then unchanged throughout; usageproof and poolerproof
-  both unchanged through pass 2, then both reading used at pass 3 - usageproof proving the gateway
-  side, poolerproof proving that the global Supavisor dump still holds a connection that already
-  closed even when deliberately timed at the tightest point in its own cleanup cycle (marked by then,
-  not yet swept - the sweep tick, ~20:22, falls after this table's own pass 3).
-
-  (TODO: fill in from the real run before this goes to the coordinator - see
-  `/tmp/claude-1000/scratchpad/hourproof-timeline.log` and `poolerproof-sidelog.log` on the host that
-  ran the VM. Four earlier attempts were discarded before reaching this point: stale build, the
-  uptime-restart-detection fix, the global-dump redesign, and the elapsed-time/15-minute-interval
-  correction - none of their partial output is reported here.)
-- hourproof's own panel page held open (repeated load, ~5 minutes) between passes 1 and 2: confirmed
-  by reading the page's own code first (no `iframe`, no client-side polling pointed at the project's
-  public, gateway-routed domain - just a link to Studio, opened separately) that a server-rendered
-  load and a real browser tab are equivalent here; `upstream_rq_total` for every one of hourproof's
-  clusters read identical before and after the five minutes.
-- Gateway restarted (`docker restart smbt-shared-gateway`): `server.uptime` reset to 0, read back as
-  unknown via the existing uptime check, recovered cleanly afterward.
-- Pooler restarted for a tenant with prior traffic and for one that never had any: both covered
-  above (case 4, and the ordinary "never seen" case respectively).
+  All four passes matched exactly what the design predicts, confirming the gateway and pooler
+  halves of the pipeline both work end to end against real infrastructure, not mocks (verified by
+  querying the database directly - the snapshot endpoint used for a first attempt at this table
+  turned out not to serialize `activityCounters`/`lastActiveAt` at all, a harness bug, not a product
+  one, caught before trusting a table built on it).
+- The foreign-container case needed its own pass, run separately after the shell.ts truncation bug
+  above was found and fixed: a one-off `alpine:3` container, no compose/smbt labels, attached to
+  `hourproof`'s own network and then stopped (`docker ps -a`, not `docker network inspect` - see
+  the design section). Confirmed via the database directly: `hourproof.lastActiveAt` moved to the
+  real pass time while `usageproof`/`poolerproof` kept their prior timestamps unchanged in the same
+  pass - the foreign-container signal flips the right project and only that one.
+- Restart fixtures, run again after the fifth round of bugs above (`startOnce`'s own `windowMinutes`
+  chief among them - this is exactly the case it was found from): `smbt-shared-gateway` and
+  `smbt-pooler` restarted together; the very next pass (within the real 3-minute interval) correctly
+  read every candidate as unknown, `lastActivityUnknownReason` naming both "the gateway restarted
+  since the last pass" and "the pooler restarted since the last pass"; the pass after that, once
+  real elapsed time genuinely cleared the restart window, correctly read every candidate back to a
+  clean, reason-free "nothing happened" - confirming both the gateway's own new real-elapsed-time
+  restart check and the `startOnce` interval fix together, not separately. The panel itself was then
+  restarted too: the next scheduled pass fired on the same real cadence and read the existing,
+  already-stored counters normally (a clean "nothing happened," not "first reading" again) -
+  confirming a panel restart loses no baseline, since every reading comes from the database, never
+  from anything held in the process's own memory.
+- hourproof's own panel page held open (repeated load, ~5 minutes), from an earlier run of this
+  same check: confirmed by reading the page's own code first (no `iframe`, no client-side polling
+  pointed at the project's public, gateway-routed domain - just a link to Studio, opened
+  separately) that a server-rendered load and a real browser tab are equivalent here;
+  `upstream_rq_total` for every one of hourproof's clusters read identical before and after the
+  five minutes.
 
 **Step 2 VM proof (not started - actual sleeping is not built yet):** quiet project sleeps; one
 REST call keeps it up; an open WebSocket past the window keeps it up; a direct `psql` client keeps
