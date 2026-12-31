@@ -1,0 +1,200 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- a small fake database */
+/**
+ * GET /api/platform/projects/<ref>/connection: a full personal access token (read is refused),
+ * only its own organization, only Supabase projects, and a body with nothing secret in it.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const db = vi.hoisted(() => ({
+  token: null as any,
+  user: null as any,
+  organization: null as any,
+  membership: null as any,
+  refs: [] as Array<{ ref: string; projectId: string }>,
+  projects: [] as Array<{ id: string; slug: string; status: string; engine: string; organizationId: string; envVars: Array<{ key: string; value: string }> }>,
+  audit: [] as any[],
+}))
+
+const platform = vi.hoisted(() => ({ requirePlatformAccess: vi.fn() }))
+
+vi.mock('@/lib/api-auth', () => ({}))
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    accessToken: {
+      findUnique: async ({ where }: any) => (db.token && db.token.tokenHash === where.tokenHash ? db.token : null),
+      update: async () => ({}),
+    },
+    user: { findUnique: async () => db.user },
+    organization: { findUnique: async () => db.organization },
+    organizationMember: { findUnique: async () => db.membership },
+    projectRef: { findUnique: async ({ where }: any) => db.refs.find((r) => r.ref === where.ref) ?? null },
+    project: {
+      findFirst: async ({ where }: any) =>
+        db.projects.find(
+          (p) =>
+            (where.id === undefined || p.id === where.id) &&
+            (where.organizationId === undefined || p.organizationId === where.organizationId) &&
+            (where.engine === undefined || p.engine === where.engine) &&
+            (where.status?.not === undefined || p.status !== where.status.not),
+        ) ?? null,
+    },
+    auditLog: {
+      create: async ({ data }: any) => void db.audit.push(data),
+      findUnique: async ({ where }: any) => db.audit.find((row) => row.id === where.id) ?? null,
+      update: async ({ where, data }: any) => void Object.assign(db.audit.find((row) => row.id === where.id), data),
+    },
+  },
+}))
+vi.mock('@/lib/api-tokens', () => ({
+  requirePlatformAccess: platform.requirePlatformAccess,
+  apiTokenErrorResponse: (error: unknown) => {
+    const e = error as { message?: string; status?: number }
+    return Response.json({ error: e.message ?? String(error) }, { status: e.status ?? 500 })
+  },
+}))
+
+import { mintAccessToken, resetRateLimits } from '@/lib/access-tokens'
+import { GET } from '@/app/api/platform/projects/[id]/connection/route'
+import { version } from '../package.json'
+
+const minted = mintAccessToken()
+const REF_OWN = 'a'.repeat(20)
+const REF_SECOND = 'b'.repeat(20)
+const REF_OTHER_ORG = 'c'.repeat(20)
+const REF_POCKETBASE = 'd'.repeat(20)
+const REF_UNKNOWN = 'z'.repeat(20)
+
+const personal = (token = minted.token) =>
+  new Request('https://panel.example.test/api/platform/projects/' + REF_OWN + '/connection', {
+    headers: { authorization: `Bearer ${token}`, 'x-forwarded-for': '203.0.113.1' },
+  })
+const platformToken = () =>
+  new Request('https://panel.example.test/api/platform/projects/' + REF_OWN + '/connection', {
+    headers: { authorization: 'Bearer smbt_not-a-personal-token' },
+  })
+const call = (request: Request, ref = REF_OWN) =>
+  GET(request as never, { params: Promise.resolve({ id: ref }) })
+
+beforeEach(() => {
+  resetRateLimits()
+  platform.requirePlatformAccess.mockReset()
+  db.token = {
+    id: 't1',
+    name: 'laptop',
+    tokenHash: minted.tokenHash,
+    access: 'full',
+    userId: 'u1',
+    organizationId: 'o1',
+    projectId: null,
+    revokedAt: null,
+    expiresAt: new Date(Date.now() + 600_000),
+  }
+  db.user = { id: 'u1', email: 'a@example.test', disabled: false, approval: 'approved' }
+  db.organization = { id: 'o1', ownerId: 'someone-else' }
+  db.membership = { role: 'developer', customRoleId: null, customRole: null }
+  db.refs = [
+    { ref: REF_OWN, projectId: 'p1' },
+    { ref: REF_SECOND, projectId: 'p2' },
+    { ref: REF_OTHER_ORG, projectId: 'p3' },
+    { ref: REF_POCKETBASE, projectId: 'p4' },
+  ]
+  db.projects = [
+    {
+      id: 'p1',
+      slug: 'db-one',
+      status: 'asleep',
+      engine: 'supabase',
+      organizationId: 'o1',
+      envVars: [
+        { key: 'POSTGRES_DB', value: 'appdb' },
+        { key: 'POSTGRES_PORT', value: '5433' },
+        { key: 'POSTGRES_PASSWORD', value: 'do-not-return-this' },
+        { key: 'SERVICE_ROLE_KEY', value: 'do-not-return-this-either' },
+      ],
+    },
+    { id: 'p2', slug: 'db-two', status: 'paused', engine: 'supabase', organizationId: 'o1', envVars: [] },
+    { id: 'p3', slug: 'db-three', status: 'active', engine: 'supabase', organizationId: 'o2', envVars: [] },
+    { id: 'p4', slug: 'pb-one', status: 'active', engine: 'pocketbase', organizationId: 'o1', envVars: [] },
+  ]
+  db.audit = []
+})
+
+describe('GET /api/platform/projects/<ref>/connection', () => {
+  it('returns exactly ref, slug, database, port, status and version to a full token', async () => {
+    const response = await call(personal())
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body).toEqual({
+      ref: REF_OWN,
+      slug: 'db-one',
+      database: 'appdb',
+      port: 5433,
+      status: 'asleep',
+      version,
+    })
+    expect(Object.keys(body).sort()).toEqual(['database', 'port', 'ref', 'slug', 'status', 'version'])
+    expect(JSON.stringify(body)).not.toContain('do-not-return-this')
+  })
+
+  it('falls back to postgres/5432 when the project has no database env', async () => {
+    db.token.projectId = 'p2'
+    const response = await call(personal(), REF_SECOND)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      ref: REF_SECOND,
+      slug: 'db-two',
+      database: 'postgres',
+      port: 5432,
+      status: 'paused',
+      version,
+    })
+  })
+
+  it('refuses a read token with 403', async () => {
+    db.token.access = 'read'
+    const response = await call(personal())
+    expect(response.status).toBe(403)
+    expect((await response.json()).message).toMatch(/full access token/)
+  })
+
+  it('answers 404 for a project of another organization', async () => {
+    const response = await call(personal(), REF_OTHER_ORG)
+    expect(response.status).toBe(404)
+    expect((await response.json()).message).toBe('Project not found')
+  })
+
+  it('answers 404 for another project of the same organization when the token is limited to one', async () => {
+    db.token.projectId = 'p1'
+    const response = await call(personal(), REF_SECOND)
+    expect(response.status).toBe(404)
+  })
+
+  it('answers 404 for a PocketBase project: only Supabase projects have this layout', async () => {
+    const response = await call(personal(), REF_POCKETBASE)
+    expect(response.status).toBe(404)
+  })
+
+  it('answers 404 for an unknown ref', async () => {
+    const response = await call(personal(), REF_UNKNOWN)
+    expect(response.status).toBe(404)
+  })
+
+  it('accepts a platform API token through requirePlatformAccess, for Supabase projects only', async () => {
+    platform.requirePlatformAccess.mockResolvedValue({ userId: 'u1', email: 'a@example.test', scope: 'read', kind: 'token' })
+
+    const ok = await call(platformToken())
+    expect(platform.requirePlatformAccess).toHaveBeenCalledWith(expect.anything(), 'read')
+    expect(ok.status).toBe(200)
+    expect(await ok.json()).toMatchObject({ ref: REF_OWN, slug: 'db-one', database: 'appdb', port: 5433, status: 'asleep', version })
+
+    expect((await call(platformToken(), REF_POCKETBASE)).status).toBe(404)
+    expect((await call(platformToken(), REF_UNKNOWN)).status).toBe(404)
+  })
+
+  it('passes through a platform refusal (401/403) from requirePlatformAccess', async () => {
+    platform.requirePlatformAccess.mockRejectedValue(Object.assign(new Error('Unauthorized'), { status: 401 }))
+    const response = await call(platformToken())
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual({ error: 'Unauthorized' })
+  })
+})

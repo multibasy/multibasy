@@ -52,6 +52,9 @@ whoever sent the SQL.
 PocketBase projects are not part of `/v1`. The same token reaches them on `/api/platform`: list,
 state, logs (full), pause and resume (full), backups (list; full takes one).
 
+**Connection info** (full token): `GET /api/platform/projects/<ref>/connection` gives a Supabase
+project's ref, slug, database name, in-container port, the panel's stored status word and the panel version — no host, password or key. A read token gets 403; another organization's project or a PocketBase one is 404.
+
 ## Project refs
 
 Every project has a **ref**, 20 lowercase letters that never change and are never given out again.
