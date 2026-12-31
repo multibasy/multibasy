@@ -13,6 +13,7 @@ import { ensureExtensionGuard } from './extension-guard'
 import { prisma } from './db'
 import { tenantContainerName } from './gateway'
 import { getProjectsBasePath } from './paths'
+import { NO_ROOM_TEXT, freeNetworks, setNotSeparated } from './network-room'
 import { privateNetworkName, separateServices } from './private-network'
 import { withProjectLock } from './project-lock'
 import { connectTenantNetwork, syncSharedGateway } from './tenant-gateway-apply'
@@ -20,6 +21,8 @@ import { connectTenantNetwork, syncSharedGateway } from './tenant-gateway-apply'
 const run = promisify(execFile)
 const MOVING = ['studio', 'meta', 'imgproxy', 'storage', 'api-gw']
 export const BEFORE_SUFFIX = '.before-separation'
+
+const hasNetwork = (name: string) => run('docker', ['network', 'inspect', name], { timeout: 10_000 }).then(() => true, () => false)
 
 const composeFile = (slug: string) => path.join(getProjectsBasePath(), slug, 'docker', 'docker-compose.yml')
 
@@ -108,6 +111,15 @@ export async function separateAllProjects(): Promise<{ separated: string[]; fail
   const projects = await prisma.project.findMany({ where: { engine: 'supabase', status: { not: 'deleted' } }, select: { id: true, slug: true } })
   const separated: string[] = []
   const failed: string[] = []
+  // What the pass needs, and what is there. Not known: each project is tried, and goes back alone.
+  const missing: string[] = []
+  for (const project of projects) {
+    if (!(await hasNetwork(privateNetworkName(project.slug)))) missing.push(project.slug)
+  }
+  const free = missing.length ? await freeNetworks(missing.length) : 0
+  if (missing.length && free === null) console.warn('[separation] free Docker networks cannot be counted; going on one project at a time')
+  const noRoom = new Set(free === null ? [] : missing.slice(free))
+  if (noRoom.size) console.error(`[separation] ${noRoom.size} project(s) NOT separated: ${[...noRoom].join(', ')}. ${NO_ROOM_TEXT}`)
   for (const project of projects) {
     // A stopped database gets it when it is next resumed.
     if ((await stateOf(project.slug, 'db'))?.running) {
@@ -115,6 +127,10 @@ export async function separateAllProjects(): Promise<{ separated: string[]; fail
         failed.push(project.slug)
         console.error(`[extensions] ${project.slug}: the guard was not written: ${error instanceof Error ? error.message : error}`)
       })
+    }
+    if (noRoom.has(project.slug)) {
+      failed.push(project.slug)
+      continue
     }
     try {
       if ((await withProjectLock(project.id, () => separateProject(project.slug))) === 'separated') {
@@ -128,5 +144,6 @@ export async function separateAllProjects(): Promise<{ separated: string[]; fail
   }
   // The listeners lose their route to postgres-meta, and the gateway joins the new networks.
   if (projects.length) await syncSharedGateway()
+  setNotSeparated([...new Set(failed)])
   return { separated, failed }
 }

@@ -1,5 +1,6 @@
 import { withProjectLock } from '@/lib/project-lock'
 import { guardExtensions } from './extension-guard'
+import { NO_ROOM_TEXT, freeNetworks } from './network-room'
 import { separateServices } from './private-network'
 import { separateComposeFile } from './private-network-apply'
 import { guardedStart } from '@/lib/start-guard'
@@ -228,6 +229,9 @@ export async function createProject(
     const requestedOptional = requestedRaw as OptionalService[]
     const passwordError = options.databasePassword ? databasePasswordError(options.databasePassword) : null
     if (passwordError) return { success: false, error: passwordError }
+    // Its own network and the private one: said before anything is made.
+    const room = await freeNetworks(2)
+    if (room !== null && room < 2) return { success: false, error: NO_ROOM_TEXT }
     // Generate unique slug
     const timestamp = Date.now()
     // Two projects of one name must not share an address: the later one gets `name-2`.

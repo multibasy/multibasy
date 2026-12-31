@@ -7,6 +7,8 @@ interface Data {
   diskFloorGb: number
   freeMemoryGb: number
   freeDiskGb: number
+  notSeparated?: string[]
+  networkHelp?: string
 }
 
 const FIELDS = [
@@ -52,6 +54,12 @@ export function CapacitySettings() {
       <p className="mt-1 text-xs text-muted-foreground">
         Below this no database is created or woken, for anyone. Running ones are not touched.
       </p>
+      {data.notSeparated?.length ? (
+        <p role="alert" className="mt-3 text-xs text-destructive">
+          These projects are NOT yet on their own private network: {data.notSeparated.join(', ')}. The panel log says why for each.
+          If there was no free network: {data.networkHelp}
+        </p>
+      ) : null}
       <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-6">
         {FIELDS.map((field) => (
           <label key={field.id} className="flex items-center gap-2 text-sm text-foreground">

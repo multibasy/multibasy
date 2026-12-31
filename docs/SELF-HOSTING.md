@@ -38,6 +38,18 @@ The panel is served over HTTPS only. On a server without a public address no cer
 
 Containers for the panel, its database, Traefik and the shared gateway. Everything they keep is under `/data`. The panel has the Docker socket, so treat its administrator account like root on the server.
 
+## Networks
+
+Each Supabase project uses two Docker networks. With Docker's default address pools a server can make about 31, so about 12 Supabase projects. When none is free, creating a project says so, and after an upgrade the administration page lists the projects that are still on the older layout.
+
+To get more, add address pools to `/etc/docker/daemon.json` (keep what is already in the file). Choose a range that no network or VPN of yours uses:
+
+```json
+{ "default-address-pools": [ { "base": "10.200.0.0/16", "size": 24 } ] }
+```
+
+Then restart Docker (`sudo systemctl restart docker`). This stops every container for a moment. Networks that exist keep their addresses. Restart the panel afterwards so that the projects left out are done.
+
 ## Back up
 
 By default every copy stays on the server, so copy `/data`, including `/data/install.env`, to another machine. The panel can instead keep its encrypted vault elsewhere (`BACKUP_VAULT_REPOSITORY`); we have tried that only against a test S3 server. See [backups](backups.md).

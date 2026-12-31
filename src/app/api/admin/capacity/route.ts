@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 
 import { recordAudit, requirePanelOwner } from '@/lib/access'
+import { NO_ROOM_TEXT, notSeparated } from '@/lib/network-room'
 import { MAX_FLOOR_GB, freeDiskGb, freeMemoryGb, readCapacityFloors, writeCapacityFloors } from '@/lib/server-capacity'
 
 export const dynamic = 'force-dynamic'
@@ -10,7 +11,7 @@ export async function GET(request: NextRequest) {
   const auth = await requirePanelOwner(request)
   if (auth.response) return auth.response
   const [floors, memory, disk] = await Promise.all([readCapacityFloors(), freeMemoryGb(), freeDiskGb()])
-  return NextResponse.json({ ...floors, freeMemoryGb: memory, freeDiskGb: disk })
+  return NextResponse.json({ ...floors, freeMemoryGb: memory, freeDiskGb: disk, notSeparated: notSeparated(), networkHelp: NO_ROOM_TEXT })
 }
 
 export async function PUT(request: NextRequest) {
