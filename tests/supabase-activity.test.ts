@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   diffGatewayActivity,
   diffSupavisorActivity,
+  enabledGatewayServices,
   findTenantMetric,
   foreignContainers,
   gatewayStatsFilter,
@@ -12,6 +13,8 @@ import {
   readGatewayReading,
   readServerUptimeSeconds,
 } from '@/lib/supabase-activity'
+
+const ALL_SERVICES = enabledGatewayServices(['core', 'storage', 'realtime', 'functions'])
 
 describe('parseEnvoyStats', () => {
   it('reads key: value lines, ignores anything else', () => {
@@ -65,7 +68,7 @@ describe('diffGatewayActivity', () => {
   })
 
   it('first reading is unknown, never "unused" - nothing yet to compare against', () => {
-    const result = diffGatewayActivity(null, steadyReading(5), 3600, 180)
+    const result = diffGatewayActivity(null, steadyReading(5), ALL_SERVICES, 3600, 180)
     expect(result.unknown).toBe(true)
     expect(result.used).toBe(false)
     expect(result.nextCounters.requestTotal.auth).toBe(5)
@@ -73,46 +76,89 @@ describe('diffGatewayActivity', () => {
 
   it('an unchanged total across a whole pass is read as nothing happened', () => {
     const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } }
-    const result = diffGatewayActivity(previous, steadyReading(5), 3600, 180)
+    const result = diffGatewayActivity(previous, steadyReading(5), ALL_SERVICES, 3600, 180)
     expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: previous })
   })
 
   it('any change, even a drop (a counter reset), is read as activity - the generous direction', () => {
     const previous = { requestTotal: { auth: 50, rest: 5, storage: 5, realtime: 5, functions: 5 } }
-    const result = diffGatewayActivity(previous, steadyReading(5), 3600, 180) // auth: 50 -> 5
+    const result = diffGatewayActivity(previous, steadyReading(5), ALL_SERVICES, 3600, 180) // auth: 50 -> 5
     expect(result.used).toBe(true)
     expect(result.unknown).toBe(false)
   })
 
-  it('an open connection or in-flight request counts as used even with an unchanged total', () => {
+  it('an in-flight request, or a held-open WebSocket, counts as used even with an unchanged total', () => {
     const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } }
     const reading = steadyReading(5)
-    reading.realtime.connectionsActive = 1
-    const result = diffGatewayActivity(previous, reading, 3600, 180)
+    reading.realtime.requestsActive = 1
+    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180)
     expect(result.used).toBe(true)
+  })
+
+  it('an idle pooled connection (cx_active alone) does NOT count as used - confirmed in the VM: it outlives the one request that opened it', () => {
+    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } }
+    const reading = steadyReading(5)
+    reading.realtime.connectionsActive = 1 // requestsActive stays 0 - just idle keep-alive
+    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180)
+    expect(result.used).toBe(false)
   })
 
   it('a restart since the last pass (uptime shorter than the interval) is unknown regardless of the counters', () => {
     const previous = { requestTotal: { auth: 50, rest: 50, storage: 50, realtime: 50, functions: 50 } }
-    const result = diffGatewayActivity(previous, steadyReading(0), 60, 180) // every counter dropped to 0
+    const result = diffGatewayActivity(previous, steadyReading(0), ALL_SERVICES, 60, 180) // every counter dropped to 0
     expect(result.unknown).toBe(true)
     expect(result.used).toBe(false)
     expect(result.reason).toMatch(/restarted/)
   })
 
   it('an unreadable admin API (uptime null) is unknown, and still stores whatever it saw', () => {
-    const result = diffGatewayActivity(null, steadyReading(5), null, 180)
+    const result = diffGatewayActivity(null, steadyReading(5), ALL_SERVICES, null, 180)
     expect(result.unknown).toBe(true)
     expect(result.nextCounters.requestTotal.auth).toBe(5)
   })
 
-  it('a missing counter for any one service is unknown for the whole pass, never partial', () => {
+  it('a missing counter for an enabled service is unknown for the whole pass, never partial', () => {
     const reading = steadyReading(5)
     delete (reading as Record<string, unknown>).rest
     const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } }
-    const result = diffGatewayActivity(previous, reading, 3600, 180)
+    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180)
     expect(result.unknown).toBe(true)
     expect(result.reason).toMatch(/missing/)
+  })
+
+  it('a service the project does not have is "not there," not unknown - most projects lack realtime and functions', () => {
+    const reading = steadyReading(5)
+    delete (reading as Record<string, unknown>).realtime
+    delete (reading as Record<string, unknown>).functions
+    const coreAndStorage = enabledGatewayServices(['core', 'storage'])
+    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5 } }
+    const result = diffGatewayActivity(previous, reading, coreAndStorage, 3600, 180)
+    expect(result.unknown).toBe(false)
+    expect(result.used).toBe(false)
+    expect(result.nextCounters.requestTotal.realtime).toBeUndefined()
+  })
+
+  it('a service switched on later starts with its own first reading = unknown once, even though the project already had other counters', () => {
+    const reading = steadyReading(5)
+    // realtime is new this pass: no prior entry for it, even though auth/rest/storage do have one.
+    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5 } }
+    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180)
+    expect(result.unknown).toBe(true)
+    expect(result.reason).toMatch(/first reading/)
+    expect(result.nextCounters.requestTotal.realtime).toBe(5)
+  })
+})
+
+describe('enabledGatewayServices', () => {
+  it('core always brings auth and rest; dashboard (studio, meta) brings nothing gateway-counted', () => {
+    expect(enabledGatewayServices(['core'])).toEqual(new Set(['auth', 'rest']))
+    expect(enabledGatewayServices(['core', 'dashboard'])).toEqual(new Set(['auth', 'rest']))
+  })
+
+  it('storage, realtime and functions each add exactly their own service', () => {
+    expect(enabledGatewayServices(['core', 'storage', 'realtime', 'functions'])).toEqual(
+      new Set(['auth', 'rest', 'storage', 'realtime', 'functions'])
+    )
   })
 })
 

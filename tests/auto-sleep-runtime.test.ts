@@ -7,7 +7,13 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const db = vi.hoisted(() => ({ project: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() }, user: { findUnique: vi.fn() } }))
+const db = vi.hoisted(() => ({
+  project: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+  user: { findUnique: vi.fn() },
+  // Default: every gateway-counted service enabled, so existing tests exercise all five clusters
+  // unless a test asks otherwise.
+  projectEnvVar: { findFirst: vi.fn(async () => ({ value: 'core,storage,realtime,functions' })) },
+}))
 vi.mock('@/lib/db', () => ({ prisma: db }))
 
 const docker = vi.hoisted(() => ({ containerState: vi.fn(), readProxyStatusChecked: vi.fn() }))
@@ -34,7 +40,7 @@ const pooler = vi.hoisted(() => ({ readSupavisorTenantMetrics: vi.fn() }))
 vi.mock('@/lib/pooler', () => pooler)
 // Default: no networks found for any slug, so checkForeignContainers reads as "nothing to report"
 // (used: false, unknown: false) for every test that does not care about this signal.
-const shell = vi.hoisted(() => ({ run: vi.fn(async () => ({ code: 0, stdout: '', stderr: '' })) }))
+const shell = vi.hoisted(() => ({ run: vi.fn(async (_cmd: string, _args: string[]) => ({ code: 0, stdout: '', stderr: '' })) }))
 vi.mock('@/lib/shell', () => shell)
 const fsp = vi.hoisted(() => ({ readFile: vi.fn() }))
 vi.mock('node:fs/promises', () => ({ default: fsp, ...fsp }))
@@ -207,6 +213,25 @@ describe('runOnce: deciding whom to sleep', () => {
     expect(secondCall[0].data.lastActiveAt).toEqual(now)
     expect(secondCall[0].data.lastActivityUnknownReason).toBeNull()
     expect(action.putProjectToSleep).not.toHaveBeenCalled() // still never slept - this is step 1
+  })
+
+  it('a project without realtime or functions (most of them - both are opt-in) is never unknown just because those clusters have no numbers', async () => {
+    db.projectEnvVar.findFirst.mockResolvedValue({ value: 'core,storage' })
+    // Only auth/rest/storage in the stats text - no realtime or functions cluster at all, as a
+    // real project without those groups would actually look.
+    const coreAndStorage = ['auth', 'rest', 'storage']
+      .map((s) => `cluster.p2-slug-${s}.upstream_rq_total: 5\ncluster.p2-slug-${s}.upstream_rq_active: 0\ncluster.p2-slug-${s}.upstream_cx_active: 0\n`)
+      .join('') + 'server.uptime: 999999\n'
+    gateway.gatewayAdminRequest.mockResolvedValue(coreAndStorage)
+    pooler.readSupavisorTenantMetrics.mockResolvedValue('supavisor_client_queries_count{tenant="p2-slug"} 3\n')
+    await run([candidate({
+      id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
+      activityCounters: { gateway: { requestTotal: { auth: 5, rest: 5, storage: 5 } }, supavisor: { queries: 3, networkBytes: 0 } },
+    })])
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+    // Unchanged totals, no realtime/functions to report missing - a clean "nothing happened", not unknown.
+    expect(call[0].data.lastActivityUnknownReason).toBeNull()
+    expect(call[0].data.activityCounters.gateway.requestTotal.realtime).toBeUndefined()
   })
 
   it('neither the gateway nor Supavisor\'s own metrics can be read: unknown reason stored, lastActiveAt left alone', async () => {

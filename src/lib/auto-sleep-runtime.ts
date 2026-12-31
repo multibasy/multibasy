@@ -53,6 +53,7 @@ import { readSupavisorTenantMetrics } from '@/lib/pooler'
 import {
   diffGatewayActivity,
   diffSupavisorActivity,
+  enabledGatewayServices,
   findTenantMetric,
   foreignContainers,
   gatewayStatsFilter,
@@ -65,6 +66,7 @@ import {
   type StoredGatewayCounters,
   type StoredSupavisorCounters,
 } from '@/lib/supabase-activity'
+import { ENABLED_SERVICES_KEY, parseEnabledGroups } from '@/lib/service-groups'
 import { run } from '@/lib/shell'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -293,8 +295,10 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
     try {
       const stored = (candidate.activityCounters as StoredActivityCounters | null) ?? {}
 
+      const enabledRow = await prisma.projectEnvVar.findFirst({ where: { key: ENABLED_SERVICES_KEY, project: { slug: candidate.slug } } })
+      const enabledServices = enabledGatewayServices(parseEnabledGroups(enabledRow?.value))
       const gatewayReading = gatewayStats ? readGatewayReading(gatewayStats, candidate.slug) : {}
-      const gatewayVerdict = diffGatewayActivity(stored.gateway ?? null, gatewayReading, uptimeSeconds, pollIntervalSeconds)
+      const gatewayVerdict = diffGatewayActivity(stored.gateway ?? null, gatewayReading, enabledServices, uptimeSeconds, pollIntervalSeconds)
 
       let supavisorVerdict: ReturnType<typeof diffSupavisorActivity>
       try {

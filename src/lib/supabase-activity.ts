@@ -59,6 +59,12 @@ export const SERVER_UPTIME_FILTER = '^server\\.uptime$'
 export interface GatewayServiceReading {
   requestTotal: number | null
   requestsActive: number | null
+  /**
+   * Kept for the spec table, not read as a signal: confirmed in the VM that an idle, fully
+   * finished HTTP/1 connection stays pooled (this at 1) long after its one request completed, so
+   * it cannot tell "in use" from "was used once, now idle." `requestsActive` is the one that only
+   * reads 1 while a request, or an upgraded WebSocket such as Realtime, is genuinely still open.
+   */
   connectionsActive: number | null
 }
 
@@ -86,6 +92,28 @@ export interface StoredGatewayCounters {
   requestTotal: Partial<Record<GatewayCountedService, number>>
 }
 
+/**
+ * Which of GATEWAY_COUNTED_SERVICES an enabled service group (service-groups.ts) turns on. A
+ * project without a group (realtime, functions, or - before ADR-0003 phase 4 - storage) has no
+ * cluster worth reading for it: that is "not there," never "unknown," or a project missing
+ * realtime and functions (most of them, since both are opt-in) could never be judged at all.
+ * `dashboard` (studio, meta) has no entry: neither is in GATEWAY_COUNTED_SERVICES (module doc).
+ */
+const GROUP_GATEWAY_SERVICES: Partial<Record<string, readonly GatewayCountedService[]>> = {
+  core: ['auth', 'rest'],
+  storage: ['storage'],
+  realtime: ['realtime'],
+  functions: ['functions'],
+}
+
+export function enabledGatewayServices(enabledGroups: readonly string[]): Set<GatewayCountedService> {
+  const out = new Set<GatewayCountedService>()
+  for (const group of enabledGroups) {
+    for (const service of GROUP_GATEWAY_SERVICES[group] ?? []) out.add(service)
+  }
+  return out
+}
+
 export interface ActivityVerdict<Counters> {
   used: boolean
   /** Never "unused" on this reading - see module doc. */
@@ -102,15 +130,19 @@ export interface ActivityVerdict<Counters> {
 export function diffGatewayActivity(
   previous: StoredGatewayCounters | null,
   reading: GatewayReading,
+  enabledServices: ReadonlySet<GatewayCountedService>,
   uptimeSeconds: number | null,
   pollIntervalSeconds: number
 ): ActivityVerdict<StoredGatewayCounters> {
   const nextRequestTotal: Partial<Record<GatewayCountedService, number>> = {}
   let missing = false
+  let firstReading = false
   let openNow = false
   let changed = false
 
   for (const service of GATEWAY_COUNTED_SERVICES) {
+    // A service the project does not have is "not there," not "unknown" - see enabledGatewayServices.
+    if (!enabledServices.has(service)) continue
     const entry = reading[service]
     if (!entry || entry.requestTotal === null) {
       missing = true
@@ -118,8 +150,12 @@ export function diffGatewayActivity(
     }
     nextRequestTotal[service] = entry.requestTotal
     const before = previous?.requestTotal[service]
-    if (before !== undefined && before !== entry.requestTotal) changed = true
-    if ((entry.requestsActive ?? 0) > 0 || (entry.connectionsActive ?? 0) > 0) openNow = true
+    // Undefined (not 0) either on this project's very first reading, or the first one after this
+    // particular service was switched on later - both are "nothing yet to compare against" for
+    // this service specifically, not a project-wide `previous === null` check.
+    if (before === undefined) firstReading = true
+    else if (before !== entry.requestTotal) changed = true
+    if ((entry.requestsActive ?? 0) > 0) openNow = true
   }
 
   const nextCounters: StoredGatewayCounters = { requestTotal: nextRequestTotal }
@@ -127,7 +163,7 @@ export function diffGatewayActivity(
   if (uptimeSeconds === null) return { used: false, unknown: true, reason: 'the gateway\'s admin API could not be read', nextCounters }
   if (missing) return { used: false, unknown: true, reason: 'a counter was missing from the gateway\'s own stats', nextCounters }
   if (uptimeSeconds < pollIntervalSeconds) return { used: false, unknown: true, reason: 'the gateway restarted since the last pass', nextCounters }
-  if (previous === null) return { used: false, unknown: true, reason: 'first reading: nothing yet to compare against', nextCounters }
+  if (firstReading) return { used: false, unknown: true, reason: 'first reading: nothing yet to compare against', nextCounters }
   return { used: changed || openNow, unknown: false, reason: null, nextCounters }
 }
 
