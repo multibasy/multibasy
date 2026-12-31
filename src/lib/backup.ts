@@ -139,6 +139,7 @@ export interface BackupJson {
   sizeBytes: number | string | null
   sha256: string | null
   error: string | null
+  hasPermissions: boolean
   restoreCount: number
   lastRestoredAt: string | null
   createdAt: string
@@ -155,6 +156,7 @@ export function serializeBackup(row: {
   sizeBytes: bigint | null
   sha256: string | null
   error: string | null
+  hasPermissions?: boolean
   restoreCount: number
   lastRestoredAt: Date | null
   createdAt: Date
@@ -176,6 +178,7 @@ export function serializeBackup(row: {
     sizeBytes: size,
     sha256: row.sha256,
     error: row.error,
+    hasPermissions: row.hasPermissions ?? false,
     restoreCount: row.restoreCount,
     lastRestoredAt: row.lastRestoredAt ? row.lastRestoredAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
@@ -474,7 +477,7 @@ export async function createDatabaseBackup(
   }
   await prisma.projectBackup.update({
     where: { id: row.id },
-    data: { status: 'completed', sizeBytes: BigInt(stat.size), sha256, completedAt: new Date(), hasRoles },
+    data: { status: 'completed', sizeBytes: BigInt(stat.size), sha256, completedAt: new Date(), hasRoles, hasPermissions: !!own?.public },
   })
 
   return { id: row.id, fileName, sizeBytes: stat.size, sha256 }
@@ -661,7 +664,7 @@ export async function restoreDatabaseBackup(
   backupId: string,
   target: { id: string; slug: string; status: string },
   options: { overwrite?: boolean } = {}
-): Promise<{ restoredFrom: string; target: string; tables: number }> {
+): Promise<{ restoredFrom: string; target: string; tables: number; openTables?: string[] }> {
   const backup = await prisma.projectBackup.findUnique({ where: { id: backupId } })
   if (!backup) throw new Error(`Backup ${backupId} not found`)
 
@@ -795,7 +798,18 @@ export async function restoreDatabaseBackup(
     restoredFrom: backup.fileName,
     target: target.slug,
     tables: await publicTableCount(target.slug),
+    ...(own?.public ? {} : { openTables: await openPublicTables(container, database) }),
   }
+}
+
+/** Tables in `public` that a visitor or a signed-in user reaches with no row level security in the way. */
+async function openPublicTables(container: string, database: string): Promise<string[]> {
+  const found = await tenantSql(container, database, 'postgres', `
+    select coalesce(json_agg(c.oid::regclass::text order by 1), '[]') from pg_class c
+    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and not c.relrowsecurity
+      and exists (select 1 from unnest(array['anon', 'authenticated']) r
+        where has_table_privilege(r, c.oid, 'select, insert, update, delete') or has_any_column_privilege(r, c.oid, 'select, insert, update'))`)
+  return JSON.parse(found) as string[]
 }
 
 /**

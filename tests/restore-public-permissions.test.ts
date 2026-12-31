@@ -153,6 +153,19 @@ describe.runIf(process.env.PG_TEST === '1')('permissions in public after a resto
     expect(sql(TARGET, PERMISSIONS).split('\n')).toEqual(before.split('\n'))
   })
 
+  it('names the open tables after a backup that did not save them', async () => {
+    const row = rows.get(backup.id)!
+    const file = row.filePath as string
+    const genuine = await fs.readFile(manifestPath(file))
+    const older = (await readManifest(file, row.sha256 as string))!
+    delete older.public
+    await writeManifest(file, row.sha256 as string, older)
+    const done = await restoreDatabaseBackup(backup.id, { id: 't', slug: TARGET, status: 'active' }, { overwrite: true })
+    await fs.writeFile(manifestPath(file), genuine)
+    expect(done.openTables).toContain('public.open')
+    expect(done.openTables).not.toContain('public.guarded')
+  })
+
   it('hold when restored over the same project', async () => {
     sql(SOURCE, 'grant all on public.closed, public.peek to anon; grant execute on function public.internal() to public; alter table public.guarded disable row level security')
     await restoreDatabaseBackup(backup.id, { id: 's', slug: SOURCE, status: 'active' }, { overwrite: true })

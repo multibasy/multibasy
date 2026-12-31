@@ -142,6 +142,8 @@ model ProjectBackup {
   error          String?
   // The panel saved roles or grants beside this dump; without that file it cannot be restored in full.
   hasRoles       Boolean   @default(false)
+  // The same file says who may do what in `public`; a restore without it sets the defaults.
+  hasPermissions Boolean   @default(false)
   restoreCount   Int       @default(0)
   lastRestoredAt DateTime?
   createdAt      DateTime  @default(now())

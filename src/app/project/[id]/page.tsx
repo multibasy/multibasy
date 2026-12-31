@@ -202,6 +202,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           sizeBytes: b.sizeBytes,
           createdAt: b.createdAt,
           restoreCount: b.restoreCount,
+          hasPermissions: b.hasPermissions,
         }))}
       />
       <p className="mx-auto max-w-5xl px-6 pb-10 text-xs text-muted-foreground">

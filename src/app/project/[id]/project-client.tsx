@@ -41,6 +41,7 @@ type BackupRow = {
   sizeBytes: number | string | null
   createdAt: string
   restoreCount: number
+  hasPermissions?: boolean
 }
 
 const STATUS_TONE: Record<string, string> = {
@@ -323,8 +324,12 @@ export function ProjectClient({
     }
   }
 
-  async function restore(backupId: string, fileName: string) {
-    if (!confirm(`Restore ${fileName} into this project? Current data will be replaced.`)) return
+  async function restore({ id: backupId, kind, fileName, hasPermissions }: BackupRow) {
+    const note =
+      kind === 'database' && !hasPermissions
+        ? '\n\nThis backup does not hold the permissions of `public`: every restored table and function gets the defaults, which anon and authenticated can use. Check them afterwards.'
+        : ''
+    if (!confirm(`Restore ${fileName} into this project? Current data will be replaced.${note}`)) return
     setBusy(backupId)
     setError(null)
     setNotice(null)
@@ -336,7 +341,12 @@ export function ProjectClient({
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error ?? 'Restore failed.')
-      setNotice('Restore complete.')
+      const open: string[] = json.restore?.openTables ?? []
+      setNotice(
+        open.length
+          ? `Restore complete. Check these tables now: anon or authenticated reaches them and they have no row level security: ${open.join(', ')}`
+          : 'Restore complete.'
+      )
       router.refresh()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Restore failed.')
@@ -719,7 +729,7 @@ export function ProjectClient({
                   )}
                   {can('backup:restore') && (
                     <button
-                      onClick={() => void restore(b.id, b.fileName)}
+                      onClick={() => void restore(b)}
                       disabled={busy === b.id}
                       className="flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs hover:border-amber-500/50 hover:text-amber-300 disabled:opacity-50"
                       title="Restore this backup into this project"
