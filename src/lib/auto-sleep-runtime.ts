@@ -8,7 +8,7 @@
  * limit itself (account-capacity.ts).
  *
  * "Used" per specs/018 is checked from two sources, never from the database's own activity:
- *   - PocketBase: the proxy's own idle tracking (docker.readProxyStatus/status.json), already the
+ *   - PocketBase: the proxy's own idle tracking (docker.readProxyStatusChecked/status.json), already the
  *     source of truth for wake-on-request's own ranking - reused here rather than duplicated. A
  *     project with "sleep when idle" turned off (idleMinutes === 0, the owner's own "keep this
  *     awake") is exempt, the same way a project with cron is - including a PocketBase hook with
@@ -44,7 +44,7 @@ import { recordAudit } from '@/lib/access'
 import { sendAutoSleepMail } from '@/lib/panel-mail'
 import { hasCronDatabase } from '@/lib/cron-database'
 import { getProjectsBasePath } from '@/lib/paths'
-import { containerState, readProxyStatus, stopContainer } from '@/lib/engines/pocketbase/docker'
+import { containerState, readProxyStatusChecked, stopContainer } from '@/lib/engines/pocketbase/docker'
 import { containerName } from '@/lib/engines/pocketbase/names'
 import { readProjectRequestActivity } from '@/lib/project-requests'
 import fs from 'node:fs/promises'
@@ -127,21 +127,31 @@ async function seedFirstReading(candidate: Candidate, now: Date): Promise<void> 
   candidate.activityUnknown = true
 }
 
-/** Fold the proxy's own tracking into the DB column for every PocketBase candidate, one read. */
+/**
+ * Fold the proxy's own tracking into the DB column for every PocketBase candidate, one read.
+ *
+ * Uses readProxyStatusChecked, not readProxyStatus - the real reader never throws, it returns
+ * `{}` on a missing or unreadable file (and report() only rewrites status.json when something
+ * changes, so an untouched file can look identical whether the proxy is fine or has stopped
+ * writing). readProxyStatus's own `{}` would make every candidate look like "no entry," which
+ * seedFirstReading below only protects the first time a project is ever seen - every later pass
+ * would read it as "still nothing to report" and eventually sleep a project that is actually in
+ * use. readProxyStatusChecked's `null` catches all three cases (missing, unreadable, stale) apart
+ * from a genuinely fresh, empty reading.
+ */
 async function syncPocketbaseActivity(candidates: Candidate[], now: Date): Promise<void> {
   const pbCandidates = candidates.filter((c) => c.engine === 'pocketbase')
   if (pbCandidates.length === 0) return
-  let status: Awaited<ReturnType<typeof readProxyStatus>>
-  try {
-    status = await readProxyStatus()
-  } catch (error) {
-    console.warn('[auto-sleep] could not read the PocketBase proxy status - nothing counted as used this pass:', error)
+  const checked = await readProxyStatusChecked()
+  if (!checked) {
+    console.warn('[auto-sleep] the PocketBase proxy status is missing, unreadable or stale - nothing counted as used this pass')
     for (const candidate of pbCandidates) {
       candidate.activityUnknown = true
       await seedFirstReading(candidate, now)
     }
     return
   }
+  const status = checked.entries
   for (const candidate of pbCandidates) {
     const entry = status[containerName(candidate.slug)]
     if (!entry) {

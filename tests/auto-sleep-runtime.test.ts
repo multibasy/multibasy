@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const db = vi.hoisted(() => ({ project: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() }, user: { findUnique: vi.fn() } }))
 vi.mock('@/lib/db', () => ({ prisma: db }))
 
-const docker = vi.hoisted(() => ({ containerState: vi.fn(), readProxyStatus: vi.fn(), stopContainer: vi.fn() }))
+const docker = vi.hoisted(() => ({ containerState: vi.fn(), readProxyStatusChecked: vi.fn(), stopContainer: vi.fn() }))
 vi.mock('@/lib/engines/pocketbase/docker', () => docker)
 
 const capacity = vi.hoisted(() => ({ readAutoSleepDays: vi.fn() }))
@@ -37,7 +37,7 @@ describe('runOnce: reconciling an asleep row whose container is still running', 
   beforeEach(() => {
     vi.clearAllMocks()
     capacity.readAutoSleepDays.mockResolvedValue(2)
-    docker.readProxyStatus.mockResolvedValue({})
+    docker.readProxyStatusChecked.mockResolvedValue({ entries: {}, generatedAt: new Date() })
     // Right before acting, a fresh read of the row: still asleep, unless a test says otherwise.
     db.project.findUnique.mockResolvedValue({ status: 'asleep' })
   })
@@ -97,7 +97,7 @@ describe('runOnce: deciding whom to sleep', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     capacity.readAutoSleepDays.mockResolvedValue(2)
-    docker.readProxyStatus.mockResolvedValue({})
+    docker.readProxyStatusChecked.mockResolvedValue({ entries: {}, generatedAt: now })
     requests.readProjectRequestActivity.mockResolvedValue({ totalRequests: 0, coveredTo: null })
     db.project.update.mockResolvedValue({})
     db.project.findUnique.mockResolvedValue({ status: 'asleep' }) // the stranded-container re-check; none stranded in these tests
@@ -112,16 +112,18 @@ describe('runOnce: deciding whom to sleep', () => {
   }
 
   it('never sleeps a PocketBase project with "sleep when idle" turned off, however long its proxy says it has been idle', async () => {
-    docker.readProxyStatus.mockResolvedValue({
-      'p1-slug-pb': { running: false, lastActiveAt: new Date(now.getTime() - 100 * DAY).toISOString() },
+    docker.readProxyStatusChecked.mockResolvedValue({
+      entries: { 'p1-slug-pb': { running: false, lastActiveAt: new Date(now.getTime() - 100 * DAY).toISOString() } },
+      generatedAt: now,
     })
     await run([candidate({ idleMinutes: 0 })])
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
   })
 
   it('sleeps a PocketBase project once its real idle reading clears the window, mailed as pocketbase', async () => {
-    docker.readProxyStatus.mockResolvedValue({
-      'p1-slug-pb': { running: false, lastActiveAt: new Date(now.getTime() - 3 * DAY).toISOString() },
+    docker.readProxyStatusChecked.mockResolvedValue({
+      entries: { 'p1-slug-pb': { running: false, lastActiveAt: new Date(now.getTime() - 3 * DAY).toISOString() } },
+      generatedAt: now,
     })
     await run([candidate()])
     expect(action.putProjectToSleep).toHaveBeenCalledWith('p1', expect.any(Function))
@@ -130,14 +132,15 @@ describe('runOnce: deciding whom to sleep', () => {
   })
 
   it('a PocketBase project never yet seen by this feature is seeded now, not slept on this pass or measured from creation', async () => {
-    docker.readProxyStatus.mockResolvedValue({}) // no entry at all: never tracked before
+    docker.readProxyStatusChecked.mockResolvedValue({ entries: {}, generatedAt: now }) // no entry at all: never tracked before
     await run([candidate({ lastActiveAt: null })])
     expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'p1' }, data: { lastActiveAt: now } })
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
   })
 
-  it('the PocketBase proxy status itself being unreadable sleeps nobody this pass, instead of crashing it', async () => {
-    docker.readProxyStatus.mockRejectedValue(new Error('status.json unreadable'))
+  it('the PocketBase proxy status being missing, unreadable or stale sleeps nobody this pass, instead of crashing it', async () => {
+    // The real reader never throws - it returns null for all three cases (docker.ts).
+    docker.readProxyStatusChecked.mockResolvedValue(null)
     await run([candidate({ lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
   })
@@ -168,8 +171,9 @@ describe('runOnce: deciding whom to sleep', () => {
   })
 
   it('one project failing does not stop the rest of the pass from being decided', async () => {
-    docker.readProxyStatus.mockResolvedValue({
-      'p1-slug-pb': { running: false, lastActiveAt: new Date(now.getTime() - 3 * DAY).toISOString() },
+    docker.readProxyStatusChecked.mockResolvedValue({
+      entries: { 'p1-slug-pb': { running: false, lastActiveAt: new Date(now.getTime() - 3 * DAY).toISOString() } },
+      generatedAt: now,
     })
     action.putProjectToSleep.mockRejectedValueOnce(new Error('docker unreachable'))
     await run([

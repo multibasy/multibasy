@@ -119,10 +119,11 @@ export function RegistrationSettings() {
           days
         </label>
         <p className="mt-2 text-xs text-muted-foreground">
-          A self-registered account's database with no outside request and nobody working on it in the panel or
-          Studio for this long gives its slot back; the next request wakes it. A project with its own cron jobs or
-          schedule is never put to sleep this way. Turning off &quot;Sleep when idle&quot; on a project also keeps it
-          out of this - including a PocketBase hook with its own cron this panel cannot see.
+          For now this only ever puts a PocketBase database to sleep - Supabase databases are not affected yet. A
+          database with no outside request and nobody working on it in the panel or Studio for this long gives its
+          slot back; the next request wakes it. A project with its own cron jobs or schedule is never put to sleep
+          this way. Turning off &quot;Sleep when idle&quot; on a project also keeps it out of this - including a
+          PocketBase hook with its own cron this panel cannot see.
         </p>
       </fieldset>
       {mode !== 'invited' && (

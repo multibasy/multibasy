@@ -47,20 +47,43 @@ export async function prepareStateDirs(): Promise<{ routes: string; status: stri
 export interface ProxyStatusEntry { running: boolean; lastActiveAt: string }
 
 /**
- * The proxy's own idle tracking (`report()` in proxy.mjs), on a filesystem already shared with
- * the panel — no network call needed to read it. Used only to rank which RESTING sibling has gone
- * longest without a request, when freeing a slot for a third wake (specs/018). Missing or
- * unreadable is not an error here: the caller falls back to an arbitrary pick among the same
- * candidates rather than refuse the wake over a file it can live without.
+ * A fresh, fully-trusted reading never looks old enough that report() (proxy.mjs) could have
+ * stopped writing without us noticing - several multiples of its own heartbeat (2 minutes as
+ * shipped), well past ordinary tick jitter.
  */
-export async function readProxyStatus(): Promise<Record<string, ProxyStatusEntry>> {
+const PROXY_STATUS_STALE_MS = 10 * 60 * 1000
+
+/**
+ * Like readProxyStatus, but tells "nothing to report" apart from "this cannot be trusted at all"
+ * - a missing or unreadable file, broken JSON, or one old enough that the proxy may no longer be
+ * writing it (specs/018: an unreadable or stale reading must never be treated the same as an
+ * empty one, or auto-sleep could put a busy project to sleep believing it saw a quiet one). Only
+ * auto-sleep uses this; readProxyStatus's own callers can live without the distinction.
+ */
+export async function readProxyStatusChecked(): Promise<{ entries: Record<string, ProxyStatusEntry>; generatedAt: Date } | null> {
   try {
     const { status } = await prepareStateDirs()
     const raw = await readFile(path.join(status, 'status.json'), 'utf8')
-    return JSON.parse(raw) as Record<string, ProxyStatusEntry>
+    const parsed = JSON.parse(raw) as { generatedAt?: string; projects?: Record<string, ProxyStatusEntry> }
+    if (!parsed.generatedAt || !parsed.projects) return null
+    const generatedAt = new Date(parsed.generatedAt)
+    if (Number.isNaN(generatedAt.getTime()) || Date.now() - generatedAt.getTime() > PROXY_STATUS_STALE_MS) return null
+    return { entries: parsed.projects, generatedAt }
   } catch {
-    return {}
+    return null
   }
+}
+
+/**
+ * The proxy's own idle tracking (`report()` in proxy.mjs), on a filesystem already shared with
+ * the panel — no network call needed to read it. Used only to rank which RESTING sibling has gone
+ * longest without a request, when freeing a slot for a third wake (specs/018). Missing, unreadable
+ * or stale is not an error here: the caller falls back to an arbitrary pick among the same
+ * candidates rather than refuse the wake over a file it can live without.
+ */
+export async function readProxyStatus(): Promise<Record<string, ProxyStatusEntry>> {
+  const checked = await readProxyStatusChecked()
+  return checked?.entries ?? {}
 }
 
 const exists = async (kind: 'image' | 'network' | 'volume' | 'container', name: string) =>

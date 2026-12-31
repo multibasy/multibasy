@@ -65,6 +65,11 @@ export function createProxy({
   // several, must not be able to spam the panel.
   wakeAttemptsPerAddress = 10,
   wakeAttemptWindowMs = 60_000,
+  // report() only rewrites status.json when a project's own state changes, so its age alone
+  // cannot tell a reader "the proxy is alive but quiet" from "the proxy stopped writing" -
+  // stamped and re-written at least this often regardless, so a reader can tell the two apart
+  // (specs/018: an auto-sleep decision must never mistake a stale file for an empty one).
+  statusHeartbeatMs = 2 * 60_000,
   log = (...a) => console.log(new Date().toISOString(), ...a),
 }) {
   let hosts = new Map()
@@ -252,16 +257,19 @@ export function createProxy({
     }
   }
 
-  let written = ''
+  let writtenProjects = ''
+  let lastWriteAt = 0
   function report() {
     if (!statusFile) return
-    const body = JSON.stringify(Object.fromEntries([...state].map(([name, s]) =>
+    const projects = JSON.stringify(Object.fromEntries([...state].map(([name, s]) =>
       [name, { running: s.up, lastActiveAt: new Date(s.last).toISOString() }])))
-    if (body === written) return
+    const now = Date.now()
+    if (projects === writtenProjects && now - lastWriteAt < statusHeartbeatMs) return
     try {
-      writeFileSync(`${statusFile}.tmp`, body)
+      writeFileSync(`${statusFile}.tmp`, `{"generatedAt":${JSON.stringify(new Date(now).toISOString())},"projects":${projects}}`)
       renameSync(`${statusFile}.tmp`, statusFile)
-      written = body
+      writtenProjects = projects
+      lastWriteAt = now
     } catch (e) {
       log('status not written:', e.message)
     }
