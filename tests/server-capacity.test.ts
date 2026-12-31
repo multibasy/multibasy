@@ -26,17 +26,22 @@ import {
 
 const GB = 2 ** 30
 
+let totalMemory = 64
+let totalDisk = 2000
+
 function setFreeMemoryGb(gb: number) {
-  fsp.readFile.mockResolvedValue(`MemAvailable:   ${Math.round((gb * GB) / 1024)} kB\n`)
+  fsp.readFile.mockImplementation(async () => `MemTotal:   ${Math.round((totalMemory * GB) / 1024)} kB\nMemAvailable:   ${Math.round((gb * GB) / 1024)} kB\n`)
 }
 
 function setFreeDiskGb(gb: number) {
-  fsp.statfs.mockResolvedValue({ bavail: gb, bsize: GB })
+  fsp.statfs.mockImplementation(async () => ({ bavail: gb, blocks: totalDisk, bsize: GB }))
 }
 
 describe('the full-server guard', () => {
   beforeEach(() => {
     db.panelSettings.findMany.mockResolvedValue([])
+    totalMemory = 64
+    totalDisk = 2000
     setFreeMemoryGb(50)
     setFreeDiskGb(500)
   })
@@ -48,13 +53,22 @@ describe('the full-server guard', () => {
   it('measures the parent folder while a new installation has no projects folder yet', async () => {
     fsp.statfs.mockImplementation(async (path: string) => {
       if (path !== '/data') throw Object.assign(new Error('no such folder'), { code: 'ENOENT' })
-      return { bavail: 500, bsize: GB }
+      return { bavail: 500, blocks: 2000, bsize: GB }
     })
     expect((await previewCapacity('pocketbase')).ok).toBe(true)
   })
 
   it('falls back to the default floors when no setting is stored', async () => {
     expect(await readCapacityFloors()).toEqual({ memoryFloorGb: DEFAULT_MEMORY_FLOOR_GB, diskFloorGb: DEFAULT_DISK_FLOOR_GB })
+  })
+
+  it('asks a tenth of a small server, so that it is not locked out', async () => {
+    totalMemory = 8
+    totalDisk = 60
+    setFreeMemoryGb(5)
+    setFreeDiskGb(30)
+    expect(await readCapacityFloors()).toEqual({ memoryFloorGb: 0.8, diskFloorGb: 6 })
+    expect((await previewCapacity('supabase')).ok).toBe(true)
   })
 
   it('allows a start with plenty of headroom', async () => {

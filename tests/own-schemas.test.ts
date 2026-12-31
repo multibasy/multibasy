@@ -80,6 +80,9 @@ describe.runIf(process.env.PG_TEST === '1')('a backup of own schemas and roles',
       create table public.notes (body text);
       insert into public.notes values ('kept');
       grant select on public.notes to box_app;
+      -- What the role's later tables are to carry, in its schema and everywhere.
+      alter default privileges for role box_app in schema box_1 grant select on tables to box_reader;
+      alter default privileges for role box_app grant execute on functions to box_reader;
       -- A schema nobody granted to postgres, as an administrator may leave one.
       create schema private_of_app authorization box_app;
     `)
@@ -147,10 +150,39 @@ describe.runIf(process.env.PG_TEST === '1')('a backup of own schemas and roles',
     expect(sql(TARGET, owners)).toBe(sql(SOURCE, owners))
   })
 
+  it('gives what the role makes later the same default privileges', async () => {
+    login(TARGET, 'box_app', 'create table box_1.later (n int)')
+    expect(sql(TARGET, "select has_table_privilege('box_reader', 'box_1.later', 'select')")).toBe('t')
+    const defaults = `select string_agg(coalesce(n.nspname, '*') || ':' || d.defaclobjtype::text || ':' || d.defaclacl::text, ' ' order by d.defaclobjtype::text, coalesce(n.nspname, '*')) from pg_default_acl d left join pg_namespace n on n.oid = d.defaclnamespace where d.defaclrole = 'box_app'::regrole`
+    expect(sql(TARGET, defaults)).toBe(sql(SOURCE, defaults))
+    login(TARGET, 'box_app', 'drop table box_1.later')
+  })
+
+  it('says so when the saved roles of a backup are gone, and restores nothing', async () => {
+    const saved = await fs.readFile(manifestPath(file()))
+    await fs.rm(manifestPath(file()))
+    await expect(restoreDatabaseBackup(backup.id, target, { overwrite: true })).rejects.toThrow(/that file is missing/)
+    await fs.writeFile(manifestPath(file()), saved, { mode: 0o600 })
+  })
+
+  it('ends as failed when the roles cannot be saved', async () => {
+    const write = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(new Error('no space left on device'))
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    await expect(createDatabaseBackup({ id: 's', slug: SOURCE })).rejects.toThrow(/Could not save the roles/)
+    write.mockRestore()
+    const last = [...rows.values()].at(-1)!
+    expect(last.status).toBe('failed')
+    await expect(fs.stat(last.filePath as string)).rejects.toThrow()
+  })
+
   it('asks before replacing tables of an own schema, and restores again with overwrite', async () => {
     sql(TARGET, 'drop table public.notes', 'supabase_admin')
+    // Something newer than the backup, as an application would have made it.
+    login(TARGET, 'box_app', 'create table box_1.newer (n int)')
     await expect(restoreDatabaseBackup(backup.id, target)).rejects.toThrow(/of its own/)
     await restoreDatabaseBackup(backup.id, target, { overwrite: true })
     expect(login(TARGET, 'box_app', 'select count(*) from box_1.items')).toBe('2')
+    // It stays, as a newer table in public does.
+    expect(login(TARGET, 'box_app', 'select count(*) from box_1.newer')).toBe('0')
   })
 })
