@@ -67,13 +67,19 @@ export async function guardedStart<T>(
 
     try {
       const result = await work()
-      await prisma.project.updateMany({ where: { id: projectId, status: 'provisioning' }, data: { status: 'active' } })
+      // The one place every path that starts a container writes `lastActiveAt` (specs/018's
+      // auto-sleep): Resume and a wake-on-request start never went through recordProjectActivity,
+      // so without this a project could go back to sleep within the same pass it just woke for.
+      await prisma.project.updateMany({ where: { id: projectId, status: 'provisioning' }, data: { status: 'active', lastActiveAt: new Date() } })
       setTimeout(capacity.release, STARTUP_GRACE_MS).unref?.()
       return { ok: true, result }
     } catch (error) {
       const running = await isRunningNow().catch(() => false)
       const status = running ? 'active' : before && REVERT_TO_ON_FAILURE.has(before.status) ? before.status : 'failed'
-      await prisma.project.updateMany({ where: { id: projectId, status: 'provisioning' }, data: { status } }).catch(() => undefined)
+      await prisma.project.updateMany({
+        where: { id: projectId, status: 'provisioning' },
+        data: { status, ...(status === 'active' ? { lastActiveAt: new Date() } : {}) },
+      }).catch(() => undefined)
       if (running) setTimeout(capacity.release, STARTUP_GRACE_MS).unref?.()
       else capacity.release()
       throw error

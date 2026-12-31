@@ -65,7 +65,7 @@ describe('guardedStart', () => {
     const result = await guardedStart('acct', 'supabase', 'p-1', async () => 'landed', isRunningNow)
     expect(result).toEqual({ ok: true, result: 'landed' })
     expect(db.project.update).toHaveBeenCalledWith({ where: { id: 'p-1' }, data: { status: 'provisioning' } })
-    expect(db.project.updateMany).toHaveBeenCalledWith({ where: { id: 'p-1', status: 'provisioning' }, data: { status: 'active' } })
+    expect(db.project.updateMany).toHaveBeenCalledWith({ where: { id: 'p-1', status: 'provisioning' }, data: { status: 'active', lastActiveAt: expect.any(Date) } })
   })
 
   it('refuses with 403 when the account is already at its active limit, and never touches the row', async () => {
@@ -112,7 +112,7 @@ describe('guardedStart', () => {
     await expect(
       guardedStart('acct', 'supabase', 'p-1', async () => { throw new Error('a later step failed') }, async () => true),
     ).rejects.toThrow('a later step failed')
-    expect(db.project.updateMany).toHaveBeenCalledWith({ where: { id: 'p-1', status: 'provisioning' }, data: { status: 'active' } })
+    expect(db.project.updateMany).toHaveBeenCalledWith({ where: { id: 'p-1', status: 'provisioning' }, data: { status: 'active', lastActiveAt: expect.any(Date) } })
   })
 
   it('holds the account lock only for the claim, not for work: a second account operation is not kept waiting for a long start', async () => {
