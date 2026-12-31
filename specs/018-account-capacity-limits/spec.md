@@ -277,50 +277,70 @@ activity inside Postgres is never the signal.
   `com.docker.compose.project=<slug>` is the project's own stack, and one carrying any `smbt.*`
   label is the platform's own (the pooler's relay, the shared gateway, the mail relay) - anything
   else attached is foreign. An unreadable label list is unknown, not foreign and not excused.
-- A client on the connection string itself: Supavisor (the shared pooler) exposes
-  `GET /metrics/:external_id`, Prometheus-format, Bearer-authenticated with a JWT signed by
-  `METRICS_JWT_SECRET` (separate from the admin API's own `API_JWT_SECRET` already used in
-  pooler.ts) - tagged per tenant with, confirmed in the VM exactly as assumed,
-  `supavisor_connections_active` (gauge), `supavisor_client_queries_count` and
-  `supavisor_client_network_recv` (both cumulative counters). The live gauge is an immediate
-  "definitely in use right now" check, but it is a point-in-time sample and would miss a client
-  that connects, runs a query and disconnects entirely between two passes; the cumulative counters
-  do not miss that, read with the same any-change rule as the gateway counters above.
-  - **A measured lag, safe-direction only:** `supavisor_connections_active` is absent entirely
-    before any client has ever connected, appears at 1 while one is connected, and - confirmed in
-    the VM with a real `psql` session through the pooler - does *not* drop to 0 or disappear
-    immediately on a clean disconnect: still 1 about 60 seconds after, gone (absent) by about 120
-    seconds after. Over-counts "in use" for roughly a minute or two past a real disconnect, never
-    the reverse - worth knowing, not worth working around.
-  - **"Never seen" is not the same absence as "unrecognized".** The per-tenant endpoint gives no way
-    to tell these apart on its own: it answers `# EOF` with 200 for a tenant that has genuinely
-    never been seen, and for a made-up slug that does not exist at all, identically. So a missing
-    per-tenant line cannot by itself mean "confirmed zero" - it could just as well mean the pooler's
-    own metric names were renamed or replaced by an update, silently misread as quiet. Checked once
-    per pass, not once per tenant, against the pooler's *global*, un-scoped `/metrics` (every metric
-    it knows, `# HELP`/`# TYPE` declared regardless of tenant activity): is `supavisor_tenants_active`
-    declared at all. That one specifically, not one of the three metrics this code actually reads,
-    because those three are declared lazily - confirmed with a real cold dump right after a pooler
-    restart, 408 lines, none of the three per-tenant metrics present anywhere despite nothing being
-    wrong, while `supavisor_tenants_active` was there from the first line after boot.
-  - Four cases, each tested for real in the VM:
-    1. The pooler answered (200, parseable) and has no line for this tenant, and the global check
-       above passed: a genuine, confirmed zero - `used: false, unknown: false`. Otherwise a project
-       nobody has ever reached through the pooler could never be judged.
-    2. The tenant call itself failed (timeout, non-200, unparseable): unknown, "the endpoint could
-       not be read" - unchanged from before.
-    3. The tenant call succeeded, the global check failed (the catalog this code expects is missing
-       or renamed): unknown, "no longer look like what this reads" - never silently read as quiet.
-    4. Had real counters stored from before, gone now, global check still healthy: unknown, "seems
-       to have restarted" - this is state-based (Supavisor exposes no uptime-style counter to read
-       directly, unlike the gateway), confirmed for real: ran one query through a tenant that had
-       real traffic, restarted `smbt-pooler`, its line was gone afterward while
-       `supavisor_tenants_active` was still present in the same global dump.
-  - The pooler switched off for the whole installation is its own, simpler case, checked once per
-    pass before any per-tenant call at all: "not there", the same as a service a single project
-    lacks - confirmed via the real toggle (`POST /api/system/pooler {"enabled":false}`): it removes
-    every tenant's relay container outright, and re-enabling retroactively re-adds every active
-    project, exactly as documented elsewhere in this codebase.
+- A client on the connection string itself: Supavisor (the shared pooler) exposes Prometheus-format
+  metrics, Bearer-authenticated with a JWT signed by `METRICS_JWT_SECRET` (separate from the admin
+  API's own `API_JWT_SECRET` already used in pooler.ts), at two different endpoints with two
+  different, confirmed-in-the-VM lifetimes - this distinction took two real tries to get right, and
+  is the reason the final design below reads only one of them:
+  - `GET /metrics/:external_id`, scoped to one tenant. **Not read by this code at all, for a reason
+    found the hard way.** First assumed (like the gateway's own counters) to be a lasting, cumulative
+    record. It is not: a real, careful, repeatedly-timed test (connect, hold 15 seconds, disconnect,
+    then poll every 30 seconds) showed the tenant's *entire* entry there - cumulative counters
+    included, not just the live connection gauge - gone (back to a bare `# EOF`) within 30 seconds of
+    disconnect, and still gone 4 minutes later. A quicker, sub-second connection never registered
+    there at all. Reading Supavisor's own source settles why: `lib/supavisor/tenants_metrics.ex`
+    (v2.9.12) polls every `@check_timeout 10_000` (10 seconds) and runs `Cachex.del(Supavisor.Cache,
+    {:metrics, tenant})` for any tenant whose connection pool has disappeared since the last tick;
+    `lib/supavisor_web/controllers/metrics_controller.ex`'s `tenant/2` action serves exactly that
+    cache entry (`Cachex.get(Supavisor.Cache, {:metrics, tenant})`, `%{}` when absent). A first version
+    of this code shipped reading this endpoint anyway, treating "had real counters, now gone" as "the
+    pooler restarted" - a bug that would have made *any* project ever queried through the pooler even
+    once read as permanently unknown on every later pass, exactly backwards for a feature meant to
+    never sleep something in use. Caught before being reported as done; see the fix note below.
+  - `GET /metrics`, global and un-scoped - every tenant's own lines together, plus
+    `supavisor_tenants_active` (declared from the moment the pooler boots, before any tenant has ever
+    connected - the catalog-recognition check below) and
+    `supavisor_prom_ex_application_uptime_milliseconds_count` (the pooler's own uptime, read exactly
+    like the gateway's `server.uptime`). This is the endpoint this code actually reads, once per pass
+    for every candidate together, not once per tenant. Its own controller action (`index/2`) reads
+    straight from the live Peep/PromEx store (`PromEx.get_cluster_metrics()` →
+    `Peep.Persistent.fetch(...)`), which is *not* cleared on the pool-disappears tick above - it is
+    only swept by `lib/supavisor/metrics_cleaner.ex`'s mark-and-sweep, which runs every
+    `@interval :timer.minutes(30)` and marks a dead tenant's series on one cycle, removing it only on
+    the next - so a tenant that went quiet can take up to about two cycles, roughly 60 minutes, to
+    fully disappear from this global dump. Confirmed for real: a tenant's lines were still present
+    here several minutes after the same connection had already vanished from its own per-tenant
+    view.
+  - **The real design, after both corrections:**
+    1. Once per pass: fetch the global dump. If the call itself fails, every Supabase candidate's
+       pooler signal is unknown this pass, "the endpoint could not be read" - never silently read as
+       "not there."
+    2. If it answers but does not declare `supavisor_tenants_active` at all, the catalog this code
+       expects is missing or renamed: unknown for every candidate, "no longer look like what this
+       reads" - never silently misread as quiet.
+    3. If the real, configured gap between passes (`AUTO_SLEEP_INTERVAL_MINUTES`, not the separate,
+       deliberately padded restart-tolerance window used elsewhere in this file) is not safely
+       shorter than that ~60-minute worst case, the global dump cannot be trusted to still hold a
+       connection that opened and closed between two polls: unknown for every candidate, "the poll
+       interval is too long for Supavisor's own metrics to be read safely." With the real default (30
+       minutes) this never fires; it exists for an installation that widens the interval past what
+       Supavisor's own cleanup cycle can tolerate.
+    4. The pooler's own uptime, read from this same dump, shorter than the pass interval: the real
+       restart signal, the same shape as the gateway's own uptime check - unknown, "the pooler
+       restarted since the last pass." Read this way, not inferred from a vanished line (the bug
+       above), because an ordinary quiet tenant and a real restart cannot otherwise be told apart.
+    5. Otherwise, each candidate's own lines are pulled out of that one shared dump
+       (`findTenantMetric`). No line for this tenant at all: a genuine, confirmed zero -
+       `used: false, unknown: false` - stored as an explicit `{queries: 0, networkBytes: 0}` rather
+       than null, so a line that appears for the first time on a later pass compares against a real
+       baseline and reads as used, not as an unexplained first reading. A real line: the same
+       any-change rule as the gateway's cumulative counters, plus the live connection gauge for
+       "definitely in use right now."
+  - The pooler switched off for the whole installation is its own, simpler case, checked before any
+    of the above: "not there", the same as a service a single project lacks - confirmed via the real
+    toggle (`POST /api/system/pooler {"enabled":false}`): it removes every tenant's relay container
+    outright, and re-enabling retroactively re-adds every active project, exactly as documented
+    elsewhere in this codebase.
 - A published port that bypasses Supavisor entirely: no project has one today (confirmed by reading
   the provisioning code - nothing in it ever publishes a database port). If one is ever added, this
   design has no answer for counting it, so such a project must be excluded from auto-sleep
@@ -354,14 +374,29 @@ real Docker, real Postgres, real Envoy, real Supavisor, no mocks anywhere below.
 different things both got called "verified in the VM" in earlier reports, and they are not the same
 claim.
 - Most of the findings below (the per-service control test, the `rq_active`/`cx_active` question,
-  Supavisor's real metric names and its lag, what the enabled-services default actually produces,
+  Supavisor's real metric names, what the enabled-services default actually produces,
   `checkForeignContainers`'s exact docker commands) were checked by hand: curl and docker commands
   run directly over SSH, read by eye, never piped through this code's own compiled parser in a
   running process. They are genuine facts about how Envoy, Supavisor and Docker actually behave -
   solid ground for the implementation to stand on - but on their own they are not proof that this
-  code reads that real data correctly; that half comes from the pure functions'
-  (`diffGatewayActivity`, `diffSupavisorActivity`, `enabledGatewayServices`, `isOwnContainer`) own
-  unit tests, built from fixtures shaped to match exactly what was captured by hand.
+  code reads that real data correctly. One earlier report of this section's own per-service control
+  test said its result was "read back through this code's own parser, not curl-by-eye" - that was
+  wrong; it was read by hand, the same as everything else in this bullet, and the sentence above is
+  the corrected account. The parser-correctness half of the claim instead comes from two places: the
+  pure functions' (`diffGatewayActivity`, `diffSupavisorActivity`, `enabledGatewayServices`,
+  `isOwnContainer`) own unit tests, and - added after the coordinator pointed out that fixtures
+  "shaped to match" what was seen by hand do not prove the real parser reads real output - six real,
+  unedited captures (only renamed) now run through the real parsing functions directly, in
+  `tests/supabase-activity.test.ts`.
+- A measured lag reported earlier for Supavisor ("still 1 about 60 seconds after a disconnect, gone
+  by about 120 seconds") turned out to describe the *global* `/metrics` endpoint's view of a
+  disconnected tenant, not the *per-tenant* `/metrics/:slug` endpoint the code was then reading -
+  the two were not kept apart carefully enough at the time. A later, more careful repeat (fixed
+  timestamps, 30-second polling) found the per-tenant endpoint's own view gone within 30 seconds, not
+  60-120 - and, worse, this same conflation hid a real correctness bug (see the design section
+  above): the per-tenant endpoint's fast, ordinary decay had been mistaken for a restart signal.
+  That shipped, was caught before being reported done, and the whole design now reads the global
+  endpoint instead, with the real restart signal being the pooler's own uptime.
 - The pooler on/off toggle and the platform-API project creation (functions, the public route's own
   gap) did go through the running panel's real code - but both ran before this fix, and both call
   functions this change never touches (`poolerEnabled`/`enablePooler`/`disablePooler`,
@@ -399,10 +434,16 @@ claim.
   held open and with a real heartbeating `@supabase/supabase-js` client, both written up above.
   (By hand; the decision this produced - read only `rq_active` - is what `diffGatewayActivity`
   encodes, covered by its own unit tests.)
-- Supavisor: real per-tenant metrics (`/metrics/:slug`), real names, real values; the four
-  "confirmed zero vs. unrecognized vs. restarted vs. not there" cases above, each against a real
-  pooler, not a mocked one; the ~60-120s post-disconnect lag, measured with a real `psql` session.
-  (By hand; `diffSupavisorActivity`'s own unit tests use fixtures built from these real readings.)
+- Supavisor: real metric names and values, at both its endpoints, against a real pooler, not a
+  mocked one - including the per-tenant endpoint's own fast decay (gone within 30 seconds of a real
+  disconnect, never registering at all for a sub-second connection) that led to abandoning it and
+  reading the global dump instead, and the real source citations for why the two endpoints differ
+  (see the design section above). Every one of the five cases there - endpoint unreadable, catalog
+  unrecognized, interval too long for the real cleanup cycle, restarted, confirmed zero/used - each
+  against real infrastructure, not a mock. (By hand for the infrastructure facts themselves;
+  `diffSupavisorActivity`'s own unit tests cover the logic, and six real, unedited raw captures -
+  not hand-shaped text - are now run through the actual parsing functions in
+  `tests/supabase-activity.test.ts`'s own "real raw captures" block, see tests/fixtures/supavisor/.)
 - `checkForeignContainers`'s exact `docker network ls` / `ps -a` / `inspect` commands, run by hand
   against a real project's network: a container with no matching label shows up with an empty label
   set - reads as foreign, including while stopped - and the shared gateway and the pooler's own
@@ -410,18 +451,31 @@ claim.
   wiring was not separately run against this VM outside the three-pass table below.)
 - The real scheduler (`startOnce`, `src/instrumentation.ts`, `AUTO_SLEEP_INTERVAL_MINUTES`, default
   30 minutes, not run immediately on boot) was left to fire on its own, not invoked by hand, against
-  the rebuilt-and-confirmed panel above. Three consecutive real passes against one untouched project
-  (`hourproof`) and one project given a single real request between the second and third pass
-  (`usageproof`):
+  the rebuilt-and-confirmed panel (commit `8ca5eb0`, restarted 2026-12-31T19:01:57Z, build verified
+  against the checkout before trusting the run - same check as every earlier attempt). Three
+  consecutive real passes against one untouched project (`hourproof`), one project given a single
+  real request through the gateway between the second and third pass (`usageproof`), and a second
+  counterpart given one query through the pooler only - the shortest kind, connect/one
+  `select 1`/disconnect, sent within a minute of the second pass, not shortly before the third, so
+  the result actually tests whether the global dump survives nearly a full interval
+  (`poolerproof`):
 
-  | pass | time (UTC) | hourproof verdict | hourproof reason | counterpart verdict |
-  |---|---|---|---|---|
-  | 1 | ~18:48 | PASS1_HOURPROOF_VERDICT | PASS1_HOURPROOF_REASON | PASS1_CP_VERDICT |
-  | 2 | ~19:18 | PASS2_HOURPROOF_VERDICT | PASS2_HOURPROOF_REASON | PASS2_CP_VERDICT |
-  | 3 | ~19:48 | PASS3_HOURPROOF_VERDICT | PASS3_HOURPROOF_REASON | PASS3_CP_VERDICT |
+  | pass | time (UTC) | hourproof verdict | hourproof reason | usageproof (gateway) verdict | poolerproof (pooler-only) verdict |
+  |---|---|---|---|---|---|
+  | 1 | ~19:32 | PASS1_HOURPROOF_VERDICT | PASS1_HOURPROOF_REASON | PASS1_CP_VERDICT | PASS1_PP_VERDICT |
+  | 2 | ~20:02 | PASS2_HOURPROOF_VERDICT | PASS2_HOURPROOF_REASON | PASS2_CP_VERDICT | PASS2_PP_VERDICT |
+  | 3 | ~20:32 | PASS3_HOURPROOF_VERDICT | PASS3_HOURPROOF_REASON | PASS3_CP_VERDICT | PASS3_PP_VERDICT |
+
+  Expected: hourproof unknown then unchanged then unchanged throughout; usageproof and poolerproof
+  both unchanged through pass 2, then both reading used at pass 3 - usageproof proving the gateway
+  side, poolerproof proving that the global Supavisor dump really does outlast a full interval for a
+  connection that already closed.
 
   (TODO: fill in from the real run before this goes to the coordinator - see
-  `/tmp/claude-1000/scratchpad/hourproof-timeline.log` on the host that ran the VM.)
+  `/tmp/claude-1000/scratchpad/hourproof-timeline.log` on the host that ran the VM. Three earlier
+  attempts were discarded before reaching this point: the first against a stale build, the second
+  interrupted by the uptime-restart-detection fix, the third interrupted by the global-dump
+  redesign and the poll-interval-safety guard - none of their partial output is reported here.)
 - hourproof's own panel page held open (repeated load, ~5 minutes) between passes 1 and 2: confirmed
   by reading the page's own code first (no `iframe`, no client-side polling pointed at the project's
   public, gateway-routed domain - just a link to Studio, opened separately) that a server-rendered

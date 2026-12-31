@@ -252,21 +252,29 @@ export interface SupavisorReading {
 export interface StoredSupavisorCounters {
   queries: number
   networkBytes: number
+  /** ISO timestamp of the last pass that got a trustworthy (reachable + recognized) global read for
+   * this project - the real clock the 25-minute guard below runs on, not the configured interval. */
+  lastReadAt: string
 }
 
 /**
- * Supavisor's own source (v2.9.12), read to settle exactly this: `lib/supavisor/metrics_cleaner.ex`
- * runs a mark-and-sweep every `@interval :timer.minutes(30)` - a dead tenant's series is marked on
- * one cycle and only removed from the Peep store (what the *global* `/metrics` reads, straight from
- * `PromEx.fetch_metrics/0`) on the next, so it can take up to about two cycles, ~60 minutes, for a
- * tenant that went quiet to fully disappear from that global dump. (The *per-tenant*
- * `/metrics/<slug>` endpoint is a different, much shorter-lived path - `lib/supavisor/tenants_metrics.ex`
- * polls every 10 seconds and deletes a tenant's Cachex cache entry as soon as its connection pool is
- * gone - which is why this code does not read that endpoint at all; see diffSupavisorActivity below.)
- * A poll interval this code cannot outrun that worst case for is not a safe source: it must read as
- * unknown rather than silently miss a connection that opened and closed between two passes.
+ * Supavisor's own source (v2.9.12): `lib/supavisor/metrics_cleaner.ex` runs a mark-and-sweep every
+ * `@interval :timer.minutes(30)`, sweeping on tick N what was marked on tick N-1. `mark/3` marks a
+ * tenant the moment `tenant_down?/1` (a plain ETS/Registry lookup, no debounce of its own) is true -
+ * so a tenant whose pool happens to terminate *just before* a mark tick is marked immediately and
+ * swept one tick later: the real minimum time its line can survive in the Peep store (what the
+ * *global* `/metrics` reads) is one full interval, about 30 minutes, not two as first assumed - 60
+ * minutes is the *best* case (pool terminates just after a tick), not a safe number to plan around.
+ * (The *per-tenant* `/metrics/<slug>` endpoint is a different, much shorter-lived path -
+ * `lib/supavisor/tenants_metrics.ex` polls every 10 seconds and deletes a tenant's Cachex cache entry
+ * as soon as its pool disappears - which is why this code does not read that endpoint at all; see
+ * diffSupavisorActivity below.) Since the real minimum (30 min) equals this feature's old default
+ * interval, a pass landing even a few seconds late could already miss a used-then-swept tenant purely
+ * by the phase of the sweep - not a safe margin. 25 minutes is used below as the safe threshold: 5
+ * minutes under the real minimum, so nothing that was genuinely swept could have gone undetected
+ * within it (see the comment on SUPAVISOR_SAFE_ELAPSED_SECONDS's own test for why).
  */
-const SUPAVISOR_GLOBAL_METRICS_WORST_CASE_SECONDS = 2 * 30 * 60
+const SUPAVISOR_SAFE_ELAPSED_SECONDS = 25 * 60
 
 /**
  * `reachable`: the pooler's *global* `/metrics` call itself succeeded this pass (even a healthy
@@ -276,10 +284,11 @@ const SUPAVISOR_GLOBAL_METRICS_WORST_CASE_SECONDS = 2 * 30 * 60
  * checked before `reading.queries` is trusted. `uptimeSeconds`/`pollIntervalSeconds`:
  * readSupavisorUptimeSeconds() on that same global read, and the padded restart-detection window
  * (see runOnce's own windowMinutes) - the real restart signal (see that function's own doc for why
- * a tenant's line disappearing is not one). `scheduleIntervalSeconds`: the real, configured gap
- * between passes (AUTO_SLEEP_INTERVAL_MINUTES), not the padded one above - this is what
- * SUPAVISOR_GLOBAL_METRICS_WORST_CASE_SECONDS is actually compared against, since that padding
- * exists to tolerate a missed pass, not to describe how often this code is really asking.
+ * a tenant's line disappearing is not one). `now`: used only against `previous.lastReadAt`, never
+ * against a configured interval - see SUPAVISOR_SAFE_ELAPSED_SECONDS's own doc for why the setting
+ * is the wrong thing to check against (a missed pass, a panel that was down, or a slow pass all make
+ * the *real* gap longer than the setting says, and that real gap is what can let a tenant's line be
+ * swept without this code ever seeing it).
  */
 export function diffSupavisorActivity(
   previous: StoredSupavisorCounters | null,
@@ -288,7 +297,7 @@ export function diffSupavisorActivity(
   recognized: boolean,
   uptimeSeconds: number | null,
   pollIntervalSeconds: number,
-  scheduleIntervalSeconds: number
+  now: Date
 ): ActivityVerdict<StoredSupavisorCounters | null> {
   if (!reachable) {
     return { used: false, unknown: true, reason: 'Supavisor\'s own metrics endpoint could not be read', nextCounters: previous }
@@ -296,23 +305,31 @@ export function diffSupavisorActivity(
   if (!recognized) {
     return { used: false, unknown: true, reason: 'Supavisor\'s own metrics no longer look like what this reads', nextCounters: previous }
   }
-  if (scheduleIntervalSeconds >= SUPAVISOR_GLOBAL_METRICS_WORST_CASE_SECONDS) {
-    return { used: false, unknown: true, reason: 'the poll interval is too long for Supavisor\'s own metrics to be read safely', nextCounters: previous }
-  }
   if (uptimeSeconds !== null && uptimeSeconds < pollIntervalSeconds) {
     return { used: false, unknown: true, reason: 'the pooler restarted since the last pass', nextCounters: previous }
   }
-  if (reading.queries === null) {
-    // No restart detected above, and the pooler's own catalog is healthy: a tenant with no line
-    // right now reads as a genuine, confirmed zero - whether it has never been seen at all, or was
-    // seen earlier and has simply gone quiet since. The stored baseline becomes an explicit zero,
-    // not null: a later reconnection then compares against a real "0 queries" rather than against
-    // "nothing recorded yet", so a tenant whose line appears for the first time after a confirmed
-    // quiet pass reads as used, not as an unexplained first reading (previous === null is reserved
-    // for the one pass before this project has ever been checked at all).
-    return { used: false, unknown: false, reason: null, nextCounters: { queries: 0, networkBytes: 0 } }
+  if (previous !== null) {
+    const elapsedSeconds = (now.getTime() - new Date(previous.lastReadAt).getTime()) / 1000
+    if (elapsedSeconds > SUPAVISOR_SAFE_ELAPSED_SECONDS) {
+      // Too long since this project's own pooler reading was last trustworthy: a quiet reading now
+      // could mean "never used since" just as easily as "used, then swept before we checked again" -
+      // this stays unknown either way, never read as a confirmed zero on the strength of a gap this
+      // stale, and never slept on it.
+      return { used: false, unknown: true, reason: 'too long since Supavisor was last read successfully to trust a quiet reading', nextCounters: previous }
+    }
   }
-  const nextCounters: StoredSupavisorCounters = { queries: reading.queries, networkBytes: reading.networkBytes ?? 0 }
+  if (reading.queries === null) {
+    // No restart detected above, the pooler's own catalog is healthy, and our own last reading of
+    // it was recent enough to trust: a tenant with no line right now reads as a genuine, confirmed
+    // zero - whether it has never been seen at all, or was seen earlier and has simply gone quiet
+    // since. The stored baseline becomes an explicit zero, not null: a later reconnection then
+    // compares against a real "0 queries" rather than against "nothing recorded yet", so a tenant
+    // whose line appears for the first time after a confirmed quiet pass reads as used, not as an
+    // unexplained first reading (previous === null is reserved for the one pass before this project
+    // has ever been checked at all).
+    return { used: false, unknown: false, reason: null, nextCounters: { queries: 0, networkBytes: 0, lastReadAt: now.toISOString() } }
+  }
+  const nextCounters: StoredSupavisorCounters = { queries: reading.queries, networkBytes: reading.networkBytes ?? 0, lastReadAt: now.toISOString() }
   if (previous === null) {
     return { used: false, unknown: true, reason: 'first reading: nothing yet to compare against', nextCounters }
   }

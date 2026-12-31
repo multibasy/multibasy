@@ -33,7 +33,11 @@
  *
  * Configuration (all optional):
  *   AUTO_SLEEP_DISABLED=1              turn it off entirely
- *   AUTO_SLEEP_INTERVAL_MINUTES=30      how often to look
+ *   AUTO_SLEEP_INTERVAL_MINUTES=15      how often to look - 15, not 30: Supavisor's own global
+ *                                       metrics can lose a quiet tenant's line in as little as ~30
+ *                                       minutes in the worst case (metrics_cleaner.ex's own
+ *                                       mark-and-sweep cycle, see diffSupavisorActivity's doc in
+ *                                       supabase-activity.ts), so 30 left no safe margin at all
  */
 import type { Project } from '@prisma/client'
 import { prisma } from '@/lib/db'
@@ -289,11 +293,6 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
   const sbCandidates = candidates.filter((c) => c.engine === 'supabase')
   if (sbCandidates.length === 0) return
   const pollIntervalSeconds = windowMinutes * 60
-  // The real scheduled cadence (startOnce()'s own setInterval), not windowMinutes above - that one
-  // is deliberately padded past a few missed passes so it never misreads a late pass as a restart,
-  // which would make it useless for asking "could Supavisor's own metrics have already forgotten a
-  // tenant by the time we check again" (see SUPAVISOR_GLOBAL_METRICS_WORST_CASE_SECONDS's own doc).
-  const scheduleIntervalSeconds = Math.max(1, Number(process.env.AUTO_SLEEP_INTERVAL_MINUTES) || 30) * 60
   const gatewayStats = await fetchGatewayStats(sbCandidates.map((c) => c.slug))
   const uptimeSeconds = gatewayStats ? readServerUptimeSeconds(gatewayStats) : null
 
@@ -346,7 +345,7 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
             poolerRecognized,
             poolerUptimeSeconds,
             pollIntervalSeconds,
-            scheduleIntervalSeconds
+            now
           )
 
       const foreign = await checkForeignContainers(candidate.slug)
@@ -491,7 +490,7 @@ export function startOnce(): (() => void) | null {
   if (started) return null
   started = true
 
-  const intervalMs = Math.max(1, Number(process.env.AUTO_SLEEP_INTERVAL_MINUTES) || 30) * 60 * 1000
+  const intervalMs = Math.max(1, Number(process.env.AUTO_SLEEP_INTERVAL_MINUTES) || 15) * 60 * 1000
   const timer = setInterval(() => {
     void runOnce().catch((error) => console.error('[auto-sleep] pass failed:', error))
   }, intervalMs)

@@ -191,86 +191,94 @@ describe('findTenantMetric', () => {
 describe('diffSupavisorActivity', () => {
   const HEALTHY_UPTIME = 999999 // well above any poll interval used below - "no restart detected"
   const POLL = 1000
+  const NOW = new Date('2027-02-01T00:00:00Z')
+  const withLastRead = (counters: { queries: number; networkBytes: number }, minutesAgo: number) =>
+    ({ ...counters, lastReadAt: new Date(NOW.getTime() - minutesAgo * 60 * 1000).toISOString() })
 
   it('the tenant endpoint call itself failed: unknown and keeps the old counters', () => {
-    const previous = { queries: 5, networkBytes: 100 }
-    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, false, true, HEALTHY_UPTIME, POLL, POLL)
+    const previous = withLastRead({ queries: 5, networkBytes: 100 }, 1)
+    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, false, true, HEALTHY_UPTIME, POLL, NOW)
     expect(result.unknown).toBe(true)
     expect(result.nextCounters).toBe(previous)
   })
 
   it('the call worked but the pooler\'s own catalog is not recognized (renamed or replaced): unknown, never read as a quiet tenant', () => {
-    const previous = { queries: 5, networkBytes: 100 }
-    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, false, HEALTHY_UPTIME, POLL, POLL)
+    const previous = withLastRead({ queries: 5, networkBytes: 100 }, 1)
+    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, false, HEALTHY_UPTIME, POLL, NOW)
     expect(result.unknown).toBe(true)
     expect(result.reason).toMatch(/no longer look like/)
     expect(result.nextCounters).toBe(previous)
   })
 
   it('the pooler\'s own uptime is shorter than the poll interval: unknown, "restarted" - the real signal, not a missing tenant line', () => {
-    const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, 5, POLL, POLL)
+    const previous = withLastRead({ queries: 10, networkBytes: 500 }, 1)
+    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, 5, POLL, NOW)
     expect(result.unknown).toBe(true)
     expect(result.reason).toMatch(/restarted/)
     expect(result.nextCounters).toBe(previous)
   })
 
-  it('a poll interval too long to outrun Supavisor\'s own worst-case metrics cleanup cycle (~60 min, its own source): unknown, not trusted as a confirmed zero', () => {
-    const previous = { queries: 10, networkBytes: 500 }
-    const tooLongInterval = 2 * 30 * 60 // matches the real worst case exactly - not safely shorter than it
-    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL, tooLongInterval)
+  it('elapsed 24 minutes since this project\'s own pooler reading was last trustworthy: still safe, read normally - a line removed by a sweep cannot have gone undetected within 25 minutes, since the real minimum survival (metrics_cleaner.ex\'s own mark-and-sweep, one full 30-minute cycle in the worst case) is 5 minutes longer than that', () => {
+    const previous = withLastRead({ queries: 10, networkBytes: 500 }, 24)
+    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL, NOW)
+    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: { queries: 10, networkBytes: 500, lastReadAt: NOW.toISOString() } })
+  })
+
+  it('elapsed 26 minutes since this project\'s own pooler reading was last trustworthy: too long to trust a quiet reading, unknown - a used-then-swept tenant could already be indistinguishable from one never used', () => {
+    const previous = withLastRead({ queries: 10, networkBytes: 500 }, 26)
+    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL, NOW)
     expect(result.unknown).toBe(true)
-    expect(result.reason).toMatch(/poll interval/)
+    expect(result.reason).toMatch(/too long since Supavisor was last read/)
     expect(result.nextCounters).toBe(previous)
   })
 
   it('a tenant never seen before, with a healthy and recognized pooler: a genuine confirmed zero, not unknown', () => {
-    const result = diffSupavisorActivity(null, { connectedClients: null, queries: null, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL, POLL)
+    const result = diffSupavisorActivity(null, { connectedClients: null, queries: null, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL, NOW)
     // Stored as an explicit zero, not null: a later appearance then compares against a real
     // baseline instead of "nothing recorded yet" (see the next test).
-    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: { queries: 0, networkBytes: 0 } })
+    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: { queries: 0, networkBytes: 0, lastReadAt: NOW.toISOString() } })
   })
 
-  it('had real counters before, gone now, pooler NOT restarted (uptime healthy): a genuine confirmed zero, not "restarted" - confirmed in the VM, a tenant\'s own line disappears within seconds of an ordinary disconnect, long before any restart', () => {
-    const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL, POLL)
-    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: { queries: 0, networkBytes: 0 } })
+  it('had real counters before, gone now, pooler NOT restarted (uptime healthy) and read recently enough to trust: a genuine confirmed zero, not "restarted" - confirmed in the VM, a tenant\'s own per-tenant line disappears within seconds of an ordinary disconnect, long before any restart', () => {
+    const previous = withLastRead({ queries: 10, networkBytes: 500 }, 1)
+    const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL, NOW)
+    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: { queries: 0, networkBytes: 0, lastReadAt: NOW.toISOString() } })
   })
 
   it('a tenant absent on the previous pass (confirmed zero) and present now: read as used, not as an unexplained first reading', () => {
-    const quietBaseline = { queries: 0, networkBytes: 0 } // what the confirmed-zero case above actually stores
-    const result = diffSupavisorActivity(quietBaseline, { connectedClients: 1, queries: 3, networkBytes: 40 }, true, true, HEALTHY_UPTIME, POLL, POLL)
-    expect(result).toEqual({ used: true, unknown: false, reason: null, nextCounters: { queries: 3, networkBytes: 40 } })
+    const quietBaseline = withLastRead({ queries: 0, networkBytes: 0 }, 1) // what the confirmed-zero case above actually stores
+    const result = diffSupavisorActivity(quietBaseline, { connectedClients: 1, queries: 3, networkBytes: 40 }, true, true, HEALTHY_UPTIME, POLL, NOW)
+    expect(result).toEqual({ used: true, unknown: false, reason: null, nextCounters: { queries: 3, networkBytes: 40, lastReadAt: NOW.toISOString() } })
   })
 
   it('first real reading is unknown, counters stored for the next pass', () => {
-    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL, POLL)
+    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL, NOW)
     expect(result.unknown).toBe(true)
-    expect(result.nextCounters).toEqual({ queries: 10, networkBytes: 500 })
+    expect(result.nextCounters).toEqual({ queries: 10, networkBytes: 500, lastReadAt: NOW.toISOString() })
   })
 
   it('unchanged cumulative counters and no live client: nothing happened', () => {
-    const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL, POLL)
-    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: previous })
+    const previous = withLastRead({ queries: 10, networkBytes: 500 }, 1)
+    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL, NOW)
+    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: { queries: 10, networkBytes: 500, lastReadAt: NOW.toISOString() } })
   })
 
   it('a live connected client counts as used even with unchanged cumulative counters', () => {
-    const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: 1, queries: 10, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL, POLL)
+    const previous = withLastRead({ queries: 10, networkBytes: 500 }, 1)
+    const result = diffSupavisorActivity(previous, { connectedClients: 1, queries: 10, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL, NOW)
     expect(result.used).toBe(true)
   })
 
   it('a cumulative counter that moved since the last pass counts as used even with no live client now', () => {
-    const previous = { queries: 10, networkBytes: 500 }
-    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 11, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL, POLL)
+    const previous = withLastRead({ queries: 10, networkBytes: 500 }, 1)
+    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 11, networkBytes: 500 }, true, true, HEALTHY_UPTIME, POLL, NOW)
     expect(result.used).toBe(true)
   })
 
   it('queries present but no network-byte line yet: treated as 0, not unknown - queries alone decides "ever seen"', () => {
-    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 0, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL, POLL)
+    const result = diffSupavisorActivity(null, { connectedClients: 0, queries: 0, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL, NOW)
     expect(result.unknown).toBe(true) // still the first reading
-    expect(result.nextCounters).toEqual({ queries: 0, networkBytes: 0 })
+    expect(result.nextCounters).toEqual({ queries: 0, networkBytes: 0, lastReadAt: NOW.toISOString() })
   })
 })
 

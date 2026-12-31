@@ -233,7 +233,7 @@ describe('runOnce: deciding whom to sleep', () => {
     )
     await run([candidate({
       id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
-      activityCounters: { gateway: { requestTotal: { auth: 5, rest: 5, storage: 5 } }, supavisor: { queries: 3, networkBytes: 0 } },
+      activityCounters: { gateway: { requestTotal: { auth: 5, rest: 5, storage: 5 } }, supavisor: { queries: 3, networkBytes: 0, lastReadAt: new Date(now.getTime() - 60_000).toISOString() } },
     })])
     const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
     // Unchanged totals, no realtime/functions to report missing - a clean "nothing happened", not unknown.
@@ -263,7 +263,7 @@ describe('runOnce: deciding whom to sleep', () => {
     )
     await run([candidate({
       id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
-      activityCounters: { supavisor: { queries: 10, networkBytes: 100 } },
+      activityCounters: { supavisor: { queries: 10, networkBytes: 100, lastReadAt: new Date(now.getTime() - 60_000).toISOString() } },
     })])
     const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
     expect(call[0].data.lastActiveAt).toEqual(now)
@@ -296,24 +296,20 @@ describe('runOnce: deciding whom to sleep', () => {
     pooler.readSupavisorGlobalMetrics.mockResolvedValueOnce('# TYPE supavisor_tenants_active gauge\nsupavisor_prom_ex_application_uptime_milliseconds_count{az="nil"} 1000\n') // 1s uptime, well under the poll interval
     await run([candidate({
       id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
-      activityCounters: { supavisor: { queries: 10, networkBytes: 500 } },
+      activityCounters: { supavisor: { queries: 10, networkBytes: 500, lastReadAt: new Date(now.getTime() - 60_000).toISOString() } },
     })])
     const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
     expect(call[0].data.lastActivityUnknownReason).toMatch(/restarted/)
   })
 
-  it('AUTO_SLEEP_INTERVAL_MINUTES set too long to outrun Supavisor\'s own metrics cleanup cycle: unknown, not a confirmed zero', async () => {
-    const original = process.env.AUTO_SLEEP_INTERVAL_MINUTES
-    process.env.AUTO_SLEEP_INTERVAL_MINUTES = '90' // 5400s, past the ~60 min worst case
-    try {
-      gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
-      await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
-      const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
-      expect(call[0].data.lastActivityUnknownReason).toMatch(/poll interval/)
-    } finally {
-      if (original === undefined) delete process.env.AUTO_SLEEP_INTERVAL_MINUTES
-      else process.env.AUTO_SLEEP_INTERVAL_MINUTES = original
-    }
+  it('this project\'s own pooler reading has not been trustworthy in 26 real minutes (a missed pass, not the configured setting): too stale to read as a confirmed zero, unknown', async () => {
+    gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
+    await run([candidate({
+      id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
+      activityCounters: { supavisor: { queries: 10, networkBytes: 500, lastReadAt: new Date(now.getTime() - 26 * 60 * 1000).toISOString() } },
+    })])
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+    expect(call[0].data.lastActivityUnknownReason).toMatch(/too long since Supavisor was last read/)
   })
 
   it('a tenant\'s own line is simply gone (ordinary quiet, not a restart - pooler uptime healthy): a confirmed zero via the pooler, never "restarted"', async () => {
@@ -322,7 +318,7 @@ describe('runOnce: deciding whom to sleep', () => {
       id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
       activityCounters: {
         gateway: { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } },
-        supavisor: { queries: 10, networkBytes: 500 },
+        supavisor: { queries: 10, networkBytes: 500, lastReadAt: new Date(now.getTime() - 60_000).toISOString() },
       },
     })])
     const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
