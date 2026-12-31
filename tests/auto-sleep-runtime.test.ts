@@ -28,8 +28,10 @@ vi.mock('@/lib/panel-mail', () => mail)
 const cron = vi.hoisted(() => ({ hasCronDatabase: vi.fn() }))
 vi.mock('@/lib/cron-database', () => cron)
 vi.mock('@/lib/paths', () => ({ getProjectsBasePath: () => '/data/projects' }))
-const requests = vi.hoisted(() => ({ readProjectRequestActivity: vi.fn() }))
-vi.mock('@/lib/project-requests', () => requests)
+const gateway = vi.hoisted(() => ({ gatewayAdminRequest: vi.fn() }))
+vi.mock('@/lib/tenant-gateway-apply', () => gateway)
+const pooler = vi.hoisted(() => ({ readSupavisorTenantMetrics: vi.fn() }))
+vi.mock('@/lib/pooler', () => pooler)
 const fsp = vi.hoisted(() => ({ readFile: vi.fn() }))
 vi.mock('node:fs/promises', () => ({ default: fsp, ...fsp }))
 
@@ -125,7 +127,8 @@ describe('runOnce: deciding whom to sleep', () => {
     vi.clearAllMocks()
     capacity.readAutoSleepDays.mockResolvedValue(2)
     docker.readProxyStatusChecked.mockResolvedValue({ entries: {}, generatedAt: now })
-    requests.readProjectRequestActivity.mockResolvedValue({ totalRequests: 0, coveredTo: null })
+    gateway.gatewayAdminRequest.mockResolvedValue('server.uptime: 999999\n') // no candidate clusters in it: every Supabase candidate's gateway reading is "missing"
+    pooler.readSupavisorTenantMetrics.mockResolvedValue('')
     db.project.update.mockResolvedValue({})
     db.project.findUnique.mockResolvedValue({ status: 'asleep' }) // the stranded-container re-check; none stranded in these tests
     action.putProjectToSleep.mockResolvedValue(true)
@@ -172,27 +175,71 @@ describe('runOnce: deciding whom to sleep', () => {
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
   })
 
-  it('a Supabase project used only over REST (not counted by Auth/Storage logs) is never slept', async () => {
-    requests.readProjectRequestActivity.mockResolvedValue({ totalRequests: 0, coveredTo: null }) // all its traffic was REST, so this sees nothing
+  // specs/018, "counting Supabase activity", step 1: syncSupabaseActivity now reads real gateway
+  // and Supavisor signals (supabase-activity.ts has the pure diffing, unit-tested on its own) -
+  // but `activityUnknown` stays forced true below regardless of what they find, so no Supabase
+  // project becomes eligible for auto-sleep from this alone. That invariant, not the specific
+  // counters, is what every test here is really checking.
+  const gatewayStatsText = (slug: string, total: number, uptime = 999999) =>
+    `server.uptime: ${uptime}\n` +
+    ['auth', 'rest', 'storage', 'realtime', 'functions']
+      .map((s) => `cluster.${slug}-${s}.upstream_rq_total: ${total}\ncluster.${slug}-${s}.upstream_rq_active: 0\ncluster.${slug}-${s}.upstream_cx_active: 0\n`)
+      .join('')
+
+  it('a Supabase project\'s real gateway traffic is stored (lastActiveAt once it changes across passes), but never slept', async () => {
+    gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 5))
     await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
+    const firstCall = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')
+    expect(firstCall[0].data.lastActiveAt).toBeUndefined() // first reading: unknown, never "used"
+    expect(firstCall[0].data.lastActivityUnknownReason).toMatch(/first reading/)
+    expect(action.putProjectToSleep).not.toHaveBeenCalled()
+
+    vi.clearAllMocks()
+    capacity.readAutoSleepDays.mockResolvedValue(2)
+    db.project.update.mockResolvedValue({})
+    gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 8)) // changed since the stored reading
+    await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY), activityCounters: firstCall[0].data.activityCounters })])
+    const secondCall = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')
+    expect(secondCall[0].data.lastActiveAt).toEqual(now)
+    expect(secondCall[0].data.lastActivityUnknownReason).toBeNull()
+    expect(action.putProjectToSleep).not.toHaveBeenCalled() // still never slept - this is step 1
+  })
+
+  it('neither the gateway nor Supavisor\'s own metrics can be read: unknown reason stored, lastActiveAt left alone', async () => {
+    gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
+    pooler.readSupavisorTenantMetrics.mockRejectedValue(new Error('metrics unreachable'))
+    const staleSince = new Date(now.getTime() - 100 * DAY)
+    await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: staleSince })])
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')
+    expect(call[0].data.lastActiveAt).toBeUndefined()
+    expect(call[0].data.lastActivityUnknownReason).toMatch(/admin API could not be read/)
+    expect(call[0].data.lastActivityUnknownReason).toMatch(/metrics endpoint could not be read/)
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
   })
 
-  it('no Supabase project is ever slept yet, even one that looks fully idle to Auth/Storage - the reading is never complete (specs/018, point 1)', async () => {
-    requests.readProjectRequestActivity.mockResolvedValue({ totalRequests: 3, coveredTo: new Date(now.getTime() - 100 * DAY).toISOString() })
-    await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
+  it('Supavisor alone seeing a live client is enough to count as used, even with the gateway unreadable - still never slept', async () => {
+    gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
+    pooler.readSupavisorTenantMetrics.mockResolvedValue(
+      'supavisor_connections_active{tenant="p2-slug"} 1\nsupavisor_client_queries_count{tenant="p2-slug"} 10\nsupavisor_client_network_recv{tenant="p2-slug"} 100\n'
+    )
+    await run([candidate({
+      id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
+      activityCounters: { supavisor: { queries: 10, networkBytes: 100 } },
+    })])
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')
+    expect(call[0].data.lastActiveAt).toEqual(now)
+    expect(call[0].data.lastActivityUnknownReason).toBeNull()
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
   })
 
-  it('a Supabase request log that cannot be read sleeps nobody, rather than treat the project as idle', async () => {
-    requests.readProjectRequestActivity.mockRejectedValue(new Error('log unreadable'))
-    await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
-    expect(action.putProjectToSleep).not.toHaveBeenCalled()
+  it('one Supabase project\'s own sync failing does not break the pass for the rest, or auto-sleep itself', async () => {
+    gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 5))
+    db.project.update.mockRejectedValueOnce(new Error('database unreachable'))
+    await expect(run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])).resolves.toBeUndefined()
   })
 
-  it('an unreadable compose file leaves a Supabase project unknown rather than crash the pass', async () => {
+  it('an unreadable compose file leaves a Supabase project unknown rather than crash the pass (unrelated to its own activity reading)', async () => {
     fsp.readFile.mockRejectedValue(new Error('ENOENT'))
-    requests.readProjectRequestActivity.mockResolvedValue({ totalRequests: 3, coveredTo: new Date(now.getTime() - 100 * DAY).toISOString() })
     await expect(run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])).resolves.toBeUndefined()
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
   })

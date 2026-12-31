@@ -48,7 +48,21 @@ import { withProjectLock } from '@/lib/project-lock'
 import { syncRoutes } from '@/lib/engines/pocketbase'
 import { containerState, readProxyStatusChecked } from '@/lib/engines/pocketbase/docker'
 import { containerName } from '@/lib/engines/pocketbase/names'
-import { readProjectRequestActivity } from '@/lib/project-requests'
+import { gatewayAdminRequest } from '@/lib/tenant-gateway-apply'
+import { readSupavisorTenantMetrics } from '@/lib/pooler'
+import {
+  diffGatewayActivity,
+  diffSupavisorActivity,
+  findTenantMetric,
+  gatewayStatsFilter,
+  parseEnvoyStats,
+  parsePrometheusMetrics,
+  readGatewayReading,
+  readServerUptimeSeconds,
+  SERVER_UPTIME_FILTER,
+  type StoredGatewayCounters,
+  type StoredSupavisorCounters,
+} from '@/lib/supabase-activity'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -118,6 +132,8 @@ type Candidate = {
   lastActiveAt: Date | null
   idleMinutes: number | null
   owner: { id: string; email: string; projectLimit: number | null }
+  /** specs/018's last-seen counters (Supabase only) - never read as activity itself, only diffed. */
+  activityCounters: unknown
   /** Set true the moment any source for this pass could not be fully trusted - see auto-sleep.ts. */
   activityUnknown: boolean
 }
@@ -127,6 +143,7 @@ async function listCandidates(): Promise<Candidate[]> {
     where: { status: 'active', owner: { projectLimit: { not: null } } },
     select: {
       id: true, slug: true, name: true, engine: true, organizationId: true, lastActiveAt: true, idleMinutes: true,
+      activityCounters: true,
       owner: { select: { id: true, email: true, projectLimit: true } },
     },
   })
@@ -191,36 +208,83 @@ async function syncPocketbaseActivity(candidates: Candidate[], now: Date): Promi
   }
 }
 
+interface StoredActivityCounters {
+  gateway?: StoredGatewayCounters
+  supavisor?: StoredSupavisorCounters | null
+}
+
+/** One combined read, every Supabase candidate's own cluster stats plus the gateway's own uptime. */
+async function fetchGatewayStats(slugs: string[]): Promise<Map<string, number> | null> {
+  if (slugs.length === 0) return new Map()
+  try {
+    const perSlug = slugs.map((slug) => `(${gatewayStatsFilter(slug)})`).join('|')
+    const body = await gatewayAdminRequest(`/stats?filter=${encodeURIComponent(`${perSlug}|(${SERVER_UPTIME_FILTER})`)}`)
+    return parseEnvoyStats(body)
+  } catch {
+    return null
+  }
+}
+
 /**
- * Fold Auth/Storage's own request logs into the DB column for every Supabase candidate.
- *
- * readProjectRequestActivity's own header says REST, Realtime and Functions are not counted at
- * all - "any request that reached the gateway" (specs/018) needs the shared gateway's own
- * per-project counters instead, not yet wired in here. Until then this still refreshes
- * `lastActiveAt` on whatever Auth/Storage activity it does see (so that column is never further
- * behind than it has to be once the gateway-wide count lands), but every Supabase candidate is
- * marked `activityUnknown` regardless - this reading can never be a complete "nothing reached it,"
- * only ever "this much reached Auth or Storage" - so point 2's rule leaves no Supabase project
- * eligible for auto-sleep yet.
+ * specs/018, "counting Supabase activity" - step 1, counting only: `candidate.activityUnknown` is
+ * still forced true for every Supabase candidate below, same as before this landed, so nothing
+ * here yet makes a Supabase project eligible for auto-sleep (that is step 2). What changes is what
+ * gets stored and shown: a real `lastActiveAt` (or `lastActivityUnknownReason` when neither source
+ * could settle it) from two independent signals, either one's "used" enough regardless of the
+ * other - the shared gateway's own per-cluster stats for anything that reached the project through
+ * a request, and Supavisor's own per-tenant metrics for a direct database client that never passes
+ * the gateway at all. The diffing itself (supabase-activity.ts) is pure and unit-tested; this is
+ * only the impure wiring, same split as syncPocketbaseActivity above.
  */
 async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMinutes: number): Promise<void> {
-  for (const candidate of candidates.filter((c) => c.engine === 'supabase')) {
+  const sbCandidates = candidates.filter((c) => c.engine === 'supabase')
+  if (sbCandidates.length === 0) return
+  const pollIntervalSeconds = windowMinutes * 60
+  const gatewayStats = await fetchGatewayStats(sbCandidates.map((c) => c.slug))
+  const uptimeSeconds = gatewayStats ? readServerUptimeSeconds(gatewayStats) : null
+
+  for (const candidate of sbCandidates) {
     candidate.activityUnknown = true
     try {
-      const activity = await readProjectRequestActivity(candidate.slug, now, windowMinutes)
-      if (activity.totalRequests === 0) {
-        await seedFirstReading(candidate, now)
-        continue
+      const stored = (candidate.activityCounters as StoredActivityCounters | null) ?? {}
+
+      const gatewayReading = gatewayStats ? readGatewayReading(gatewayStats, candidate.slug) : {}
+      const gatewayVerdict = diffGatewayActivity(stored.gateway ?? null, gatewayReading, uptimeSeconds, pollIntervalSeconds)
+
+      let supavisorVerdict: ReturnType<typeof diffSupavisorActivity>
+      try {
+        const stats = parsePrometheusMetrics(await readSupavisorTenantMetrics(candidate.slug))
+        supavisorVerdict = diffSupavisorActivity(
+          stored.supavisor ?? null,
+          {
+            connectedClients: findTenantMetric(stats, 'supavisor_connections_active', candidate.slug),
+            queries: findTenantMetric(stats, 'supavisor_client_queries_count', candidate.slug),
+            networkBytes: findTenantMetric(stats, 'supavisor_client_network_recv', candidate.slug),
+          },
+          true
+        )
+      } catch (error) {
+        console.warn(`[auto-sleep] could not read Supavisor metrics for ${candidate.slug}:`, error)
+        supavisorVerdict = diffSupavisorActivity(stored.supavisor ?? null, { connectedClients: null, queries: null, networkBytes: null }, false)
       }
-      const seenAt = activity.coveredTo ? new Date(activity.coveredTo) : now
-      if (candidate.lastActiveAt && candidate.lastActiveAt >= seenAt) continue
-      await prisma.project.update({ where: { id: candidate.id }, data: { lastActiveAt: seenAt } })
-      candidate.lastActiveAt = seenAt
+
+      const nextCounters: StoredActivityCounters = { gateway: gatewayVerdict.nextCounters, supavisor: supavisorVerdict.nextCounters }
+      const used = gatewayVerdict.used || supavisorVerdict.used
+      const reasons = [gatewayVerdict, supavisorVerdict].filter((v) => v.unknown).map((v) => v.reason).filter((r): r is string => r !== null)
+
+      await prisma.project.update({
+        where: { id: candidate.id },
+        data: {
+          activityCounters: nextCounters as never,
+          lastActivityUnknownReason: used ? null : reasons.join('; ') || null,
+          ...(used ? { lastActiveAt: now } : {}),
+        },
+      })
+      if (used) candidate.lastActiveAt = now
     } catch (error) {
-      // A project whose logs could not be read this pass is not thereby "idle" - it is simply
-      // unmeasured this time, and the next pass tries again.
-      console.warn(`[auto-sleep] could not read request activity for ${candidate.slug}:`, error)
-      await seedFirstReading(candidate, now)
+      // One project's own read failing (a database write, an unexpected throw) must not break the
+      // pass for the rest - the next pass tries again, same tolerance every other source here has.
+      console.warn(`[auto-sleep] could not sync activity for ${candidate.slug}:`, error)
     }
   }
 }

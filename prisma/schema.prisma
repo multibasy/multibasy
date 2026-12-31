@@ -104,6 +104,12 @@ model Project {
   engineVersion  String?
   idleMinutes    Int?     // sleeping engines: null = platform default (60), 0 = never sleep
   lastActiveAt   DateTime?
+  // specs/018, "counting Supabase activity": the last-seen gateway/pooler counters, so the next
+  // pass can tell "nothing happened" from "something did" - never read as activity on its own, and
+  // never shown to anyone; see src/lib/supabase-activity.ts. Unused by PocketBase, whose own
+  // tracking lives in the proxy's status file instead.
+  activityCounters Json?
+  lastActivityUnknownReason String?  // set alongside lastActiveAt's own source pass; null once a real reading lands
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 

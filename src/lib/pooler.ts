@@ -197,6 +197,22 @@ async function api(method: 'PUT' | 'DELETE' | 'GET', slug: string, body?: unknow
   if (result.code !== 0) throw new Error(`pooler ${method} ${slug}: ${result.stderr.slice(-300)}`)
 }
 
+/**
+ * Supavisor's own `/metrics/:external_id` (specs/018, counting Supabase activity) - Prometheus
+ * text for one tenant, same admin port and in-container call as `api()` above, its own secret
+ * (METRICS_JWT_SECRET, never API_JWT_SECRET). `externalId` is the project slug, the same value
+ * `addToPooler` registers the tenant under.
+ */
+export async function readSupavisorTenantMetrics(externalId: string): Promise<string> {
+  const config = [
+    `url = "http://127.0.0.1:4000/metrics/${externalId}"`,
+    `header = "authorization: Bearer ${adminToken((await secrets()).METRICS_JWT_SECRET)}"`,
+  ].join('\n')
+  const result = await runWithStdin('docker', ['exec', '-i', POOLER, 'curl', '-sS', '-f', '-K', '-'], config)
+  if (result.code !== 0) throw new Error(`pooler metrics ${externalId}: ${result.stderr.slice(-300)}`)
+  return result.stdout
+}
+
 /** Register (or bring up to date) one project: its relay and its entry in the pooler. */
 export async function addToPooler(slug: string): Promise<void> {
   if (!/^[a-z0-9-]+$/.test(slug)) throw new Error(`Not a project name: ${slug}`)
