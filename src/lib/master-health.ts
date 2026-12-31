@@ -15,7 +15,7 @@ export const MASTER_CHECKS: { name: string; host: string; port: number; path?: s
   { name: 'Storage', host: 'storage', port: 5000, path: '/status' },
   { name: 'Image processing', host: 'imgproxy', port: 5001 },
   { name: 'Edge functions', host: 'functions', port: 9000 },
-  { name: 'Database API', host: 'meta', port: 8080, path: '/health' },
+  { name: 'Database API', host: 'meta-private', port: 8080, path: '/health' },
   { name: 'Studio', host: 'studio', port: 3000 },
   { name: 'Gateway', host: 'system-gateway', port: 8000 },
 ]

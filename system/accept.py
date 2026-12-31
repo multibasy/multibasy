@@ -126,6 +126,7 @@ COMPOSE = {
     'rest': {'PGRST_DB_URI', 'PGRST_JWT_SECRET', 'PGRST_DB_SCHEMAS', 'PGRST_DB_ANON_ROLE',
              'PGRST_ADMIN_SERVER_PORT', 'PGRST_ADMIN_SERVER_HOST'},
     'studio': {'HOSTNAME'},
+    'meta': {'PG_META_HOST'},
     'db': {'POSTGRES_USER', 'POSTGRES_PASSWORD', 'POSTGRES_DB'},
 }
 # What a program sets for itself or its children while running: name patterns, per service.

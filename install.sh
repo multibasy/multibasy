@@ -172,6 +172,7 @@ networks:
   default:
     name: $NETWORK
   master:
+  master-private:
 
 volumes:
 $master_volumes
@@ -221,7 +222,7 @@ $master_services
     image: webboxes/supabase-multitenant:local
     pull_policy: never
     restart: unless-stopped
-    networks: [default, master]
+    networks: [default, master, master-private]
     depends_on:
       postgres: { condition: service_healthy }
     environment:

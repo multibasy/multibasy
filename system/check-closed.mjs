@@ -31,7 +31,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** `meta` is the stack's administrator access; only the panel and Studio can reach it. */
 async function sql(query) {
-  const res = await fetch('http://meta:8080/query', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query }) })
+  const res = await fetch('http://meta-private:8080/query', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query }) })
   const data = await res.json()
   if (!res.ok) throw new Error(data.message || data.error || `meta answered ${res.status}`)
   return data

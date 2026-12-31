@@ -132,7 +132,7 @@ services:
       PGRST_ADMIN_SERVER_HOST: localhost
 
   imgproxy:
-    networks: [master]
+    networks: [master-private]
     image: ghcr.io/imgproxy/imgproxy:v4.0.25
     restart: unless-stopped
     depends_on:
@@ -151,7 +151,7 @@ services:
     command: ["imgproxy"]
 
   storage:
-    networks: [master]
+    networks: [master, master-private]
     image: supabase/storage-api:v1.112.8
     restart: unless-stopped
     depends_on:
@@ -172,7 +172,13 @@ services:
     command: ["docker-entrypoint.sh", "node", "dist/start/server.js"]
 
   meta:
-    networks: [master]
+    # postgres-meta runs SQL for whoever asks: it listens only on the network the database is not on.
+    networks:
+      master: {}
+      master-private:
+        aliases: [meta-private]
+    environment:
+      PG_META_HOST: meta-private
     image: supabase/postgres-meta:v1.1.1
     restart: unless-stopped
     depends_on:
@@ -181,7 +187,7 @@ services:
       master-db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/health').then(r=>process.exit(r.ok?0:1))"]
+      test: ["CMD", "node", "-e", "fetch('http://meta-private:8080/health').then(r=>process.exit(r.ok?0:1))"]
       interval: 5s
       timeout: 5s
       retries: 24
@@ -220,7 +226,7 @@ services:
     entrypoint: ["/bin/sh", "-c", "mkdir -p /tmp/main && echo 'Deno.serve(() => new Response(\"ok\"))' > /tmp/main/index.ts && exec /bin/sh /secrets/run.sh edge-runtime start --main-service /tmp/main"]
 
   studio:
-    networks: [master]
+    networks: [master-private]
     image: supabase/studio:2026.12.21-sha-0ceff90
     restart: unless-stopped
     depends_on:
@@ -236,7 +242,7 @@ services:
       HOSTNAME: "0.0.0.0"
 
   system-gateway:
-    networks: [master]
+    networks: [master, master-private]
     image: envoyproxy/envoy:v1.39.1
     restart: unless-stopped
     depends_on:
@@ -248,7 +254,7 @@ services:
     command: ["/docker-entrypoint.sh", "envoy", "-c", "/secrets/envoy.json", "--log-level", "warning"]
 
   panel:
-    networks: [default, master]
+    networks: [default, master, master-private]
     build:
       context: .
       dockerfile: Dockerfile
@@ -331,6 +337,7 @@ services:
 
 networks:
   master:
+  master-private:
 
 volumes:
   # The database of releases before 0.2.0, kept as the way back.

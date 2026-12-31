@@ -13,7 +13,7 @@ const sources = (dir: string): string[] =>
 describe('the master database in the system view', () => {
   it('asks every service the stack runs', () => {
     const compose = readFileSync('docker-compose.yml', 'utf8')
-    for (const { host } of MASTER_CHECKS) expect(compose).toContain(`\n  ${host}:\n`)
+    for (const { host } of MASTER_CHECKS) expect(compose).toContain(`\n  ${host.replace(/-private$/, '')}:\n`)
     expect(MASTER_CHECKS).toHaveLength(10)
   })
 
