@@ -53,7 +53,7 @@ next-env.d.ts
 # Tool caches
 .pi/
 # Python bytecode from the scripts/ helpers
-scripts/__pycache__/
+__pycache__/
 
 # added with the MultiBasy repository
 # Only the folder at the top: unanchored, this also skipped source routes named `logs`.
