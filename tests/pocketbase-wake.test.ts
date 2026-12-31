@@ -136,7 +136,7 @@ describe('decideWake', () => {
     expect(access.recordAudit).not.toHaveBeenCalled()
   })
 
-  it('freeing a sibling but still failing to start is a plain refusal; the sibling stays asleep', async () => {
+  it('freeing a sibling but still failing to start is a plain refusal; the sibling gets its slot back, not stuck asleep for nothing', async () => {
     db.project.findUnique.mockResolvedValue(project())
     capacity.previewActiveSlot.mockResolvedValue({ ok: false, status: 403, error: 'no slot' })
     db.project.findMany.mockResolvedValue([{ id: 'sib-older', slug: 'older-slug', idleMinutes: null }])
@@ -145,7 +145,14 @@ describe('decideWake', () => {
     engineModule.pocketbaseEngine.start.mockRejectedValue(new Error('still broken'))
 
     expect(await decideWake('p1-slug')).toEqual({ ok: false })
-    expect(db.project.updateMany).toHaveBeenCalledTimes(1)
+    expect(db.project.updateMany).toHaveBeenNthCalledWith(1, {
+      where: { id: 'sib-older', status: 'active' }, data: { status: 'asleep' },
+    })
+    expect(db.project.updateMany).toHaveBeenNthCalledWith(2, {
+      where: { id: 'sib-older', status: 'asleep' }, data: { status: 'active' },
+    })
+    expect(db.project.updateMany).toHaveBeenCalledTimes(2)
+    expect(engineModule.syncRoutes).toHaveBeenCalledTimes(2) // once for the sleep, once for giving it back
   })
 
   it('another call already claimed this exact sibling: this attempt fails rather than steal it twice', async () => {

@@ -125,6 +125,11 @@ export async function decideWake(slug: string): Promise<{ ok: boolean }> {
     await pocketbaseEngine.start(engineProject)
     return { ok: true }
   } catch {
+    // The asked-for project never came up, so the room made for it was wasted - give the sibling
+    // its slot back rather than leave it asleep for nothing. Only if still asleep: the sibling's
+    // own Resume, or another decideWake call, may already have moved it on.
+    await prisma.project.updateMany({ where: { id: sibling.id, status: 'asleep' }, data: { status: 'active' } })
+    await syncRoutes()
     return { ok: false }
   }
 }
