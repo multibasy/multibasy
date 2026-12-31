@@ -328,11 +328,16 @@ describe('runOnce: deciding whom to sleep', () => {
   it('a foreign container attached straight to the project\'s database (past the gateway and the pooler) counts as used, by label not name, on every one of its networks', async () => {
     gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
     shell.run.mockImplementation(async (_cmd: string, args: string[]) => {
-      if (args[0] === 'network') return { code: 0, stdout: 'p2-slug_default\np2-slug_private\n', stderr: '' } // both networks, 0.5.0's new one included
+      // Batched once per pass now, not once per candidate - see checkForeignContainers's own doc.
+      if (args[0] === 'network') {
+        return { code: 0, stdout: 'p2-slug_default|com.docker.compose.project=p2-slug\np2-slug_private|com.docker.compose.project=p2-slug\n', stderr: '' } // both networks, 0.5.0's new one included
+      }
       if (args[0] === 'ps') {
-        const network = args[args.indexOf('--filter') + 1].split('=')[1]
-        const names = network === 'p2-slug_default' ? 'p2-slug-db\nsmbt-relay-p2-slug\nwebboxes-relay\n' : 'p2-slug-auth\n'
-        return { code: 0, stdout: names, stderr: '' }
+        return {
+          code: 0,
+          stdout: 'p2-slug-db|p2-slug_default\nsmbt-relay-p2-slug|p2-slug_default\nwebboxes-relay|p2-slug_default\np2-slug-auth|p2-slug_private\n',
+          stderr: '',
+        }
       }
       if (args[0] === 'inspect') {
         const labelsFor = (name: string) =>

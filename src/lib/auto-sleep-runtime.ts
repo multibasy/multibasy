@@ -236,45 +236,80 @@ async function fetchGatewayStats(slugs: string[]): Promise<Map<string, number> |
   }
 }
 
-/** `docker network ls`, not a fixed `<slug>_default` - 0.5.0 adds `<slug>_private` beside it. */
-async function listProjectNetworks(slug: string): Promise<string[] | null> {
-  const result = await run('docker', ['network', 'ls', '--filter', `label=com.docker.compose.project=${slug}`, '--format', '{{.Name}}'])
+/**
+ * Every Docker network on the host carrying `com.docker.compose.project=<slug>`, parsed from one
+ * `docker network ls` call for the whole pass - not one `--filter`'d call per Supabase candidate.
+ * `docker network ls --format '{{.Name}}|{{.Labels}}'` lists every network with its labels already
+ * attached, so there is nothing to filter on the Docker side at all.
+ */
+async function listAllComposeNetworks(): Promise<Map<string, string[]> | null> {
+  const result = await run('docker', ['network', 'ls', '--format', '{{.Name}}|{{.Labels}}'])
   if (result.code !== 0) return null
-  return result.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+  const bySlug = new Map<string, string[]>()
+  for (const line of result.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [name, labelsRaw] = line.split('|')
+    const slug = (labelsRaw ?? '').split(',').find((kv) => kv.startsWith('com.docker.compose.project='))?.slice('com.docker.compose.project='.length)
+    if (!slug) continue
+    const list = bySlug.get(slug) ?? []
+    list.push(name)
+    bySlug.set(slug, list)
+  }
+  return bySlug
 }
 
-/** `docker ps -a`, never `docker ps` - a foreign container stopped, not removed, is still attached. */
-async function listContainersOnNetwork(network: string): Promise<InspectedContainer[] | null> {
-  const names = await run('docker', ['ps', '-a', '--filter', `network=${network}`, '--format', '{{.Names}}'])
-  if (names.code !== 0) return null
-  const containerNames = names.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
-  if (containerNames.length === 0) return []
-  const inspected = await run('docker', ['inspect', ...containerNames, '--format', '{{.Name}}|{{json .Config.Labels}}'])
+/**
+ * Every container on any of `relevantNetworks`, with its own labels - one `docker ps -a` and one
+ * shared `docker inspect` for the whole pass, not one pair of calls per candidate's own network.
+ * `docker ps -a`, never `docker ps` - a foreign container stopped, not removed, is still attached.
+ * `docker network inspect` was deliberately not used for this batching either, even though it would
+ * have meant one call instead of two: confirmed in the VM, its own `.Containers` field lists only a
+ * network's currently-*running* containers, silently dropping a stopped-but-still-attached foreign
+ * one - exactly the case this check exists to catch, so it stays on `docker ps -a` plus `inspect`.
+ */
+async function listAllContainersByNetwork(relevantNetworks: Set<string>): Promise<Map<string, InspectedContainer[]> | null> {
+  const psResult = await run('docker', ['ps', '-a', '--format', '{{.Names}}|{{.Networks}}'])
+  if (psResult.code !== 0) return null
+  const networksByContainer = new Map<string, string[]>()
+  for (const line of psResult.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [name, networksRaw] = line.split('|')
+    const networks = (networksRaw ?? '').split(',').filter((n) => relevantNetworks.has(n))
+    if (networks.length > 0) networksByContainer.set(name, networks)
+  }
+  const byNetwork = new Map<string, InspectedContainer[]>()
+  const names = [...networksByContainer.keys()]
+  if (names.length === 0) return byNetwork
+  const inspected = await run('docker', ['inspect', ...names, '--format', '{{.Name}}|{{json .Config.Labels}}'])
   if (inspected.code !== 0) return null
-  return inspected.stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [rawName, json] = line.split('|')
-      return { name: rawName.replace(/^\//, ''), labels: (JSON.parse(json || '{}') ?? {}) as Record<string, string> }
-    })
+  for (const line of inspected.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [rawName, json] = line.split('|')
+    const name = rawName.replace(/^\//, '')
+    const container: InspectedContainer = { name, labels: (JSON.parse(json || '{}') ?? {}) as Record<string, string> }
+    for (const network of networksByContainer.get(name) ?? []) {
+      const list = byNetwork.get(network) ?? []
+      list.push(container)
+      byNetwork.set(network, list)
+    }
+  }
+  return byNetwork
 }
 
 /**
  * specs/018: a real case, not a hypothetical one - a foreign container attached straight to a
  * project's own database past both the gateway and the pooler. Every network the project has, not
  * one fixed name; an unreadable network or container list is unknown, never read as "none found."
+ * Takes the whole pass's own pre-fetched maps (listAllComposeNetworks/listAllContainersByNetwork) -
+ * this used to be a pair of docker calls per Supabase candidate, about 500 of them a pass at 100
+ * projects for a check that almost never finds anything; now it is one pair for the whole pass,
+ * purely in-memory per candidate.
  */
-async function checkForeignContainers(slug: string): Promise<{ used: boolean; unknown: boolean }> {
-  const networks = await listProjectNetworks(slug)
-  if (networks === null) return { used: false, unknown: true }
+function checkForeignContainers(
+  slug: string,
+  networksBySlug: Map<string, string[]> | null,
+  containersByNetwork: Map<string, InspectedContainer[]> | null
+): { used: boolean; unknown: boolean } {
+  if (networksBySlug === null || containersByNetwork === null) return { used: false, unknown: true }
   const containers: InspectedContainer[] = []
-  for (const network of networks) {
-    const onNetwork = await listContainersOnNetwork(network)
-    if (onNetwork === null) return { used: false, unknown: true }
-    containers.push(...onNetwork)
-  }
+  for (const network of networksBySlug.get(slug) ?? []) containers.push(...(containersByNetwork.get(network) ?? []))
   return { used: foreignContainers(containers, slug).length > 0, unknown: false }
 }
 
@@ -320,6 +355,11 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
     }
   }
 
+  // Once per pass, not once per candidate - see checkForeignContainers's own doc for why.
+  const networksBySlug = await listAllComposeNetworks()
+  const relevantNetworks = new Set(sbCandidates.flatMap((c) => networksBySlug?.get(c.slug) ?? []))
+  const containersByNetwork = networksBySlug === null ? null : await listAllContainersByNetwork(relevantNetworks)
+
   for (const candidate of sbCandidates) {
     candidate.activityUnknown = true
     try {
@@ -348,7 +388,7 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
             now
           )
 
-      const foreign = await checkForeignContainers(candidate.slug)
+      const foreign = checkForeignContainers(candidate.slug, networksBySlug, containersByNetwork)
 
       const nextCounters: StoredActivityCounters = { gateway: gatewayVerdict.nextCounters, supavisor: supavisorVerdict.nextCounters }
       const used = gatewayVerdict.used || supavisorVerdict.used || foreign.used

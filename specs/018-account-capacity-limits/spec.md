@@ -305,37 +305,62 @@ activity inside Postgres is never the signal.
     for every candidate together, not once per tenant. Its own controller action (`index/2`) reads
     straight from the live Peep/PromEx store (`PromEx.get_cluster_metrics()` →
     `Peep.Persistent.fetch(...)`), which is *not* cleared on the pool-disappears tick above - it is
-    only swept by `lib/supavisor/metrics_cleaner.ex`'s mark-and-sweep, which runs every
-    `@interval :timer.minutes(30)` and marks a dead tenant's series on one cycle, removing it only on
-    the next - so a tenant that went quiet can take up to about two cycles, roughly 60 minutes, to
-    fully disappear from this global dump. Confirmed for real: a tenant's lines were still present
-    here several minutes after the same connection had already vanished from its own per-tenant
-    view.
-  - **The real design, after both corrections:**
+    only swept by `lib/supavisor/metrics_cleaner.ex`'s mark-and-sweep.
+  - **How long a quiet tenant's lines really survive there - worked out twice, the first time wrong.**
+    `metrics_cleaner.ex` runs every `@interval :timer.minutes(30)`; `mark/3` marks a tenant's series
+    the moment `tenant_down?/1` (a plain ETS/Registry lookup, no debounce of its own) is true, and
+    `sweep/4` deletes whatever was marked on the *previous* tick. First read as "up to two cycles,
+    about 60 minutes" - true for the *longest* a line can survive, but the coordinator's own re-check
+    of the same math caught that this is not the number that matters: a tenant whose pool happens to
+    go down *just before* a mark tick is marked immediately and swept one tick later, so the real
+    *minimum* survival is one cycle, about 30 minutes - and that minimum equalled this feature's own
+    old default interval outright, meaning a pass landing even a few seconds late could already miss a
+    used-then-swept tenant purely by the phase of the sweep, not a safe margin at all. One more layer,
+    found while checking this: `tenant_down?/1` reflects the tenant's *pool process*, not its clients -
+    `lib/supavisor/manager.ex`'s `check_subscribers` (`@check_timeout 120_000`, restarted by every
+    client disconnect/connect) only stops an idle pool about 120 seconds after its last client leaves.
+    So the full real minimum, client-disconnect to line-gone, is about 30 minutes plus that ~120
+    seconds, not exactly 30 - confirmed for real in the VM besides being read from the source: a
+    tenant's lines were still present in this dump several minutes after the same connection had
+    already vanished from its own per-tenant view, consistent with this math, and a side log polling
+    this dump once a minute around a deliberately worst-cased query (see the VM proof below) measured
+    the real moment it disappeared rather than relying on the calculated one.
+  - **The real design, after all three corrections:**
     1. Once per pass: fetch the global dump. If the call itself fails, every Supabase candidate's
        pooler signal is unknown this pass, "the endpoint could not be read" - never silently read as
        "not there."
     2. If it answers but does not declare `supavisor_tenants_active` at all, the catalog this code
        expects is missing or renamed: unknown for every candidate, "no longer look like what this
        reads" - never silently misread as quiet.
-    3. If the real, configured gap between passes (`AUTO_SLEEP_INTERVAL_MINUTES`, not the separate,
-       deliberately padded restart-tolerance window used elsewhere in this file) is not safely
-       shorter than that ~60-minute worst case, the global dump cannot be trusted to still hold a
-       connection that opened and closed between two polls: unknown for every candidate, "the poll
-       interval is too long for Supavisor's own metrics to be read safely." With the real default (30
-       minutes) this never fires; it exists for an installation that widens the interval past what
-       Supavisor's own cleanup cycle can tolerate.
-    4. The pooler's own uptime, read from this same dump, shorter than the pass interval: the real
+    3. The pooler's own uptime, read from this same dump, shorter than the pass interval: the real
        restart signal, the same shape as the gateway's own uptime check - unknown, "the pooler
        restarted since the last pass." Read this way, not inferred from a vanished line (the bug
        above), because an ordinary quiet tenant and a real restart cannot otherwise be told apart.
+    4. Per project, not per the installation's setting: if more than 25 minutes (5 minutes under the
+       real ~30-minute minimum above) have really passed since *this* project's own pooler reading
+       was last trustworthy (`StoredSupavisorCounters.lastReadAt`, refreshed on every pass that gets
+       this far) - whether from a missed pass, a panel that was down, a slow pass, or simply a longer
+       `AUTO_SLEEP_INTERVAL_MINUTES` than this code was built around - a quiet reading now cannot be
+       trusted as confirmed: unknown, "too long since Supavisor was last read successfully to trust a
+       quiet reading." The *setting* is never what this checks, because a setting is not what actually
+       elapsed - `AUTO_SLEEP_INTERVAL_MINUTES`'s own default is now **15 minutes**, not 30, specifically
+       so the real gap between passes stays comfortably under that 25-minute line even on an ordinary
+       pass, not just a fast one.
     5. Otherwise, each candidate's own lines are pulled out of that one shared dump
        (`findTenantMetric`). No line for this tenant at all: a genuine, confirmed zero -
-       `used: false, unknown: false` - stored as an explicit `{queries: 0, networkBytes: 0}` rather
-       than null, so a line that appears for the first time on a later pass compares against a real
-       baseline and reads as used, not as an unexplained first reading. A real line: the same
+       `used: false, unknown: false` - stored as an explicit `{queries: 0, networkBytes: 0, lastReadAt}`
+       rather than null, so a line that appears for the first time on a later pass compares against a
+       real baseline and reads as used, not as an unexplained first reading. A real line: the same
        any-change rule as the gateway's cumulative counters, plus the live connection gauge for
        "definitely in use right now."
+  - **What running the counting pass twice as often actually costs.** `checkForeignContainers` is the
+    one part of this that scales per project, not once per pass: one `docker network ls` plus, per
+    network (two today), one `docker ps -a` and one `docker inspect` - about 5 docker subprocess calls
+    and one database lookup per Supabase project, every pass, while the gateway and Supavisor reads
+    stay at one call each for the whole pass regardless of project count. At 100 Supabase projects,
+    moving the default from 30 to 15 minutes doubles this feature's own load from roughly 1,000 to
+    roughly 2,000 docker subprocess calls an hour (and 200 to 400 database lookups), nothing else in
+    the pass scaling with the interval at all.
   - The pooler switched off for the whole installation is its own, simpler case, checked before any
     of the above: "not there", the same as a service a single project lacks - confirmed via the real
     toggle (`POST /api/system/pooler {"enabled":false}`): it removes every tenant's relay container
@@ -450,32 +475,39 @@ claim.
   relay, carrying their real `smbt.*` labels, correctly do not. (By hand; the function's own impure
   wiring was not separately run against this VM outside the three-pass table below.)
 - The real scheduler (`startOnce`, `src/instrumentation.ts`, `AUTO_SLEEP_INTERVAL_MINUTES`, default
-  30 minutes, not run immediately on boot) was left to fire on its own, not invoked by hand, against
-  the rebuilt-and-confirmed panel (commit `8ca5eb0`, restarted 2026-12-31T19:01:57Z, build verified
-  against the checkout before trusting the run - same check as every earlier attempt). Three
-  consecutive real passes against one untouched project (`hourproof`), one project given a single
-  real request through the gateway between the second and third pass (`usageproof`), and a second
-  counterpart given one query through the pooler only - the shortest kind, connect/one
-  `select 1`/disconnect, sent within a minute of the second pass, not shortly before the third, so
-  the result actually tests whether the global dump survives nearly a full interval
-  (`poolerproof`):
+  **15 minutes** - see the design section above for why 30 was not a safe default) was left to fire
+  on its own, not invoked by hand, against the rebuilt-and-confirmed panel (commit `4dbc195`,
+  restarted 2026-12-31T19:18:26Z, build verified against the checkout before trusting the run - same
+  check as every earlier attempt). Three consecutive real passes, about 45 minutes, against one
+  untouched project (`hourproof`), one project given a single real request through the gateway
+  between the second and third pass (`usageproof`), and a second counterpart given one query through
+  the pooler only (`poolerproof`) - this time timed on purpose at the real worst case rather than
+  with time to spare: the shortest kind of query (connect, one `select 1`, disconnect), sent so the
+  tenant's pool's own ~120-second idle shutdown (`lib/supavisor/manager.ex`) would land just before
+  one of Supavisor's own 30-minute mark ticks (computed from `smbt-pooler`'s real container start
+  time, 2026-12-31T16:52:11Z, giving ticks at :22:11/:52:11 past every hour) - the tightest real
+  timing this design has to survive, not a comfortable one. A side log, separate from the three-pass
+  table, polled the real global dump once a minute from the moment of that query through the
+  following mark *and* sweep tick, to measure the real moment the line actually disappeared rather
+  than relying on the calculated one (see `/tmp/claude-1000/scratchpad/poolerproof-sidelog.log`).
 
-  | pass | time (UTC) | hourproof verdict | hourproof reason | usageproof (gateway) verdict | poolerproof (pooler-only) verdict |
+  | pass | time (UTC) | hourproof verdict | hourproof reason | usageproof (gateway) verdict | poolerproof (pooler-only, worst-cased) verdict |
   |---|---|---|---|---|---|
-  | 1 | ~19:32 | PASS1_HOURPROOF_VERDICT | PASS1_HOURPROOF_REASON | PASS1_CP_VERDICT | PASS1_PP_VERDICT |
-  | 2 | ~20:02 | PASS2_HOURPROOF_VERDICT | PASS2_HOURPROOF_REASON | PASS2_CP_VERDICT | PASS2_PP_VERDICT |
-  | 3 | ~20:32 | PASS3_HOURPROOF_VERDICT | PASS3_HOURPROOF_REASON | PASS3_CP_VERDICT | PASS3_PP_VERDICT |
+  | 1 | ~19:34 | PASS1_HOURPROOF_VERDICT | PASS1_HOURPROOF_REASON | PASS1_CP_VERDICT | PASS1_PP_VERDICT |
+  | 2 | ~19:49 | PASS2_HOURPROOF_VERDICT | PASS2_HOURPROOF_REASON | PASS2_CP_VERDICT | PASS2_PP_VERDICT |
+  | 3 | ~20:04 | PASS3_HOURPROOF_VERDICT | PASS3_HOURPROOF_REASON | PASS3_CP_VERDICT | PASS3_PP_VERDICT |
 
   Expected: hourproof unknown then unchanged then unchanged throughout; usageproof and poolerproof
   both unchanged through pass 2, then both reading used at pass 3 - usageproof proving the gateway
-  side, poolerproof proving that the global Supavisor dump really does outlast a full interval for a
-  connection that already closed.
+  side, poolerproof proving that the global Supavisor dump still holds a connection that already
+  closed even when deliberately timed at the tightest point in its own cleanup cycle (marked by then,
+  not yet swept - the sweep tick, ~20:22, falls after this table's own pass 3).
 
   (TODO: fill in from the real run before this goes to the coordinator - see
-  `/tmp/claude-1000/scratchpad/hourproof-timeline.log` on the host that ran the VM. Three earlier
-  attempts were discarded before reaching this point: the first against a stale build, the second
-  interrupted by the uptime-restart-detection fix, the third interrupted by the global-dump
-  redesign and the poll-interval-safety guard - none of their partial output is reported here.)
+  `/tmp/claude-1000/scratchpad/hourproof-timeline.log` and `poolerproof-sidelog.log` on the host that
+  ran the VM. Four earlier attempts were discarded before reaching this point: stale build, the
+  uptime-restart-detection fix, the global-dump redesign, and the elapsed-time/15-minute-interval
+  correction - none of their partial output is reported here.)
 - hourproof's own panel page held open (repeated load, ~5 minutes) between passes 1 and 2: confirmed
   by reading the page's own code first (no `iframe`, no client-side polling pointed at the project's
   public, gateway-routed domain - just a link to Studio, opened separately) that a server-rendered
