@@ -32,6 +32,7 @@ jobs:
       SERVICE_PASSWORD_POSTGRES: ci-only-database-password
       SERVICE_PASSWORD_NEXTAUTHSECRET: ci-only-session-secret-not-used-anywhere-else
       SHARED_GATEWAY_BASIC_AUTH: c3R1ZGlvOmNpLW9ubHk=
+      SMBT_PROJECT_DOMAIN: separation.test
     steps:
       - uses: actions/checkout@v6
       - name: Start the stack
