@@ -138,3 +138,19 @@ Whenever a review, an incident or a harness run finds debt, it becomes a task in
 - Still open from that work: adding a stripped optional service back to an **existing** project's compose (`applyServiceGroups` can only start services already in the file). Tracked under #148.
 
 **Ledger state when seeded:** open #66, #74, #75, #78, #106, #108, #161, #163. Closed #77, #104, #105.
+
+**Considered and rejected (2026-12-31): splitting `master-db.yml`'s `upgrade` job.** It runs
+`system/rehearse-upgrade.sh` as one ~29-minute serial chain. Measured from a finished main-branch
+run (minutes, from the script's own `== N. ...` markers): setup (old release + seed) 2.48, step 1
+3.16, step 2 1.71, step 2b 1.14, step 3 0.31, step 3b 2.28, step 3c 2.72, step 4 **11.01** (by far
+the largest single piece, 38% of the whole run: several real container stop/start/restart cycles
+with real wait-for-health delays, not image downloads), step 4b 0.55, step 4c 0.39, step 5a 0.07,
+step 5 0.67, step 6 0.72, step 7 2.11. Most steps depend on the state the one before it left behind
+(same containers/volumes/migration-marker files), so a step after 3b (3c onward) needs the whole
+setup-through-3b chain (11.08 min) run again before its own part, not only the setup - a 4-way
+split's longest leg (the one reaching step 4) would still cost ~23 min against today's ~29,
+roughly 20%, and every leg re-pays the 11.08-minute prerequisite chain on top of that. Decision:
+leave the file as it is - a fifth of the wall clock is not worth paying 2-4x the setup cost for,
+or the risk to the one upgrade rehearsal that can never be re-run for real. If step 4 is ever
+touched for another reason, look then at whether its own waits poll for health or sleep a fixed
+time - that is where the real cost is, not how the job is split.
