@@ -122,21 +122,21 @@ Storage was verified separately: an object placed in the source volume
 
 ## The platform vault
 
-The per-project dumps above are for undoing a mistake inside a project. They hold `public`, the
-rows of the users and stored files, and every schema the project made itself, with those schemas'
-roles (password hashes included), owners and grants. A backup also holds who may do what in `public`
-(tables, views, columns, sequences, functions, default privileges, row level security), and a restore
-sets it in the same transaction as the data. A backup made before 0.5.1, or an uploaded dump, does not:
-so afterwards tables may have lost access the
-app needs and functions that were closed may be open again. The panel says so, and names the tables,
-views and `security definer` functions that anon or authenticated reach. Two things are not held: the default
-privileges of `supabase_admin`, and privileges on types. The roles, owners and
-grants of your own schemas are kept beside the dump in a signed file
-the panel writes: a restore of a downloaded and uploaded dump brings the data only and creates no
-role and no grant. Roles come back with login and connection limit and nothing else: no other
-attribute, no role setting such as `search_path`, and no membership in a platform role. A role the
-target already has keeps its password. A change of the installation's secret makes older saved roles
-unusable; restore such a backup as an upload. To rebuild after losing the machine, use the vault
+The per-project dumps above are for undoing a mistake inside a project. They hold `public`, the rows
+of the users and stored files, and every schema the project made itself, with those schemas' roles
+(password hashes included), owners and grants. A backup also holds who may do what in `public`
+(tables, views, columns, sequences, functions, default privileges, row level security), and a
+restore sets it in the same transaction as the data. A backup made before 0.5.1, or an uploaded
+dump, does not: so afterwards tables may have lost access the app needs and functions that were
+closed may be open again. The panel says so, and names the tables, views and `security definer`
+functions that anon or authenticated reach. Two things are not held: the default privileges of
+`supabase_admin`, and privileges on types. The roles, owners and grants of your own schemas are kept
+beside the dump in a signed file the panel writes: a restore of a downloaded and uploaded dump
+brings the data only and creates no role and no grant. Roles come back with login and connection
+limit and nothing else: no other attribute, no role setting such as `search_path`, and no membership
+in a platform role. A role the target already has keeps its password. A change of the installation's
+secret makes older saved roles unusable; restore such a backup as an upload. To
+rebuild after losing the machine, use the vault
 (`src/lib/vault.ts`): one encrypted [restic](https://restic.net) repository, a snapshot every
 `BACKUP_INTERVAL_HOURS`, keeping 14 daily and 8 weekly. It holds, for every project, a physical
 database copy (`pg_basebackup`) and the database's own keys, the project directory with its secrets

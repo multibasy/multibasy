@@ -17,6 +17,11 @@ const docker = (args: string[], input?: string) => execFileSync('docker', args, 
 const sql = (query: string) => docker(['exec', '-i', DB, 'psql', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'postgres', '-qAt', '-v', 'ON_ERROR_STOP=1'], query).trim()
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const running = () => docker(['exec', DB, 'sh', '-c', 'cat /proc/[0-9]*/cmdline 2>/dev/null | tr "\\0" " " | grep -c -E "(p)sql -X|(p)g_restore --restrict" || true']).trim()
+/** What is still there ten seconds later: a restore leaves no process in a project's database container. */
+const leftBehind = async () => {
+  for (let i = 0; i < 20 && running() !== '0'; i++) await sleep(500)
+  return running()
+}
 const STATE = "select (select count(*) from public.keep) || ' ' || (select count(*) from public.big) || ' ' || (select count(*) from pg_locks where relation in ('public.keep'::regclass, 'public.big'::regclass) and pid <> pg_backend_pid())"
 const UNCHANGED = '1 1 0'
 /** Empties a table, then waits, so that pg_restore is still writing when the test acts. */
@@ -52,6 +57,13 @@ describe.runIf(process.env.PG_TEST === '1')('a restore that breaks off', { timeo
     // Not the blocking call: the restore's stream has to keep being read meanwhile.
     await promisify(execFile)('docker', ['exec', DB, 'sh', '-c', 'for p in /proc/[0-9]*; do grep -qa "[p]g_restore" $p/cmdline 2>/dev/null && kill -9 ${p#/proc/}; done; true'])
     await done
+    expect(await leftBehind()).toBe('0')
+    expect(sql(STATE)).toBe(UNCHANGED)
+  })
+
+  it('leaves no pg_restore behind when psql fails early in a large dump', async () => {
+    await expect(restore('/tmp/big.dump', { before: 'select 1/0;' })).rejects.toThrow(/division by zero/)
+    expect(await leftBehind()).toBe('0')
     expect(sql(STATE)).toBe(UNCHANGED)
   })
 
@@ -83,6 +95,7 @@ describe.runIf(process.env.PG_TEST === '1')('a restore that breaks off', { timeo
     await expect(
       restore('/tmp/big.dump', { before: 'create table public.filler as select repeat(md5(g::text), 30) t from generate_series(1, 100000) g;\nselect pg_sleep(30);', stop: async () => (++asked > 3 ? 'no room' : null), every: 1000 })
     ).rejects.toThrow(/no room/)
+    expect(await leftBehind()).toBe('0')
     expect(sql(STATE)).toBe(UNCHANGED)
     expect(size() - start).toBeLessThan(2 * 1024 * 1024)
   })
