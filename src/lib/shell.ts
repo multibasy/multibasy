@@ -24,7 +24,14 @@ export function run(
       })
       child.stdout.pipe(file)
     } else {
-      child.stdout.on('data', (chunk) => (stdout = (stdout + chunk).slice(-20_000)))
+      // Found by a real bug, not a guess: `docker inspect` over every container on more than a
+      // handful of networks in one call (auto-sleep-runtime.ts's batched foreign-container check)
+      // passed 28KB on a five-project VM - well past the old 20_000 cap, which silently dropped the
+      // *earliest* lines (`docker ps -a` lists the newest container first, so the one most likely to
+      // be cut was the very one the check needed). Callers here only ever run a bounded command
+      // (`docker logs` already caps itself with `--tail`), so there is no real output this should
+      // still be guarding against at 20_000 that it would not also guard against here.
+      child.stdout.on('data', (chunk) => (stdout = (stdout + chunk).slice(-2_000_000)))
     }
     child.stderr.on('data', (chunk) => (stderr = (stderr + chunk).slice(-4_000)))
     child.on('error', (error) => resolve({ code: -1, stdout, stderr: error.message }))

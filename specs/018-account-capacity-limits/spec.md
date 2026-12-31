@@ -451,6 +451,19 @@ claim.
   succeeded, but that the specific commit is what the process serving requests actually runs. Worth
   keeping as a standing step before trusting any future VM run against a long-lived container: check
   the build before the clock, not after.
+- A second, different silent failure found the same way - caught, not shipped: a build-matches-
+  checkout three-pass run came back with every counter still null and not one `[auto-sleep]` log
+  line anywhere, even though the scheduler had genuinely fired three times on schedule. Cause:
+  `listCandidates` requires `owner.projectLimit not null` (self-registered accounts only, by
+  design - the owner's own projects are never candidates), and the VM's three test projects had
+  been created straight under the install's own account, whose `projectLimit` was null - so every
+  pass found zero candidates and `runOnce` returned with nothing printed at all for that case. The
+  code was behaving correctly; the VM's own test setup was the bug, and nothing said so. Fixed in
+  two ways: the VM fix (give that account a real `projectLimit`), and a code fix that should have
+  been there from the start - `runOnce` now prints one summary line every pass, candidates or not
+  (count, used, unchanged, unknown), and a unit test pins the real query's own `where` shape down
+  directly, since a project-level mock cannot otherwise simulate what a missing owner limit does to
+  it.
 
 - Untouched project, first look after 10 minutes: all counters 0, first reading, unknown - as
   expected, and indistinguishable from "reading the wrong clusters entirely", which is why the
