@@ -1,11 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto'
 
-import { recordAudit } from './access'
 import { hashPassword, verifyPassword } from './auth'
 import { prisma } from './db'
 import { panelMailConfigured, sendSignupMail } from './panel-mail'
-import { readRegistration, readRegistrationLimits, signupIdentifier, takeOverUnproven } from './registration'
-import { decideRegistrationAttempt, networkOf } from './registration-limits'
+import { readRegistration, signupIdentifier, takeOverUnproven } from './registration'
+import { reserveSignup } from './signup-limits'
 
 /**
  * Registering with an address and a password, without an invitation. The account does nothing until
@@ -22,54 +21,37 @@ export async function emailSignupOffered(): Promise<boolean> {
   return panelMailConfigured() && (await readRegistration()).mode !== 'invited'
 }
 
-// specs/018: a ceiling on *new accounts*, never on checking an address that already has one -
-// the "one mail per address in ten minutes" rule above already bounds that, and does not need a
-// new account row to do it. One audit-log entry per new self-registered account, carrying the
-// address and its network so the next attempt can be counted against them without a schema
-// change - no column of the account's own records where it was registered from.
-const SIGNUP_ACTION = 'registration.signup'
-
-async function countRegistrationAttempts(address: string, network: string | null, since: Date) {
-  const base = { action: SIGNUP_ACTION, createdAt: { gte: since } }
-  const [byAddress, byNetwork, total] = await Promise.all([
-    prisma.auditLog.count({ where: { ...base, targetId: address } }),
-    network ? prisma.auditLog.count({ where: { ...base, metadata: { path: ['network'], equals: network } } }) : Promise.resolve(0),
-    prisma.auditLog.count({ where: base }),
-  ])
-  return { byAddress, byNetwork, total }
-}
-
-/** The same answer whether or not the address has an account: the form must not tell. */
-export async function startEmailSignup(
-  input: { email: string; password: string; name: string | null; origin: string; address: string }
-): Promise<'sent' | 'busy' | 'limited'> {
-  const existing = await prisma.user.findUnique({ where: { email: input.email } })
-  if (existing && existing.approval !== 'unconfirmed') return 'sent'
-
+/**
+ * The same answer whether or not the address has an account: the form must not tell. So every limit
+ * is checked, and counted, before the account is looked up.
+ */
+export async function startEmailSignup(input: {
+  email: string
+  password: string
+  name: string | null
+  origin: string
+  /** The visitor's address, as the router in front saw it. */
+  address: string
+}): Promise<'sent' | 'busy' | { retryAt: Date }> {
   const signups = { identifier: { startsWith: 'signup:' } }
   if ((await prisma.verificationToken.count({ where: { ...signups, expires: { gt: new Date(Date.now() + DAY - 60 * 60 * 1000) } } })) >= MAILS_PER_HOUR) {
     return 'busy'
   }
+  const place = await reserveSignup(input.address)
+  if (!place.ok) return { retryAt: place.retryAt }
+
+  const existing = await prisma.user.findUnique({ where: { email: input.email } })
+  if (existing && existing.approval !== 'unconfirmed') return 'sent'
+
   // One mail per address in ten minutes.
   if (existing && (await prisma.verificationToken.count({
     where: { identifier: signupIdentifier(existing.id), expires: { gt: new Date(Date.now() + DAY - 10 * 60 * 1000) } },
   }))) return 'sent'
 
-  const network = networkOf(input.address)
-  if (!existing) {
-    const counts = await countRegistrationAttempts(input.address, network, new Date(Date.now() - DAY))
-    const limits = await readRegistrationLimits()
-    if (!decideRegistrationAttempt(counts, limits).ok) return 'limited'
-  }
-
   const data = { password: await hashPassword(input.password), name: input.name }
   const user = existing
     ? await prisma.user.update({ where: { id: existing.id }, data })
     : await prisma.user.create({ data: { ...data, email: input.email, role: 'member', approval: 'unconfirmed' } })
-
-  if (!existing) {
-    await recordAudit({ action: SIGNUP_ACTION, targetType: 'address', targetId: input.address, metadata: { network, userId: user.id } })
-  }
 
   const token = randomBytes(32).toString('base64url')
   await prisma.verificationToken.deleteMany({ where: { identifier: signupIdentifier(user.id) } })

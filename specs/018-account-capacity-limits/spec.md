@@ -144,3 +144,18 @@ organization it owns), with reasonable rate limits by default.
 Delegating the parts with a clear, checkable end (the sleep/wake action pair, the mail step, size
 measurement) to a DS worker under this session's review; the shared slot-reservation function and
 the full-server guard are built directly, since every other path depends on them being right.
+
+## Registration limits, as built (2026-12-31)
+
+- Over the last 24 hours, for sign-ups without an invitation, by password or provider alike: **5 per address,
+  20 per network, 50 for the installation**. System administration changes them; 0 lets nobody in.
+- IPv4: the address and its /24. IPv6: the /64 and its /48. The address is the last entry of
+  `x-forwarded-for`, which Traefik writes itself; what a visitor sends in that header is not used.
+- Every attempt that gets as far as the limit counts, also for an address that already has an account, so
+  neither the answer nor the count tells. The first account, invited people and existing accounts signing in
+  are not counted.
+- Counts are rows in `verification_tokens` holding a keyed hash, removed after 24 hours. No schema change.
+- Not covered: something that reaches the panel without passing the router (a container on the panel's
+  networks) can write the header and dodge the address and network limits, not the installation's ceiling.
+  A proxy or CDN in front of Traefik would make all visitors one address. Somebody with many networks can use
+  up the day's ceiling and keep others out until it frees up; invitations still work.

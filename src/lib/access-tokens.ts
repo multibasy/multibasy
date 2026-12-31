@@ -12,7 +12,6 @@ import { createHash, randomBytes } from 'node:crypto'
 
 import { loadOrgAccess } from './access'
 import { hasPermission, type Permission } from './authz'
-import { callerAddress } from './caller-address'
 import { prisma } from './db'
 
 export const ACCESS_TOKEN_PATTERN = /^sbp_[a-f0-9]{40}$/
@@ -82,7 +81,10 @@ export const resetRateLimits = (): void => windows.clear()
 /** Whether the request carries a personal access token, whatever it is worth. */
 export const isPersonalToken = (request: Request): boolean => /^Bearer\s+sbp_/i.test(request.headers.get('authorization')?.trim() ?? '')
 
-export { callerAddress } from './caller-address'
+/** The caller's address as the router in front saw it: the last entry is the one it added itself. */
+export function callerAddress(request: Pick<Request, 'headers'>): string {
+  return request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown'
+}
 
 // --- Who is calling ----------------------------------------------------------
 

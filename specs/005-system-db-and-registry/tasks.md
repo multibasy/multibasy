@@ -15,4 +15,13 @@ In order. Nothing runs on the live server before T013 passed and the owner said 
 - [x] T011 Upgrading the master stack's images, with a copy first and a way back.
 - [x] T012 Measure memory and disk on a clean 4 GB machine; update README and SELF-HOSTING.
 - [x] T013 Migration script and rehearsal in the VM: copy, compare, switch, way back.
-- [ ] T014 Move the live installation, with the owner's yes for the window.
+- [x] T014 Move the live installation, with the owner's yes for the window.
+  Live since 2026-12-30 23:23 UTC, 0.2.0: 17 tables copied and compared in 4 s, sign-in page out 17 s, acceptance passed.
+- [ ] T015 Point-in-time log left by an earlier master cluster. After a rollback by hand, or after the master
+  volumes are cleared, `/data/wal/multibasy-system` still holds the old cluster's segments. A new cluster
+  starts again at segment 1, so the receiver would write into a folder with foreign segments of the same
+  names, and a restore could not tell them apart. Fix: keep the cluster's system identifier
+  (`pg_control_system()`) beside the log; where it differs, or is missing for a log that has segments, set the
+  log aside under `/data/wal/_history` before the receiver starts, and begin a new era. Test: log of one
+  cluster in place, start a new one, check that the old log is in history and a restore uses only the new one.
+  Until then: move `/data/wal/multibasy-system` away by hand whenever the master volumes are cleared.

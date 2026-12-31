@@ -188,7 +188,7 @@ jobs:
           cache: "npm"
       - run: npm ci
       - name: Run it
-        run: npx vitest run tests/readonly-sql.test.ts
+        run: npx vitest run tests/readonly-sql.test.ts tests/own-schemas.test.ts
         env:
           PG_TEST: "1"
 
@@ -219,6 +219,10 @@ jobs:
         run: npx vitest run tests/account-capacity-real-db.test.ts
         env:
           ACCOUNT_CAPACITY_INTEGRATION: "1"
+      - name: Sign-up limits hold when requests arrive together
+        run: npx vitest run tests/signup-limits-real-db.test.ts
+        env:
+          SIGNUP_LIMITS_INTEGRATION: "1"
 
   official-clients:
     name: Official CLI and MCP server against the panel

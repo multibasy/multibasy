@@ -96,7 +96,7 @@ export default function ResetPasswordPage() {
                     </button>
                   </div>
                   {tooShort && (
-                    <span className="mt-1 block text-xs text-amber-400">
+                    <span className="mt-1 block text-xs text-amber-700 dark:text-amber-400">
                       {MIN_PASSWORD_LENGTH - password.length} more character(s) needed.
                     </span>
                   )}

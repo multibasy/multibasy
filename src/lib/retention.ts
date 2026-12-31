@@ -5,6 +5,7 @@
  * after they expired, audit entries after a number of months. 0 means never delete.
  */
 import { prisma } from './db'
+import { purgeSignupRecords } from './signup-limits'
 
 export interface Retention {
   recordDays: number
@@ -103,7 +104,10 @@ export function startRetentionOnce(): void {
   if (started) return
   started = true
   const pass = () =>
-    retentionPassIfDue()
+    // Sign-up limit records are only for 24 hours, whether or not anybody else signs up.
+    purgeSignupRecords()
+      .catch((error) => console.error(`[retention] sign-up records: ${error instanceof Error ? error.message : error}`))
+      .then(() => retentionPassIfDue())
       .then((removed) => {
         if (removed && Object.values(removed).some(Boolean)) console.log('[retention] removed', removed)
       })

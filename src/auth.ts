@@ -19,6 +19,8 @@ import {
 import type { Adapter, AdapterAccount, AdapterUser } from 'next-auth/adapters'
 import { SESSION_COOKIE_NAME } from '@/lib/session-cookie'
 import { normalizeEmail } from '@/lib/invitations'
+import { callerAddress } from '@/lib/access-tokens'
+import { reserveSignup } from '@/lib/signup-limits'
 
 /**
  * Auth.js (next-auth v5) — see docs/adr/0001-authjs.md
@@ -107,6 +109,19 @@ if (isOAuthProviderConfigured('github')) {
 }
 
 /**
+ * A provider sign-in that would make a new account takes a place in the same limit as a sign-up
+ * with a password. The first account and invited people are not counted.
+ */
+async function oauthSignupRefusal(email: string): Promise<string | false | null> {
+  if ((await prisma.user.count()) === 0 || (await hasTrustedInvitation(email))) return null
+  const { headers } = await import('next/headers')
+  const place = await reserveSignup(callerAddress({ headers: await headers() }))
+  if (place.ok) return null
+  const wait = Math.max(1, Math.ceil((place.retryAt.getTime() - Date.now()) / 60_000))
+  return oauthDeniedRedirect('signup_limit', { wait: String(wait) })
+}
+
+/**
  * The Prisma adapter, with a new account starting as the registration setting says. Set at
  * creation, so there is no moment in which a stranger's account is approved by default.
  */
@@ -144,10 +159,10 @@ export function registrationAdapter(base: Adapter): Adapter {
  * sentence. Absolute when we know our own origin, otherwise Auth.js falls back
  * to its generic AccessDenied page.
  */
-function oauthDeniedRedirect(code: string): string | false {
+function oauthDeniedRedirect(code: string, extra: Record<string, string> = {}): string | false {
   const base = (process.env.AUTH_URL || process.env.NEXTAUTH_URL || '').replace(/\/+$/, '')
   if (!base) return false
-  return `${base}/auth/login?error=oauth_denied&reason=${encodeURIComponent(code)}`
+  return `${base}/auth/login?${new URLSearchParams({ error: 'oauth_denied', reason: code, ...extra })}`
 }
 
 export const authConfig: NextAuthConfig = {
@@ -243,6 +258,11 @@ export const authConfig: NextAuthConfig = {
         pendingInvitation: normalized.length > 0 && (await hasPendingInvitation(normalized)),
         registration: (await readRegistration()).mode,
       })
+
+      if (verdict.allow && !found) {
+        const refused = await oauthSignupRefusal(normalized)
+        if (refused !== null) return refused
+      }
 
       if (verdict.allow && unproven) {
         if (emailVerified !== true) return oauthDeniedRedirect('provider_unverified')

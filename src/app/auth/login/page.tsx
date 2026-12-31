@@ -9,6 +9,7 @@ import { BrandLogo } from '@/components/brand'
 import { GoogleButton } from '@/components/google-button'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { DEFAULT_LANDING, requestedPath } from '@/lib/landing'
+import { signupRefusal } from '@/lib/signup-wait'
 
 /**
  * Why an OAuth sign-in was refused, in words the person can act on.
@@ -95,7 +96,10 @@ export default function LoginPage() {
     const params = new URLSearchParams(window.location.search)
     if (params.get('error') === 'oauth_denied') {
       const code = params.get('reason') ?? ''
-      setOauthError(OAUTH_DENY_MESSAGES[code] ?? 'That sign-in was refused.')
+      const wait = Number(params.get('wait'))
+      setOauthError(
+        code === 'signup_limit' ? signupRefusal(wait > 0 ? wait : 24 * 60) : (OAUTH_DENY_MESSAGES[code] ?? 'That sign-in was refused.')
+      )
     }
 
     return () => {
@@ -205,7 +209,7 @@ export default function LoginPage() {
 
           <form className={hasProvider ? 'space-y-4' : 'mt-8 space-y-4'} onSubmit={handleSubmit}>
             {oauthError ? (
-              <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-sm text-amber-300">
+              <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-sm text-amber-800 dark:text-amber-300">
                 {oauthError}
               </p>
             ) : null}
