@@ -54,7 +54,9 @@ import {
   diffGatewayActivity,
   diffSupavisorActivity,
   findTenantMetric,
+  foreignContainers,
   gatewayStatsFilter,
+  type InspectedContainer,
   parseEnvoyStats,
   parsePrometheusMetrics,
   readGatewayReading,
@@ -63,6 +65,7 @@ import {
   type StoredGatewayCounters,
   type StoredSupavisorCounters,
 } from '@/lib/supabase-activity'
+import { run } from '@/lib/shell'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -225,6 +228,48 @@ async function fetchGatewayStats(slugs: string[]): Promise<Map<string, number> |
   }
 }
 
+/** `docker network ls`, not a fixed `<slug>_default` - 0.5.0 adds `<slug>_private` beside it. */
+async function listProjectNetworks(slug: string): Promise<string[] | null> {
+  const result = await run('docker', ['network', 'ls', '--filter', `label=com.docker.compose.project=${slug}`, '--format', '{{.Name}}'])
+  if (result.code !== 0) return null
+  return result.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+}
+
+/** `docker ps -a`, never `docker ps` - a foreign container stopped, not removed, is still attached. */
+async function listContainersOnNetwork(network: string): Promise<InspectedContainer[] | null> {
+  const names = await run('docker', ['ps', '-a', '--filter', `network=${network}`, '--format', '{{.Names}}'])
+  if (names.code !== 0) return null
+  const containerNames = names.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+  if (containerNames.length === 0) return []
+  const inspected = await run('docker', ['inspect', ...containerNames, '--format', '{{.Name}}|{{json .Config.Labels}}'])
+  if (inspected.code !== 0) return null
+  return inspected.stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [rawName, json] = line.split('|')
+      return { name: rawName.replace(/^\//, ''), labels: (JSON.parse(json || '{}') ?? {}) as Record<string, string> }
+    })
+}
+
+/**
+ * specs/018: a real case, not a hypothetical one - a foreign container attached straight to a
+ * project's own database past both the gateway and the pooler. Every network the project has, not
+ * one fixed name; an unreadable network or container list is unknown, never read as "none found."
+ */
+async function checkForeignContainers(slug: string): Promise<{ used: boolean; unknown: boolean }> {
+  const networks = await listProjectNetworks(slug)
+  if (networks === null) return { used: false, unknown: true }
+  const containers: InspectedContainer[] = []
+  for (const network of networks) {
+    const onNetwork = await listContainersOnNetwork(network)
+    if (onNetwork === null) return { used: false, unknown: true }
+    containers.push(...onNetwork)
+  }
+  return { used: foreignContainers(containers, slug).length > 0, unknown: false }
+}
+
 /**
  * specs/018, "counting Supabase activity" - step 1, counting only: `candidate.activityUnknown` is
  * still forced true for every Supabase candidate below, same as before this landed, so nothing
@@ -268,9 +313,12 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
         supavisorVerdict = diffSupavisorActivity(stored.supavisor ?? null, { connectedClients: null, queries: null, networkBytes: null }, false)
       }
 
+      const foreign = await checkForeignContainers(candidate.slug)
+
       const nextCounters: StoredActivityCounters = { gateway: gatewayVerdict.nextCounters, supavisor: supavisorVerdict.nextCounters }
-      const used = gatewayVerdict.used || supavisorVerdict.used
+      const used = gatewayVerdict.used || supavisorVerdict.used || foreign.used
       const reasons = [gatewayVerdict, supavisorVerdict].filter((v) => v.unknown).map((v) => v.reason).filter((r): r is string => r !== null)
+      if (foreign.unknown) reasons.push('a foreign container on this project\'s network could not be checked')
 
       await prisma.project.update({
         where: { id: candidate.id },

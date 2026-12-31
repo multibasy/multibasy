@@ -32,6 +32,10 @@ const gateway = vi.hoisted(() => ({ gatewayAdminRequest: vi.fn() }))
 vi.mock('@/lib/tenant-gateway-apply', () => gateway)
 const pooler = vi.hoisted(() => ({ readSupavisorTenantMetrics: vi.fn() }))
 vi.mock('@/lib/pooler', () => pooler)
+// Default: no networks found for any slug, so checkForeignContainers reads as "nothing to report"
+// (used: false, unknown: false) for every test that does not care about this signal.
+const shell = vi.hoisted(() => ({ run: vi.fn(async () => ({ code: 0, stdout: '', stderr: '' })) }))
+vi.mock('@/lib/shell', () => shell)
 const fsp = vi.hoisted(() => ({ readFile: vi.fn() }))
 vi.mock('node:fs/promises', () => ({ default: fsp, ...fsp }))
 
@@ -189,7 +193,7 @@ describe('runOnce: deciding whom to sleep', () => {
   it('a Supabase project\'s real gateway traffic is stored (lastActiveAt once it changes across passes), but never slept', async () => {
     gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 5))
     await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
-    const firstCall = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')
+    const firstCall = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
     expect(firstCall[0].data.lastActiveAt).toBeUndefined() // first reading: unknown, never "used"
     expect(firstCall[0].data.lastActivityUnknownReason).toMatch(/first reading/)
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
@@ -199,7 +203,7 @@ describe('runOnce: deciding whom to sleep', () => {
     db.project.update.mockResolvedValue({})
     gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 8)) // changed since the stored reading
     await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY), activityCounters: firstCall[0].data.activityCounters })])
-    const secondCall = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')
+    const secondCall = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
     expect(secondCall[0].data.lastActiveAt).toEqual(now)
     expect(secondCall[0].data.lastActivityUnknownReason).toBeNull()
     expect(action.putProjectToSleep).not.toHaveBeenCalled() // still never slept - this is step 1
@@ -210,7 +214,7 @@ describe('runOnce: deciding whom to sleep', () => {
     pooler.readSupavisorTenantMetrics.mockRejectedValue(new Error('metrics unreachable'))
     const staleSince = new Date(now.getTime() - 100 * DAY)
     await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: staleSince })])
-    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
     expect(call[0].data.lastActiveAt).toBeUndefined()
     expect(call[0].data.lastActivityUnknownReason).toMatch(/admin API could not be read/)
     expect(call[0].data.lastActivityUnknownReason).toMatch(/metrics endpoint could not be read/)
@@ -226,10 +230,47 @@ describe('runOnce: deciding whom to sleep', () => {
       id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
       activityCounters: { supavisor: { queries: 10, networkBytes: 100 } },
     })])
-    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
     expect(call[0].data.lastActiveAt).toEqual(now)
     expect(call[0].data.lastActivityUnknownReason).toBeNull()
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
+  })
+
+  it('a foreign container attached straight to the project\'s database (past the gateway and the pooler) counts as used, by label not name, on every one of its networks', async () => {
+    gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
+    pooler.readSupavisorTenantMetrics.mockRejectedValue(new Error('metrics unreachable'))
+    shell.run.mockImplementation(async (_cmd: string, args: string[]) => {
+      if (args[0] === 'network') return { code: 0, stdout: 'p2-slug_default\np2-slug_private\n', stderr: '' } // both networks, 0.5.0's new one included
+      if (args[0] === 'ps') {
+        const network = args[args.indexOf('--filter') + 1].split('=')[1]
+        const names = network === 'p2-slug_default' ? 'p2-slug-db\nsmbt-relay-p2-slug\nwebboxes-relay\n' : 'p2-slug-auth\n'
+        return { code: 0, stdout: names, stderr: '' }
+      }
+      if (args[0] === 'inspect') {
+        const labelsFor = (name: string) =>
+          name === 'p2-slug-db' || name === 'p2-slug-auth' ? { 'com.docker.compose.project': 'p2-slug' }
+          : name === 'smbt-relay-p2-slug' ? { 'smbt.relay': 'p2-slug' }
+          : {} // webboxes-relay: no matching label at all - foreign
+        const names = args.slice(1, -2)
+        return { code: 0, stdout: names.map((name) => `/${name}|${JSON.stringify(labelsFor(name))}`).join('\n'), stderr: '' }
+      }
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+    expect(call[0].data.lastActiveAt).toEqual(now)
+    expect(call[0].data.lastActivityUnknownReason).toBeNull()
+    expect(action.putProjectToSleep).not.toHaveBeenCalled()
+  })
+
+  it('an unreadable network or container list leaves the foreign-container signal unknown, not "none found"', async () => {
+    gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
+    pooler.readSupavisorTenantMetrics.mockRejectedValue(new Error('metrics unreachable'))
+    shell.run.mockResolvedValue({ code: 1, stdout: '', stderr: 'docker daemon unreachable' })
+    await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+    expect(call[0].data.lastActiveAt).toBeUndefined()
+    expect(call[0].data.lastActivityUnknownReason).toMatch(/foreign container.*could not be checked/)
   })
 
   it('one Supabase project\'s own sync failing does not break the pass for the rest, or auto-sleep itself', async () => {

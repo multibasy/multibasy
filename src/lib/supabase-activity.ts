@@ -212,22 +212,30 @@ export function diffSupavisorActivity(
 }
 
 // -----------------------------------------------------------------------------------------------
-// A foreign container attached to the project's own Docker network
+// A foreign container attached to one of the project's own Docker networks
 // -----------------------------------------------------------------------------------------------
 
 /**
- * `docker ps -a`, not `docker ps` - a webboxes.ai box that sleeps for ten days (a foreign container
- * stopped, not removed) must not find its database gone when it wakes (specs/018); attaching is a
- * deliberate, persistent action, so a point-in-time check each pass is enough, running or not.
- * `ownNames` must include the pooler's own relay for this project (pooler.ts's `relayName`) - it
- * deliberately joins `<slug>_default` too, and is never foreign.
+ * A real case, not a hypothetical one (specs/018): webboxes.ai attaches a small relay container to
+ * a project's network and connects it straight to `<project>-db`, past the gateway and past the
+ * pooler, so neither of the two sources above ever sees it. Such a project is in use, also while
+ * that relay is itself stopped - `docker ps -a`, never `docker network inspect`, which lists only
+ * the running ones. Decided by label, never by name: `com.docker.compose.project=<slug>` is the
+ * project's own stack, any `smbt.*` label is the platform's own (the pooler's relay, the shared
+ * gateway, the mail relay) - everything else attached is foreign. Checked on every network the
+ * project has, not one fixed name - 0.5.0 adds a second (`<slug>_private`), and a project can gain
+ * others later still.
  */
-export function foreignContainersOnNetwork(containerNamesOnNetwork: string[], ownNames: string[]): string[] {
-  const own = new Set(ownNames)
-  return containerNamesOnNetwork.filter((name) => !own.has(name))
+export interface InspectedContainer {
+  name: string
+  labels: Record<string, string>
 }
 
-/** A direct port on the project's own database container would bypass Supavisor entirely. */
-export function hasDirectDatabasePort(portBindings: Record<string, unknown> | null | undefined): boolean {
-  return Boolean(portBindings && Object.keys(portBindings).length > 0)
+export function isOwnContainer(container: InspectedContainer, slug: string): boolean {
+  if (container.labels['com.docker.compose.project'] === slug) return true
+  return Object.keys(container.labels).some((key) => key.startsWith('smbt.'))
+}
+
+export function foreignContainers(containers: InspectedContainer[], slug: string): string[] {
+  return containers.filter((container) => !isOwnContainer(container, slug)).map((container) => container.name)
 }

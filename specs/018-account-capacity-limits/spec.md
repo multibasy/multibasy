@@ -228,12 +228,16 @@ published port, or (the shared infrastructure's own expected path) a foreign con
 the project's Docker network. auto-sleep must never sleep a project a working app is actually using
 this way, and `pg_stat_activity` cannot tell that apart from the stack's own sessions, so query
 activity inside Postgres is never the signal.
-- A foreign container on the project's network: `docker ps -a --filter network=<slug>_default`,
-  not `docker network inspect`, which lists only the running ones - a webboxes.ai box that sleeps
-  for ten days (a foreign container stopped, not removed) must not find its database gone when it
-  wakes. Diffed against the project's own known service container names. Attaching is a
-  deliberate, persistent setup action, not a thing that comes and goes in seconds, so a
-  point-in-time check each pass is enough here, running or not.
+- A foreign container on the project's network: a real case, not a hypothetical one - webboxes.ai
+  attaches a small relay container to a project's network and connects it straight to
+  `<project>-db`, past the gateway and past the pooler, so neither of the two signals above ever
+  sees it; such a project counts as in use, also while that relay is itself stopped. Look at every
+  network the project has (0.5.0 adds `<slug>_private` beside `<slug>_default` - a fixed name
+  misses it after that), listing with `docker ps -a` on each, never `docker network inspect`, which
+  lists only the running ones. "Foreign" is decided by label, never by name: a container carrying
+  `com.docker.compose.project=<slug>` is the project's own stack, and one carrying any `smbt.*`
+  label is the platform's own (the pooler's relay, the shared gateway, the mail relay) - anything
+  else attached is foreign. An unreadable label list is unknown, not foreign and not excused.
 - A client on the connection string itself: Supavisor (the shared pooler) exposes
   `GET /metrics/:external_id`, Prometheus-format, Bearer-authenticated with a JWT signed by
   `METRICS_JWT_SECRET` (separate from the admin API's own `API_JWT_SECRET` already used in
@@ -249,9 +253,10 @@ activity inside Postgres is never the signal.
   the same any-change rule otherwise), and the VM proof must show that the platform's own sessions
   (pooler administration, backups, migrations) do not themselves move these counters - otherwise a
   project could never be read as quiet at all.
-- A published port that bypasses Supavisor entirely, if a project has one: this design has no
-  answer for counting it. When in doubt, exclude - such a project is left out of auto-sleep
-  candidacy altogether until that is built, not sometimes misread as idle.
+- A published port that bypasses Supavisor entirely: no project has one today (confirmed by reading
+  the provisioning code - nothing in it ever publishes a database port). If one is ever added, this
+  design has no answer for counting it, so such a project must be excluded from auto-sleep
+  candidacy altogether, not sometimes misread as idle.
 - When in doubt, exclude: if either signal cannot be read for a project, that project's activity is
   unknown for the pass, same as every other unreadable source in this feature.
 

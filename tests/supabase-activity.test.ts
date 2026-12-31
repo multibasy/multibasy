@@ -3,9 +3,10 @@ import {
   diffGatewayActivity,
   diffSupavisorActivity,
   findTenantMetric,
-  foreignContainersOnNetwork,
+  foreignContainers,
   gatewayStatsFilter,
-  hasDirectDatabasePort,
+  type InspectedContainer,
+  isOwnContainer,
   parseEnvoyStats,
   parsePrometheusMetrics,
   readGatewayReading,
@@ -182,25 +183,33 @@ describe('diffSupavisorActivity', () => {
   })
 })
 
-describe('foreignContainersOnNetwork', () => {
-  it('a project\'s own service containers and its pooler relay are never foreign', () => {
-    const own = ['acme-db', 'acme-auth', 'acme-rest', 'smbt-relay-acme']
-    expect(foreignContainersOnNetwork(['acme-db', 'acme-auth', 'smbt-relay-acme'], own)).toEqual([])
+describe('isOwnContainer', () => {
+  it('the project\'s own compose-labeled containers are never foreign', () => {
+    expect(isOwnContainer({ name: 'acme-db', labels: { 'com.docker.compose.project': 'acme' } }, 'acme')).toBe(true)
   })
 
-  it('anything else attached, running or stopped, is foreign', () => {
-    const own = ['acme-db', 'acme-auth']
-    expect(foreignContainersOnNetwork(['acme-db', 'some-customer-app'], own)).toEqual(['some-customer-app'])
+  it('a sibling project\'s own compose label does not make it ours', () => {
+    expect(isOwnContainer({ name: 'other-db', labels: { 'com.docker.compose.project': 'other' } }, 'acme')).toBe(false)
+  })
+
+  it('any platform smbt.* label is the platform\'s own, regardless of its value', () => {
+    expect(isOwnContainer({ name: 'smbt-relay-acme', labels: { 'smbt.relay': 'acme' } }, 'acme')).toBe(true)
+    expect(isOwnContainer({ name: 'smbt-shared-gateway', labels: { 'smbt.gateway': '1' } }, 'acme')).toBe(true)
+    expect(isOwnContainer({ name: 'smbt-mail-relay', labels: { 'smbt.mailrelay': '1' } }, 'acme')).toBe(true)
+  })
+
+  it('no matching label at all is foreign - a webboxes.ai relay straight to <project>-db', () => {
+    expect(isOwnContainer({ name: 'some-customer-relay', labels: {} }, 'acme')).toBe(false)
   })
 })
 
-describe('hasDirectDatabasePort', () => {
-  it('no bindings at all: no direct port', () => {
-    expect(hasDirectDatabasePort(null)).toBe(false)
-    expect(hasDirectDatabasePort({})).toBe(false)
-  })
-
-  it('any published port binding means direct access bypassing Supavisor', () => {
-    expect(hasDirectDatabasePort({ '5432/tcp': [{ HostPort: '5432' }] })).toBe(true)
+describe('foreignContainers', () => {
+  it('own containers, by label, are filtered out; everything else, running or stopped, is foreign', () => {
+    const containers: InspectedContainer[] = [
+      { name: 'acme-db', labels: { 'com.docker.compose.project': 'acme' } },
+      { name: 'smbt-relay-acme', labels: { 'smbt.relay': 'acme' } },
+      { name: 'some-customer-relay', labels: {} },
+    ]
+    expect(foreignContainers(containers, 'acme')).toEqual(['some-customer-relay'])
   })
 })
