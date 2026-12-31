@@ -4,11 +4,25 @@ import { useCallback, useEffect, useState } from 'react'
 
 type Mode = 'invited' | 'approval' | 'open'
 
+interface Limits {
+  perAddress: number
+  perNetwork: number
+  perDay: number
+}
+
+const LIMIT_FIELDS: Array<{ id: keyof Limits; label: string }> = [
+  { id: 'perAddress', label: 'From one address' },
+  { id: 'perNetwork', label: 'From one network' },
+  { id: 'perDay', label: 'In all' },
+]
+
 interface Data {
   mode: Mode
   projectLimit: number
   providers: string[]
   emailSignup: boolean
+  limits: Limits
+  lastDay: { accepted: number; refused: number }
   waiting: Array<{ id: string; email: string; name: string | null; approval: string; createdAt: string }>
 }
 
@@ -27,6 +41,7 @@ export function RegistrationSettings() {
   const [mode, setMode] = useState<Mode>('invited')
   const [limit, setLimit] = useState(2)
   const [message, setMessage] = useState('')
+  const [limits, setLimits] = useState<Limits>({ perAddress: 0, perNetwork: 0, perDay: 0 })
 
   const load = useCallback(async () => {
     const res = await fetch('/api/admin/registration')
@@ -35,6 +50,7 @@ export function RegistrationSettings() {
     setData(next)
     setMode(next.mode)
     setLimit(next.projectLimit)
+    setLimits(next.limits)
   }, [])
 
   useEffect(() => {
@@ -77,6 +93,29 @@ export function RegistrationSettings() {
           />
         </label>
       )}
+      {mode !== 'invited' && (
+        <fieldset className="mt-4">
+          <legend className="text-sm text-foreground">New accounts without an invitation, in 24 hours</legend>
+          <div className="mt-2 flex flex-wrap gap-4">
+            {LIMIT_FIELDS.map((field) => (
+              <label key={field.id} className="flex items-center gap-2 text-sm text-foreground">
+                {field.label}
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  value={limits[field.id]}
+                  onChange={(e) => setLimits({ ...limits, [field.id]: Number(e.target.value) })}
+                  className="w-24 rounded-md border border-input bg-background px-2 py-1"
+                />
+              </label>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Last 24 hours: {data.lastDay.accepted} counted, {data.lastDay.refused} refused.
+          </p>
+        </fieldset>
+      )}
       {mode !== 'invited' && data.providers.length === 0 && !data.emailSignup && (
         <p className="mt-3 text-xs text-amber-500">
           No stranger can register yet: this panel has no Google or GitHub keys and cannot send mail.
@@ -84,7 +123,7 @@ export function RegistrationSettings() {
       )}
       <div className="mt-4 flex items-center gap-3">
         <button
-          onClick={() => void send('/api/admin/registration', 'PUT', { mode, projectLimit: limit }, 'Saved.')}
+          onClick={() => void send('/api/admin/registration', 'PUT', { mode, projectLimit: limit, limits }, 'Saved.')}
           className="rounded-md bg-brand px-3 py-1.5 text-sm font-medium text-brand-foreground"
         >
           Save
