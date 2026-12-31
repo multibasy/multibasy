@@ -2,7 +2,8 @@ import { withProjectLock } from '@/lib/project-lock'
 import { guardExtensions } from './extension-guard'
 import { NO_ROOM_TEXT, freeNetworks } from './network-room'
 import { separateServices } from './private-network'
-import { separateComposeFile } from './private-network-apply'
+import { separateAtResume, separateIfRoom } from './private-network-apply'
+import { connectTenantNetwork } from './tenant-gateway-apply'
 import { guardedStart } from '@/lib/start-guard'
 import { withinTotalLimit } from '@/lib/account-capacity'
 import { promises as fs } from 'fs'
@@ -713,7 +714,7 @@ async function deployProjectLocked(projectId: string) {
       }
 
       // A file from before the private network does not start the old way again.
-      await separateComposeFile(project.slug)
+      await separateIfRoom(project.slug)
 
       // Start the services
       console.log('Starting Supabase services...')
@@ -890,6 +891,7 @@ async function resumeProjectLocked(projectId: string) {
     // so their volumes, networks and ports) in place, so resuming is a start of existing
     // containers rather than a recreate — seconds instead of a redeploy. If a container was
     // removed while paused, fall back to `up -d`.
+    await separateAtResume(project.slug)
     try {
       await execAsync('docker compose start', { cwd: projectDir, env: await composeEnv() })
     } catch (startError) {
@@ -902,6 +904,10 @@ async function resumeProjectLocked(projectId: string) {
       })
     }
     await guardExtensions(project.slug)
+    // A project separated just now: the gateway has not joined its new network yet.
+    await connectTenantNetwork(project.slug).catch((error) =>
+      console.error(`[separation] ${project.slug}: ${error instanceof Error ? error.message : error}`),
+    )
 
     await prisma.project.update({
       where: { id: projectId },

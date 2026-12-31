@@ -41,7 +41,6 @@ import { projectDomainOf } from './project-domain'
 const execAsync = promisify(exec)
 
 /** The one envoy container every tenant shares. */
-
 export const GATEWAY_CONTAINER = 'smbt-shared-gateway'
 
 /** Where the gateway reads its config from (a host path; the panel has /data mounted). */

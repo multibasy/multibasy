@@ -13,7 +13,7 @@ import { ensureExtensionGuard } from './extension-guard'
 import { prisma } from './db'
 import { tenantContainerName } from './gateway'
 import { getProjectsBasePath } from './paths'
-import { NO_ROOM_TEXT, freeNetworks, setNotSeparated } from './network-room'
+import { NO_ROOM_TEXT, freeNetworks, markNotSeparated, removeLeftoverProbes, setNotSeparated } from './network-room'
 import { privateNetworkName, separateServices } from './private-network'
 import { withProjectLock } from './project-lock'
 import { connectTenantNetwork, syncSharedGateway } from './tenant-gateway-apply'
@@ -36,6 +36,35 @@ export async function separateComposeFile(slug: string): Promise<boolean> {
   await fs.copyFile(file, `${file}${BEFORE_SUFFIX}`)
   await fs.writeFile(file, after)
   return true
+}
+
+/** A private network this project has, or one Docker can still make. Unknown counts as yes: it is then tried. */
+const hasRoomFor = async (slug: string) => (await hasNetwork(privateNetworkName(slug))) || (await freeNetworks(1)) !== 0
+
+/**
+ * Before a deploy brings a project up: separate its file, unless there is no network left for it.
+ * Then it comes up as it was, and the administrator is told.
+ */
+export async function separateIfRoom(slug: string): Promise<void> {
+  if (await hasRoomFor(slug)) {
+    await separateComposeFile(slug)
+    markNotSeparated(slug, false)
+    return
+  }
+  console.error(`[separation] ${slug}: NOT separated. ${NO_ROOM_TEXT}`)
+  markNotSeparated(slug, true)
+}
+
+/** A paused project is separated when it is resumed. It is resumed either way. Call under the project lock. */
+export async function separateAtResume(slug: string): Promise<void> {
+  try {
+    if (!(await hasRoomFor(slug))) throw new Error(NO_ROOM_TEXT)
+    await separateProject(slug)
+    markNotSeparated(slug, false)
+  } catch (error) {
+    console.error(`[separation] ${slug}: NOT separated, resumed as it was: ${error instanceof Error ? error.message : error}`)
+    markNotSeparated(slug, true)
+  }
 }
 
 interface State {
@@ -112,17 +141,23 @@ export async function separateAllProjects(): Promise<{ separated: string[]; fail
   const separated: string[] = []
   const failed: string[] = []
   // What the pass needs, and what is there. Not known: each project is tried, and goes back alone.
-  const missing: string[] = []
+  await removeLeftoverProbes()
+  const running = new Set<string>()
+  const lacking: string[] = []
   for (const project of projects) {
-    if (!(await hasNetwork(privateNetworkName(project.slug)))) missing.push(project.slug)
+    if ((await stateOf(project.slug, 'db'))?.running) running.add(project.slug)
+    if (!(await hasNetwork(privateNetworkName(project.slug)))) lacking.push(project.slug)
   }
+  // Running projects first: a paused one needs its network only when it is resumed.
+  const missing = [...lacking.filter((slug) => running.has(slug)), ...lacking.filter((slug) => !running.has(slug))]
+  projects.sort((a, b) => Number(running.has(b.slug)) - Number(running.has(a.slug)))
   const free = missing.length ? await freeNetworks(missing.length) : 0
   if (missing.length && free === null) console.warn('[separation] free Docker networks cannot be counted; going on one project at a time')
   const noRoom = new Set(free === null ? [] : missing.slice(free))
   if (noRoom.size) console.error(`[separation] ${noRoom.size} project(s) NOT separated: ${[...noRoom].join(', ')}. ${NO_ROOM_TEXT}`)
   for (const project of projects) {
     // A stopped database gets it when it is next resumed.
-    if ((await stateOf(project.slug, 'db'))?.running) {
+    if (running.has(project.slug)) {
       await ensureExtensionGuard(project.slug).catch((error) => {
         failed.push(project.slug)
         console.error(`[extensions] ${project.slug}: the guard was not written: ${error instanceof Error ? error.message : error}`)
@@ -142,8 +177,9 @@ export async function separateAllProjects(): Promise<{ separated: string[]; fail
       console.error(`[separation] ${project.slug}: NOT separated, left as it was: ${error instanceof Error ? error.message : error}`)
     }
   }
+  // Set first: a gateway that does not sync must not leave the administrator with an empty list.
+  setNotSeparated([...new Set(failed)])
   // The listeners lose their route to postgres-meta, and the gateway joins the new networks.
   if (projects.length) await syncSharedGateway()
-  setNotSeparated([...new Set(failed)])
   return { separated, failed }
 }
