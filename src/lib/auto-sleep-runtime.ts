@@ -243,7 +243,7 @@ async function fetchGatewayStats(slugs: string[]): Promise<Map<string, number> |
  * attached, so there is nothing to filter on the Docker side at all.
  */
 async function listAllComposeNetworks(): Promise<Map<string, string[]> | null> {
-  const result = await run('docker', ['network', 'ls', '--format', '{{.Name}}|{{.Labels}}'])
+  const result = await run('docker', ['network', 'ls', '--format', '{{.Name}}|{{.Labels}}'], { full: true })
   if (result.code !== 0) return null
   const bySlug = new Map<string, string[]>()
   for (const line of result.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
@@ -267,7 +267,7 @@ async function listAllComposeNetworks(): Promise<Map<string, string[]> | null> {
  * one - exactly the case this check exists to catch, so it stays on `docker ps -a` plus `inspect`.
  */
 async function listAllContainersByNetwork(relevantNetworks: Set<string>): Promise<Map<string, InspectedContainer[]> | null> {
-  const psResult = await run('docker', ['ps', '-a', '--format', '{{.Names}}|{{.Networks}}'])
+  const psResult = await run('docker', ['ps', '-a', '--format', '{{.Names}}|{{.Networks}}'], { full: true })
   if (psResult.code !== 0) return null
   const networksByContainer = new Map<string, string[]>()
   for (const line of psResult.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
@@ -278,7 +278,7 @@ async function listAllContainersByNetwork(relevantNetworks: Set<string>): Promis
   const byNetwork = new Map<string, InspectedContainer[]>()
   const names = [...networksByContainer.keys()]
   if (names.length === 0) return byNetwork
-  const inspected = await run('docker', ['inspect', ...names, '--format', '{{.Name}}|{{json .Config.Labels}}'])
+  const inspected = await run('docker', ['inspect', ...names, '--format', '{{.Name}}|{{json .Config.Labels}}'], { full: true })
   if (inspected.code !== 0) return null
   for (const line of inspected.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
     const [rawName, json] = line.split('|')
