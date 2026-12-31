@@ -50,6 +50,8 @@ const ALLOWED: Record<string, string[]> = {
   'lib/pitr.ts': ['restoreTo'],
   'lib/upgrade.ts': ['upgradeProject'],
   'lib/pooler.ts': ['addToPooler'],
+  // Replaces only what was running; what was stopped is created and left stopped.
+  'lib/private-network-apply.ts': ['recreate'],
   'lib/engines/pocketbase/docker.ts': ['ensureRouter', 'startAndWait'],
 }
 

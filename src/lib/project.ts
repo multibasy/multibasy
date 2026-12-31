@@ -1,4 +1,6 @@
 import { withProjectLock } from '@/lib/project-lock'
+import { separateServices } from './private-network'
+import { separateComposeFile } from './private-network-apply'
 import { guardedStart } from '@/lib/start-guard'
 import { withinTotalLimit } from '@/lib/account-capacity'
 import { promises as fs } from 'fs'
@@ -350,6 +352,9 @@ export async function createProject(
         `kept ${slimmed.kept.join(', ')}; removed ${slimmed.removed.join(', ')}`
     )
 
+    // Services that ask for no credentials are born away from the database.
+    dockerComposeContent = separateServices(dockerComposeContent)
+
     // Write the modified docker-compose.yml back
     await fs.writeFile(dockerComposeFile, dockerComposeContent)
 
@@ -699,6 +704,9 @@ async function deployProjectLocked(projectId: string) {
       } else {
         console.warn('No internet connectivity detected, using cached Docker images')
       }
+
+      // A file from before the private network does not start the old way again.
+      await separateComposeFile(project.slug)
 
       // Start the services
       console.log('Starting Supabase services...')

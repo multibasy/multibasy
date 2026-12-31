@@ -71,6 +71,13 @@ export async function register(): Promise<void> {
     }
 
     try {
+      const { separateAllProjects } = await import('./lib/private-network-apply')
+      void separateAllProjects().catch((error) => console.error(`[instrumentation] project networks were not checked: ${error instanceof Error ? error.message : error}`))
+    } catch (error) {
+      console.error(`[instrumentation] project network check did not start: ${error instanceof Error ? error.message : error}`)
+    }
+
+    try {
       const { publishRefs } = await import('./lib/project-refs-publish')
       void publishRefs().catch((error) => console.error(`[instrumentation] project refs were not published: ${error instanceof Error ? error.message : error}`))
     } catch (error) {

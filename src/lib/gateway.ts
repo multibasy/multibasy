@@ -43,7 +43,6 @@ export const TENANT_UPSTREAMS = [
   { service: 'storage', host: 'storage', port: 5000 },
   { service: 'realtime', host: 'realtime-dev.supabase-realtime', port: 4000 },
   { service: 'functions', host: 'functions', port: 9000 },
-  { service: 'meta', host: 'meta', port: 8080 },
   { service: 'studio', host: 'studio', port: 3000 },
 ] as const
 
@@ -553,6 +552,24 @@ function isBelowListenerAddress(lines: string[], index: number): boolean {
  * deliberate defence in depth: it costs nothing, and if anyone ever merges these listeners the
  * wildcard is the difference between isolation and a cross-tenant leak.
  */
+/** Remove every route of the template that leads to `cluster`, each with its whole list item. */
+export function dropRoutesTo(fragment: string, cluster: string): string {
+  const lines = fragment.split('\n')
+  const target = new RegExp(`^\\s*cluster:\\s*['"]?${cluster}['"]?\\s*$`)
+  for (let at = lines.findIndex((line) => target.test(line)); at >= 0; at = lines.findIndex((line) => target.test(line))) {
+    // The route is the list item around it: the nearest `- match:` or `- name:` above that is less indented.
+    const depth = lines[at].search(/\S/)
+    let start = at
+    while (start >= 0 && !(/^\s*- (match|name):/.test(lines[start]) && lines[start].search(/\S/) < depth - 2)) start -= 1
+    if (start < 0) throw new GatewayIsolationError(`A route to ${cluster} could not be taken out of the gateway template`, [cluster])
+    const indent = lines[start].search(/\S/)
+    let end = start + 1
+    while (end < lines.length && (lines[end].trim() === '' || lines[end].search(/\S/) > indent)) end += 1
+    lines.splice(start, end - start)
+  }
+  return lines.join('\n')
+}
+
 export function buildSharedListener(
   tenants: TenantGatewayInput[],
   ldsFragmentTemplate: string,
@@ -583,6 +600,8 @@ export function buildSharedListener(
       )
     }
 
+    // postgres-meta runs SQL for whoever asks, so the public API has no way to it.
+    fragment = dropRoutesTo(fragment, 'meta')
     fragment = namespaceClusterRefs(fragment, tenant.slug)
     fragment = guardForwardedAddress(fragment, tenant.secrets.secretKey)
     if (tenant.thirdParty) {

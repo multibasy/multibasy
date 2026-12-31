@@ -23,6 +23,7 @@ import * as path from 'path'
 import { promisify } from 'util'
 
 import { prisma } from './db'
+import { privateNetworkName } from './private-network'
 import { buildSharedGateway, type TenantGatewayInput } from './gateway'
 import { gatewayThirdParty } from './third-party-gateway-input'
 import { getCoreBasePath } from './paths'
@@ -40,6 +41,7 @@ import { projectDomainOf } from './project-domain'
 const execAsync = promisify(exec)
 
 /** The one envoy container every tenant shares. */
+
 export const GATEWAY_CONTAINER = 'smbt-shared-gateway'
 
 /** Where the gateway reads its config from (a host path; the panel has /data mounted). */
@@ -194,13 +196,13 @@ export async function projectsForGateway(): Promise<ProjectForGateway[]> {
  * never reaches the gateway. The four projects cut over by hand were connected with
  * the correct order by hand, which is exactly why the mistake survives review.
  */
-export function gatewayConnectCommand(slug: string): string {
-  return `docker network connect --alias ${tenantNetworkAlias(slug, 'gw')} ${tenantNetwork(slug)} ${GATEWAY_CONTAINER}`
+export function gatewayConnectCommand(slug: string, network = tenantNetwork(slug)): string {
+  return `docker network connect --alias ${tenantNetworkAlias(slug, 'gw')} ${network} ${GATEWAY_CONTAINER}`
 }
 
 /** `docker network disconnect [OPTIONS] NETWORK CONTAINER` — same order trap. */
-export function gatewayDisconnectCommand(slug: string): string {
-  return `docker network disconnect -f ${tenantNetwork(slug)} ${GATEWAY_CONTAINER}`
+export function gatewayDisconnectCommand(slug: string, network = tenantNetwork(slug)): string {
+  return `docker network disconnect -f ${network} ${GATEWAY_CONTAINER}`
 }
 
 /** The compose network a project's containers live on (compose names it `<project>_default`). */
@@ -213,43 +215,52 @@ export function tenantNetworkAlias(slug: string, service: string): string {
   return `${slug}-${service}`
 }
 
-/** Join the gateway to a tenant's compose network, as `<slug>-gw`, so both can reach each other. */
+/**
+ * Join the gateway to a tenant's compose networks, as `<slug>-gw`, so both can reach each other: the
+ * default one, and the private one where Studio is (a project not yet separated has only the first).
+ */
 export async function connectTenantNetwork(slug: string): Promise<void> {
-  try {
-    await execAsync(gatewayConnectCommand(slug), { timeout: 30_000 })
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    // Already joined is the normal case on re-sync; anything else is worth knowing about.
-    if (!/already exists/i.test(message)) {
-      throw new Error(`Could not join ${GATEWAY_CONTAINER} to ${tenantNetwork(slug)}: ${message}`)
+  for (const network of [tenantNetwork(slug), privateNetworkName(slug)]) {
+    try {
+      await execAsync(gatewayConnectCommand(slug, network), { timeout: 30_000 })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      // Already joined is the normal case on re-sync.
+      if (/already exists/i.test(message)) continue
+      if (network !== tenantNetwork(slug) && /(no such network|network \S+ not found)/i.test(message)) continue
+      throw new Error(`Could not join ${GATEWAY_CONTAINER} to ${network}: ${message}`)
     }
   }
 }
 
 /**
- * Detach the gateway from a tenant's network — the delete path.
+ * Detach the gateway from a tenant's networks — the delete path.
  *
  * The counterpart of `connectTenantNetwork`: leaving the alias attached after the
  * containers are gone leaves a dangling DNS entry, and the rewrite that follows would
  * still render a cluster for a tenant that no longer exists. Absent is a success here.
  */
 export async function disconnectTenantNetwork(slug: string): Promise<void> {
-  try {
-    await execAsync(gatewayDisconnectCommand(slug), { timeout: 30_000 })
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    if (!/(not connected|not found|no such network|no such container)/i.test(message)) {
-      throw new Error(`Could not detach ${GATEWAY_CONTAINER} from ${tenantNetwork(slug)}: ${message}`)
+  for (const network of [tenantNetwork(slug), privateNetworkName(slug)]) {
+    try {
+      await execAsync(gatewayDisconnectCommand(slug, network), { timeout: 30_000 })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/(not connected|not found|no such network|no such container)/i.test(message)) {
+        throw new Error(`Could not detach ${GATEWAY_CONTAINER} from ${network}: ${message}`)
+      }
     }
   }
 }
 
 /**
- * Remove a deleted project's network. `compose down` cannot while the gateway is still attached, and
+ * Remove a deleted project's networks. `compose down` cannot while the gateway is still attached, and
  * Docker has a limited number of them. A network that is still in use is left.
  */
 export async function removeTenantNetwork(slug: string): Promise<void> {
-  await execAsync(`docker network rm ${tenantNetwork(slug)}`, { timeout: 30_000 }).catch(() => {})
+  for (const network of [tenantNetwork(slug), privateNetworkName(slug)]) {
+    await execAsync(`docker network rm ${network}`, { timeout: 30_000 }).catch(() => {})
+  }
 }
 
 /** Rewrite the gateway's clusters and listeners from the database. */
