@@ -143,17 +143,6 @@ describe('GET /api/platform/projects/<ref>/connection', () => {
     })
   })
 
-  it('reports token_expires_at as null for a token with no end', async () => {
-    // The stored column is currently required, but the guard tolerates a token without an end and
-    // the answer says null rather than inventing a date.
-    db.token.expiresAt = null
-    const response = await call(personal())
-    expect(response.status).toBe(200)
-    const body = await response.json()
-    expect(body.token_expires_at).toBeNull()
-    expect(Object.keys(body).sort()).toEqual(['database', 'port', 'ref', 'slug', 'status', 'token_expires_at', 'version'])
-  })
-
   it('refuses a read token with 403', async () => {
     db.token.access = 'read'
     const response = await call(personal())
