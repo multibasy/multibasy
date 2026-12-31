@@ -140,6 +140,8 @@ model ProjectBackup {
   sizeBytes      BigInt?
   sha256         String?
   error          String?
+  // The panel saved roles or grants beside this dump; without that file it cannot be restored in full.
+  hasRoles       Boolean   @default(false)
   restoreCount   Int       @default(0)
   lastRestoredAt DateTime?
   createdAt      DateTime  @default(now())

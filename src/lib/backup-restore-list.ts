@@ -41,7 +41,11 @@ function platformSchema(name: string): string[] | undefined {
   return PLATFORM_DATA_TABLES[name]
 }
 
-export function keepRestoreEntry(line: string): boolean {
+/**
+ * `existing` are the other schemas the target already has. Their own entry is left out too: dropping
+ * one fails as soon as it holds something newer than the dump, and `public` is not dropped either.
+ */
+export function keepRestoreEntry(line: string, existing: string[] = []): boolean {
   if (line.startsWith(';') || line.trim() === '') return true
   const match = ENTRY.exec(line)
   if (!match) return true
@@ -50,7 +54,8 @@ export function keepRestoreEntry(line: string): boolean {
   if (dataTables) {
     return type === 'TABLE DATA' && dataTables.includes(rest.split(' ')[0])
   }
-  if (schema === '-' && [...NEVER_REPLAY_SCHEMA_OBJECT].some((s) => new RegExp(`^(SCHEMA )?${s}(\\s|$)`).test(rest))) {
+  const kept = [...NEVER_REPLAY_SCHEMA_OBJECT, ...existing]
+  if (schema === '-' && kept.some((s) => [rest, `${rest} `].some((r) => r.startsWith(`${s} `) || r.startsWith(`SCHEMA ${s} `)))) {
     return false
   }
   return true
@@ -61,8 +66,8 @@ function isDataEntry(line: string, schema: string, table: string): boolean {
   return !!m && m[1] === 'TABLE DATA' && m[2] === schema && m[3].split(' ')[0] === table
 }
 
-export function filterRestoreList(listing: string): string {
-  const kept = listing.split('\n').filter(keepRestoreEntry)
+export function filterRestoreList(listing: string, existing: string[] = []): string {
+  const kept = listing.split('\n').filter((line) => keepRestoreEntry(line, existing))
   // Foreign keys inside a platform schema are not replayed, so pg_restore has no dependency to
   // order its data entries by; put each schema's tables back in PLATFORM_DATA_TABLES order.
   for (const [schema, tables] of Object.entries(PLATFORM_DATA_TABLES)) {
