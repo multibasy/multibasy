@@ -58,6 +58,8 @@ export interface TokenActor {
   email: string
   organizationId: string
   projectId: string | null
+  /** When the calling token itself expires (the stored record always has one). */
+  expiresAt?: Date | null
 }
 
 // --- Rate limit: in memory, one panel process. -------------------------------
@@ -115,6 +117,7 @@ export async function resolveAccessToken(request: Request, now = Date.now()): Pr
     email: user?.email ?? '',
     organizationId: record.organizationId,
     projectId: record.projectId,
+    expiresAt: record.expiresAt,
   }
   const refuse = (message: string, status = 401): never => {
     count(address, now)
