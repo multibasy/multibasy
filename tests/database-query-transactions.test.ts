@@ -64,6 +64,14 @@ describe.runIf(process.env.PG_TEST === '1')('several statements in one full-toke
     expect(count()).toBe(0)
   })
 
+  it('a commit of its own ends the transaction: what was before it stays', async () => {
+    const before = count()
+    await expect(
+      write('insert into public.tx_log values (20); commit; insert into public.missing_table values (21)'),
+    ).rejects.toThrow()
+    expect(count()).toBe(before + 1)
+  })
+
   it('a successful multi-statement query commits as one, and explicit begin/commit works too', async () => {
     await write('insert into public.tx_log values (10); insert into public.tx_log values (11)')
     expect(count()).toBe(2)
