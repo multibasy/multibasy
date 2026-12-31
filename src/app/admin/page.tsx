@@ -3,6 +3,7 @@ import { notFound, redirect } from 'next/navigation'
 import { AppTopbar } from '@/components/app-topbar'
 import { MasterDatabaseCard } from '@/components/master-database-card'
 import { RetentionSettings } from '@/components/retention-settings'
+import { CapacitySettings } from '@/components/capacity-settings'
 import { RegistrationSettings } from '@/components/registration-settings'
 import { getSessionUser } from '@/lib/auth'
 import { prisma } from '@/lib/db'
@@ -119,6 +120,7 @@ export default async function AdminPage() {
           </section>
         )}
         {record.role === 'owner' && <RegistrationSettings />}
+        {record.role === 'owner' && <CapacitySettings />}
         {record.role === 'owner' && <RetentionSettings />}
 
         <section>
