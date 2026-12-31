@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   diffGatewayActivity,
@@ -326,5 +328,57 @@ describe('foreignContainers', () => {
       { name: 'some-customer-relay', labels: {} },
     ]
     expect(foreignContainers(containers, 'acme')).toEqual(['some-customer-relay'])
+  })
+})
+
+/**
+ * Real, unedited captures from the VM (specs/018's step-1 proof), run through the actual parsing
+ * functions rather than hand-shaped text - closing the gap the coordinator pointed out: that
+ * earlier fixtures were "shaped to match" what was seen by hand, which proves the signal is clean
+ * but not that this code's own parser reads the real output correctly. Only file names were
+ * changed; contents are untouched. See tests/fixtures/supavisor/.
+ */
+describe('real raw captures run through the real parsers', () => {
+  const fixture = (name: string) => readFileSync(join(__dirname, 'fixtures/supavisor', name), 'utf8')
+
+  it('a real, full Envoy /stats dump (untouched hourproof): every one of its clusters reads quiet, and the real uptime parses', () => {
+    const text = fixture('fx_gateway_untouched_hourproof.txt')
+    const stats = parseEnvoyStats(text)
+    expect(readServerUptimeSeconds(stats)).toBe(6136)
+    const reading = readGatewayReading(stats, 'hourproof-1798735436996')
+    for (const service of ['auth', 'rest', 'storage', 'realtime', 'functions'] as const) {
+      expect(reading[service]).toEqual({ requestTotal: 0, requestsActive: 0, connectionsActive: 0 })
+    }
+  })
+
+  it('a second real dump, captured moments later: the same project still reads quiet - only the admin connection\'s own counters moved, confirmed by the real file, not assumed', () => {
+    const before = fixture('fx_gateway_untouched_hourproof.txt')
+    const after = fixture('fx_gateway_usedonce_poolerproof.txt')
+    const beforeReading = readGatewayReading(parseEnvoyStats(before), 'poolerproof-1798741435275')
+    const afterReading = readGatewayReading(parseEnvoyStats(after), 'poolerproof-1798741435275')
+    expect(afterReading).toEqual(beforeReading) // poolerproof's own role is pooler-only - no gateway request ever reached it between these two real captures
+  })
+
+  it('the pooler\'s real global /metrics, healthy: recognized, a real uptime parses, and a tenant that has never been queried is simply absent from it', () => {
+    const text = fixture('fx_pooler_global_healthy.txt')
+    expect(supavisorMetricsRecognized(text)).toBe(true)
+    expect(readSupavisorUptimeSeconds(text)).toBeCloseTo(5528.585, 2)
+    const stats = parsePrometheusMetrics(text)
+    expect(findTenantMetric(stats, 'supavisor_client_queries_count', 'poolerproof-1798741435275')).toBeNull()
+    expect(findTenantMetric(stats, 'supavisor_connections_active', 'poolerproof-1798741435275')).toBeNull()
+  })
+
+  it('a real per-tenant dump taken while a connection was genuinely open: the parser pulls the real live gauge out of it', () => {
+    const text = fixture('fx_pooler_tenant_connectionopen_usageproof.txt')
+    const stats = parsePrometheusMetrics(text)
+    expect(findTenantMetric(stats, 'supavisor_connections_active', 'usageproof-1798732493535')).toBe(1)
+  })
+
+  it('the real per-tenant endpoint\'s bare answer - captured once for a tenant genuinely never seen, and once for one already quiet again after use: byte-for-byte identical, confirming neither is distinguishable from the other by this endpoint alone (why the real code no longer reads it)', () => {
+    const neverSeen = fixture('fx_pooler_tenant_never_seen.txt')
+    const quietAgain = fixture('fx_pooler_tenant_usedonce_usageproof.txt')
+    expect(neverSeen).toBe(quietAgain)
+    expect(supavisorMetricsRecognized(neverSeen)).toBe(false) // no catalog declared at all on this endpoint - recognition is only ever checked against the global dump
+    expect(findTenantMetric(parsePrometheusMetrics(neverSeen), 'supavisor_client_queries_count', 'anything')).toBeNull()
   })
 })
