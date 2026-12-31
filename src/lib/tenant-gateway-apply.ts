@@ -151,6 +151,8 @@ export function tenantInputsFromProjects(
       slug: project.slug,
       host,
       port: tenantSlot(slot).listenerPort,
+      // What the project's own functions and Studio call it (SUPABASE_URL).
+      internalHost: tenantNetworkAlias(project.slug, 'gw'),
       customDomains: [
         ...(project.domain ? [project.domain] : []),
         ...(refHost ? [refHost] : []),
