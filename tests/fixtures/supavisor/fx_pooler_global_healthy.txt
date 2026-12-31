@@ -1,0 +1,22 @@
+# HELP supavisor_prom_ex_beam_memory_code_total_bytes The total amount of memory currently allocated for Erlang code.
+# TYPE supavisor_prom_ex_beam_memory_code_total_bytes gauge
+supavisor_prom_ex_beam_memory_code_total_bytes{az="nil",instance_id="nil",location="local",nodehost="3be94e9a490c",region="local",short_node_id="nil"} 49946070
+# HELP supavisor_prom_ex_application_uptime_milliseconds_count The total number of wall clock milliseconds that have passed since the application started.
+# TYPE supavisor_prom_ex_application_uptime_milliseconds_count gauge
+supavisor_prom_ex_application_uptime_milliseconds_count{az="nil",instance_id="nil",location="local",nodehost="3be94e9a490c",region="local",short_node_id="nil"} 5528585
+# HELP supavisor_prom_ex_osmon_net_tcp_syn_retrans Cumulative number of retransmitted TCP SYN packets.
+# TYPE supavisor_prom_ex_osmon_net_tcp_syn_retrans counter
+supavisor_prom_ex_osmon_net_tcp_syn_retrans{az="nil",instance_id="nil",location="local",nodehost="3be94e9a490c",region="local",short_node_id="nil"} 0
+# HELP supavisor_prom_ex_ecto_repo_query_total_time_milliseconds The sum of the other time measurements.
+# TYPE supavisor_prom_ex_ecto_repo_query_total_time_milliseconds histogram
+supavisor_prom_ex_ecto_repo_query_total_time_milliseconds_bucket{az="nil",command="select",instance_id="nil",location="local",nodehost="3be94e9a490c",region="local",repo="Supavisor.Repo",short_node_id="nil",source="source_unavailable",le="1.0"} 0
+# ...
+# HELP supavisor_prom_ex_osmon_net_tcp_orphan Number of orphaned (unattached to a file descriptor) TCP sockets.
+# TYPE supavisor_prom_ex_osmon_net_tcp_orphan gauge
+supavisor_prom_ex_osmon_net_tcp_orphan{az="nil",instance_id="nil",location="local",nodehost="3be94e9a490c",region="local",short_node_id="nil"} 0
+# HELP supavisor_tenants_active The total count of active tenants.
+# TYPE supavisor_tenants_active gauge
+supavisor_tenants_active{az="nil",instance_id="nil",location="local",nodehost="3be94e9a490c",region="local",short_node_id="nil"} 0
+# HELP supavisor_prom_ex_beam_stats_atom_count A count of how many atoms are currently allocated.
+# TYPE supavisor_prom_ex_beam_stats_atom_count gauge
+# ...

@@ -1,0 +1,26 @@
+# HELP supavisor_client_connection_duration Duration from the TCP connection to sending greetings to clients.
+# TYPE supavisor_client_connection_duration histogram
+supavisor_client_connection_duration_bucket{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres",le="1.0"} 0
+supavisor_client_connection_duration_bucket{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres",le="5.0"} 0
+supavisor_client_connection_duration_bucket{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres",le="10.0"} 0
+supavisor_client_connection_duration_bucket{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres",le="100.0"} 6
+supavisor_client_connection_duration_bucket{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres",le="500.0"} 7
+supavisor_client_connection_duration_bucket{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres",le="1.0e3"} 7
+supavisor_client_connection_duration_bucket{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres",le="2.5e3"} 7
+supavisor_client_connection_duration_bucket{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres",le="5.0e3"} 7
+# ...
+supavisor_client_handler_state_duration_sum{az="nil",from_state="connecting",instance_id="nil",location="local",nodehost="3be94e9a490c",region="local",short_node_id="nil",tenant="usageproof-1798732493535",to_state="idle"} 27
+supavisor_client_handler_state_duration_count{az="nil",from_state="connecting",instance_id="nil",location="local",nodehost="3be94e9a490c",region="local",short_node_id="nil",tenant="usageproof-1798732493535",to_state="idle"} 7
+# HELP supavisor_connections_active The total count of active clients for a tenant.
+# TYPE supavisor_connections_active gauge
+supavisor_connections_active{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres"} 1
+# HELP supavisor_db_network_recv The total number of bytes received by db process
+# TYPE supavisor_db_network_recv counter
+supavisor_db_network_recv{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres"} 1101
+# ...
+supavisor_pool_connections_checked_out{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres"} 1
+# HELP supavisor_pool_connections_idle The count of idle pool connections per tenant.
+# TYPE supavisor_pool_connections_idle gauge
+supavisor_pool_connections_idle{az="nil",db_name="postgres",instance_id="nil",location="local",mode="session",nodehost="3be94e9a490c",region="local",search_path="nil",short_node_id="nil",tenant="usageproof-1798732493535",type="single",user="postgres"} 0
+# EOF
+

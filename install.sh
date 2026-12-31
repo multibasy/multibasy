@@ -331,6 +331,7 @@ fi
 if ! docker inspect smbt-shared-gateway >/dev/null 2>&1; then
     # All twenty project ports are published now: they cannot be added to a running container.
     docker run -d --name smbt-shared-gateway --restart unless-stopped --user 0:0 --network "$NETWORK" \
+        --label smbt.gateway=1 \
         -p "$INTERNAL_ADDRESS:11130-11149:8100-8119" \
         -v "$gateway:/etc/envoy:ro" -v "$DATA_DIR/shared/gateway/admin:/run/envoy-admin" \
         "$ENVOY_IMAGE" --config-path /etc/envoy/envoy.yaml --log-level warn >/dev/null || {

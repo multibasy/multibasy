@@ -33,7 +33,11 @@
  *
  * Configuration (all optional):
  *   AUTO_SLEEP_DISABLED=1              turn it off entirely
- *   AUTO_SLEEP_INTERVAL_MINUTES=30      how often to look
+ *   AUTO_SLEEP_INTERVAL_MINUTES=15      how often to look - 15, not 30: Supavisor's own global
+ *                                       metrics can lose a quiet tenant's line in as little as ~30
+ *                                       minutes in the worst case (metrics_cleaner.ex's own
+ *                                       mark-and-sweep cycle, see diffSupavisorActivity's doc in
+ *                                       supabase-activity.ts), so 30 left no safe margin at all
  */
 import type { Project } from '@prisma/client'
 import { prisma } from '@/lib/db'
@@ -48,7 +52,28 @@ import { withProjectLock } from '@/lib/project-lock'
 import { syncRoutes } from '@/lib/engines/pocketbase'
 import { containerState, readProxyStatusChecked } from '@/lib/engines/pocketbase/docker'
 import { containerName } from '@/lib/engines/pocketbase/names'
-import { readProjectRequestActivity } from '@/lib/project-requests'
+import { gatewayAdminRequest } from '@/lib/tenant-gateway-apply'
+import { poolerEnabled, readSupavisorGlobalMetrics } from '@/lib/pooler'
+import {
+  diffGatewayActivity,
+  diffSupavisorActivity,
+  enabledGatewayServices,
+  findTenantMetric,
+  foreignContainers,
+  GATEWAY_CLUSTERS_FILTER,
+  type InspectedContainer,
+  parseEnvoyStats,
+  parsePrometheusMetrics,
+  readGatewayReading,
+  readServerUptimeSeconds,
+  readSupavisorUptimeSeconds,
+  SERVER_UPTIME_FILTER,
+  type StoredGatewayCounters,
+  type StoredSupavisorCounters,
+  supavisorMetricsRecognized,
+} from '@/lib/supabase-activity'
+import { ENABLED_SERVICES_KEY, parseEnabledGroups } from '@/lib/service-groups'
+import { run } from '@/lib/shell'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -118,6 +143,8 @@ type Candidate = {
   lastActiveAt: Date | null
   idleMinutes: number | null
   owner: { id: string; email: string; projectLimit: number | null }
+  /** specs/018's last-seen counters (Supabase only) - never read as activity itself, only diffed. */
+  activityCounters: unknown
   /** Set true the moment any source for this pass could not be fully trusted - see auto-sleep.ts. */
   activityUnknown: boolean
 }
@@ -127,6 +154,7 @@ async function listCandidates(): Promise<Candidate[]> {
     where: { status: 'active', owner: { projectLimit: { not: null } } },
     select: {
       id: true, slug: true, name: true, engine: true, organizationId: true, lastActiveAt: true, idleMinutes: true,
+      activityCounters: true,
       owner: { select: { id: true, email: true, projectLimit: true } },
     },
   })
@@ -191,36 +219,218 @@ async function syncPocketbaseActivity(candidates: Candidate[], now: Date): Promi
   }
 }
 
+interface StoredActivityCounters {
+  gateway?: StoredGatewayCounters
+  supavisor?: StoredSupavisorCounters | null
+}
+
+/** One combined read, every Supabase project's own cluster stats (one fixed pattern, not one per
+ * project - see GATEWAY_CLUSTERS_FILTER) plus the gateway's own uptime. */
+async function fetchGatewayStats(): Promise<Map<string, number> | null> {
+  try {
+    const body = await gatewayAdminRequest(`/stats?filter=${encodeURIComponent(`(${GATEWAY_CLUSTERS_FILTER})|(${SERVER_UPTIME_FILTER})`)}`)
+    return parseEnvoyStats(body)
+  } catch {
+    return null
+  }
+}
+
+/** Splits only on the first "|" - a label's own value can contain one too (a Traefik rule such as
+ * `Host(\`a\`) || Host(\`b\`)`), and `.split('|')` would cut it apart as if it were the delimiter. */
+function splitOnce(line: string): [string, string] {
+  const at = line.indexOf('|')
+  return at === -1 ? [line, ''] : [line.slice(0, at), line.slice(at + 1)]
+}
+
 /**
- * Fold Auth/Storage's own request logs into the DB column for every Supabase candidate.
- *
- * readProjectRequestActivity's own header says REST, Realtime and Functions are not counted at
- * all - "any request that reached the gateway" (specs/018) needs the shared gateway's own
- * per-project counters instead, not yet wired in here. Until then this still refreshes
- * `lastActiveAt` on whatever Auth/Storage activity it does see (so that column is never further
- * behind than it has to be once the gateway-wide count lands), but every Supabase candidate is
- * marked `activityUnknown` regardless - this reading can never be a complete "nothing reached it,"
- * only ever "this much reached Auth or Storage" - so point 2's rule leaves no Supabase project
- * eligible for auto-sleep yet.
+ * Every Docker network on the host carrying `com.docker.compose.project=<slug>`, parsed from one
+ * `docker network ls` call for the whole pass - not one `--filter`'d call per Supabase candidate.
+ * `docker network ls --format '{{.Name}}|{{.Labels}}'` lists every network with its labels already
+ * attached, so there is nothing to filter on the Docker side at all.
+ */
+async function listAllComposeNetworks(): Promise<Map<string, string[]> | null> {
+  const result = await run('docker', ['network', 'ls', '--format', '{{.Name}}|{{.Labels}}'], { full: true })
+  if (result.code !== 0) return null
+  const bySlug = new Map<string, string[]>()
+  for (const line of result.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [name, labelsRaw] = splitOnce(line)
+    const slug = labelsRaw.split(',').find((kv) => kv.startsWith('com.docker.compose.project='))?.slice('com.docker.compose.project='.length)
+    if (!slug) continue
+    const list = bySlug.get(slug) ?? []
+    list.push(name)
+    bySlug.set(slug, list)
+  }
+  return bySlug
+}
+
+/**
+ * Every container on any of `relevantNetworks`, with its own labels - one `docker ps -a` and one
+ * shared `docker inspect` for the whole pass, not one pair of calls per candidate's own network.
+ * `docker ps -a`, never `docker ps` - a foreign container stopped, not removed, is still attached.
+ * `docker network inspect` was deliberately not used for this batching either, even though it would
+ * have meant one call instead of two: confirmed in the VM, its own `.Containers` field lists only a
+ * network's currently-*running* containers, silently dropping a stopped-but-still-attached foreign
+ * one - exactly the case this check exists to catch, so it stays on `docker ps -a` plus `inspect`.
+ */
+async function listAllContainersByNetwork(relevantNetworks: Set<string>): Promise<Map<string, InspectedContainer[]> | null> {
+  const psResult = await run('docker', ['ps', '-a', '--format', '{{.Names}}|{{.Networks}}'], { full: true })
+  if (psResult.code !== 0) return null
+  const networksByContainer = new Map<string, string[]>()
+  for (const line of psResult.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [name, networksRaw] = splitOnce(line)
+    const networks = networksRaw.split(',').filter((n) => relevantNetworks.has(n))
+    if (networks.length > 0) networksByContainer.set(name, networks)
+  }
+  const byNetwork = new Map<string, InspectedContainer[]>()
+  const names = [...networksByContainer.keys()]
+  if (names.length === 0) return byNetwork
+  const inspected = await run('docker', ['inspect', ...names, '--format', '{{.Name}}|{{json .Config.Labels}}'], { full: true })
+  if (inspected.code !== 0) return null
+  for (const line of inspected.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [rawName, json] = splitOnce(line)
+    const name = rawName.replace(/^\//, '')
+    let labels: Record<string, string>
+    try {
+      labels = (JSON.parse(json || '{}') ?? {}) as Record<string, string>
+    } catch (error) {
+      // One line this unreadable means the whole batch cannot be trusted - never half-applied, and
+      // never let this throw past here: a caller elsewhere in the same pass (PocketBase candidates
+      // included) must keep running regardless. checkForeignContainers already reads `null` as
+      // unknown for every candidate, the same as a failed docker call.
+      console.warn('[auto-sleep] could not parse a docker inspect line\'s labels:', error)
+      return null
+    }
+    const container: InspectedContainer = { name, labels }
+    for (const network of networksByContainer.get(name) ?? []) {
+      const list = byNetwork.get(network) ?? []
+      list.push(container)
+      byNetwork.set(network, list)
+    }
+  }
+  return byNetwork
+}
+
+/**
+ * specs/018: a real case, not a hypothetical one - a foreign container attached straight to a
+ * project's own database past both the gateway and the pooler. Every network the project has, not
+ * one fixed name; an unreadable network or container list is unknown, never read as "none found."
+ * Takes the whole pass's own pre-fetched maps (listAllComposeNetworks/listAllContainersByNetwork) -
+ * this used to be a pair of docker calls per Supabase candidate, about 500 of them a pass at 100
+ * projects for a check that almost never finds anything; now it is one pair for the whole pass,
+ * purely in-memory per candidate.
+ */
+function checkForeignContainers(
+  slug: string,
+  networksBySlug: Map<string, string[]> | null,
+  containersByNetwork: Map<string, InspectedContainer[]> | null
+): { used: boolean; unknown: boolean } {
+  if (networksBySlug === null || containersByNetwork === null) return { used: false, unknown: true }
+  const networks = networksBySlug.get(slug)
+  // An active Supabase project with no network entry at all is not "nothing foreign to find" - a
+  // real project always has at least its own default network, so a slug missing from this map
+  // entirely means the network list itself did not actually cover this project, not that it has
+  // nothing attached.
+  if (networks === undefined) return { used: false, unknown: true }
+  const containers: InspectedContainer[] = []
+  for (const network of networks) containers.push(...(containersByNetwork.get(network) ?? []))
+  return { used: foreignContainers(containers, slug).length > 0, unknown: false }
+}
+
+/**
+ * specs/018, "counting Supabase activity" - step 1, counting only: `candidate.activityUnknown` is
+ * still forced true for every Supabase candidate below, same as before this landed, so nothing
+ * here yet makes a Supabase project eligible for auto-sleep (that is step 2). What changes is what
+ * gets stored and shown: a real `lastActiveAt` (or `lastActivityUnknownReason` when neither source
+ * could settle it) from two independent signals, either one's "used" enough regardless of the
+ * other - the shared gateway's own per-cluster stats for anything that reached the project through
+ * a request, and Supavisor's own per-tenant metrics for a direct database client that never passes
+ * the gateway at all. The diffing itself (supabase-activity.ts) is pure and unit-tested; this is
+ * only the impure wiring, same split as syncPocketbaseActivity above.
  */
 async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMinutes: number): Promise<void> {
-  for (const candidate of candidates.filter((c) => c.engine === 'supabase')) {
+  const sbCandidates = candidates.filter((c) => c.engine === 'supabase')
+  if (sbCandidates.length === 0) return
+  const pollIntervalSeconds = windowMinutes * 60
+  const gatewayStats = await fetchGatewayStats()
+  const uptimeSeconds = gatewayStats ? readServerUptimeSeconds(gatewayStats) : null
+
+  // Off for the whole installation is "not there", the same as a service a single project lacks -
+  // never read as unknown, and never worth reading metrics nobody could answer meaningfully.
+  const poolerOn = await poolerEnabled()
+  // Read once per pass, not once per tenant - and every tenant's own metrics come from this same
+  // read, not a separate per-tenant call: confirmed in the VM, the per-tenant endpoint
+  // (`/metrics/:slug`) loses a tenant's whole entry within seconds of its last client
+  // disconnecting, while this global one keeps a tenant's cumulative counters for several minutes
+  // at least - the per-tenant endpoint cannot be trusted to still show a connection that opened,
+  // queried and closed earlier in the same poll interval, which is exactly the case this signal
+  // exists to catch.
+  let poolerRecognized = false
+  let poolerUptimeSeconds: number | null = null
+  let poolerStats: Map<string, number> | null = null
+  if (poolerOn) {
+    try {
+      const globalMetrics = await readSupavisorGlobalMetrics()
+      poolerRecognized = supavisorMetricsRecognized(globalMetrics)
+      poolerUptimeSeconds = readSupavisorUptimeSeconds(globalMetrics)
+      poolerStats = parsePrometheusMetrics(globalMetrics)
+    } catch (error) {
+      console.warn('[auto-sleep] could not read Supavisor\'s own global metrics:', error)
+    }
+  }
+
+  // Once per pass, not once per candidate - see checkForeignContainers's own doc for why.
+  const networksBySlug = await listAllComposeNetworks()
+  const relevantNetworks = new Set(sbCandidates.flatMap((c) => networksBySlug?.get(c.slug) ?? []))
+  const containersByNetwork = networksBySlug === null ? null : await listAllContainersByNetwork(relevantNetworks)
+
+  for (const candidate of sbCandidates) {
     candidate.activityUnknown = true
     try {
-      const activity = await readProjectRequestActivity(candidate.slug, now, windowMinutes)
-      if (activity.totalRequests === 0) {
-        await seedFirstReading(candidate, now)
-        continue
-      }
-      const seenAt = activity.coveredTo ? new Date(activity.coveredTo) : now
-      if (candidate.lastActiveAt && candidate.lastActiveAt >= seenAt) continue
-      await prisma.project.update({ where: { id: candidate.id }, data: { lastActiveAt: seenAt } })
-      candidate.lastActiveAt = seenAt
+      const stored = (candidate.activityCounters as StoredActivityCounters | null) ?? {}
+
+      const enabledRow = await prisma.projectEnvVar.findFirst({ where: { key: ENABLED_SERVICES_KEY, project: { slug: candidate.slug } } })
+      const enabledServices = enabledGatewayServices(parseEnabledGroups(enabledRow?.value))
+      const gatewayReading = gatewayStats ? readGatewayReading(gatewayStats, candidate.slug) : {}
+      const gatewayVerdict = diffGatewayActivity(stored.gateway ?? null, gatewayReading, enabledServices, uptimeSeconds, pollIntervalSeconds, now)
+
+      const supavisorVerdict: ReturnType<typeof diffSupavisorActivity> = !poolerOn
+        ? { used: false, unknown: false, reason: null, nextCounters: stored.supavisor ?? null }
+        : diffSupavisorActivity(
+            stored.supavisor ?? null,
+            poolerStats
+              ? {
+                  connectedClients: findTenantMetric(poolerStats, 'supavisor_connections_active', candidate.slug),
+                  queries: findTenantMetric(poolerStats, 'supavisor_client_queries_count', candidate.slug),
+                  networkBytes: findTenantMetric(poolerStats, 'supavisor_client_network_recv', candidate.slug),
+                }
+              : { connectedClients: null, queries: null, networkBytes: null },
+            poolerStats !== null,
+            poolerRecognized,
+            poolerUptimeSeconds,
+            pollIntervalSeconds,
+            now
+          )
+
+      const foreign = checkForeignContainers(candidate.slug, networksBySlug, containersByNetwork)
+
+      const nextCounters: StoredActivityCounters = { gateway: gatewayVerdict.nextCounters, supavisor: supavisorVerdict.nextCounters }
+      const used = gatewayVerdict.used || supavisorVerdict.used || foreign.used
+      const reasons = [gatewayVerdict, supavisorVerdict].filter((v) => v.unknown).map((v) => v.reason).filter((r): r is string => r !== null)
+      if (foreign.unknown) reasons.push('a foreign container on this project\'s network could not be checked')
+
+      await prisma.project.update({
+        where: { id: candidate.id },
+        data: {
+          activityCounters: nextCounters as never,
+          lastActivityUnknownReason: used ? null : reasons.join('; ') || null,
+          ...(used ? { lastActiveAt: now } : {}),
+        },
+      })
+      if (used) candidate.lastActiveAt = now
     } catch (error) {
-      // A project whose logs could not be read this pass is not thereby "idle" - it is simply
-      // unmeasured this time, and the next pass tries again.
-      console.warn(`[auto-sleep] could not read request activity for ${candidate.slug}:`, error)
-      await seedFirstReading(candidate, now)
+      // One project's own read failing (a database write, an unexpected throw) must not break the
+      // pass for the rest - the next pass tries again, same tolerance every other source here has.
+      console.warn(`[auto-sleep] could not sync activity for ${candidate.slug}:`, error)
     }
   }
 }
@@ -276,7 +486,10 @@ export async function runOnce(options: {
   await repairAsleepButRunning()
 
   const candidates = await listCandidates()
-  if (candidates.length === 0) return
+  if (candidates.length === 0) {
+    console.log('[auto-sleep] pass: 0 candidates (no self-registered account owns an active project)')
+    return
+  }
 
   await syncPocketbaseActivity(candidates, now)
   await syncSupabaseActivity(candidates, now, windowMinutes)
@@ -294,6 +507,19 @@ export async function runOnce(options: {
       return { id: c.id, slug: c.slug, lastActiveAt: c.lastActiveAt, hasScheduleOrCron: schedule, activityUnknown: unknown }
     })
   )
+
+  // One line every pass, candidates or not (above) - the silent zero-candidate return above is
+  // exactly what cost a VM run most of an evening: a misconfigured owner made every candidate
+  // vanish with nothing printed anywhere to say so. Mutually exclusive by design, counted in this
+  // order: a project this pass just marked used (whatever its own unknown flag says, e.g. a
+  // Supabase project in step 1 - see syncSupabaseActivity's own doc) counts as used, not unknown.
+  let usedCount = 0, unknownCount = 0, unchangedCount = 0
+  for (const a of activities) {
+    if (a.lastActiveAt?.getTime() === now.getTime()) usedCount++
+    else if (a.activityUnknown) unknownCount++
+    else unchangedCount++
+  }
+  console.log(`[auto-sleep] pass: ${candidates.length} candidate(s) - ${usedCount} used, ${unchangedCount} unchanged, ${unknownCount} unknown`)
 
   const toSleep = decideAutoSleep(activities, { now: now.getTime(), idleDays })
   const bySlug = new Map(candidates.map((c) => [c.slug, c]))
@@ -343,9 +569,15 @@ export function startOnce(): (() => void) | null {
   if (started) return null
   started = true
 
-  const intervalMs = Math.max(1, Number(process.env.AUTO_SLEEP_INTERVAL_MINUTES) || 30) * 60 * 1000
+  // Found by a real bug, not a guess: without this, every scheduled pass fell back to runOnce's own
+  // 180-minute default regardless of how often it actually runs, so a gateway or pooler restart -
+  // ordinary, not rare - read as "unknown, restarted" for up to three hours after, not the ~20-30
+  // minutes the real interval should give it. windowMinutes must track the real schedule, not a
+  // default meant for an ad-hoc call with no schedule of its own (a test, a manual run).
+  const intervalMinutes = Math.max(1, Number(process.env.AUTO_SLEEP_INTERVAL_MINUTES) || 15)
+  const intervalMs = intervalMinutes * 60 * 1000
   const timer = setInterval(() => {
-    void runOnce().catch((error) => console.error('[auto-sleep] pass failed:', error))
+    void runOnce({ windowMinutes: intervalMinutes }).catch((error) => console.error('[auto-sleep] pass failed:', error))
   }, intervalMs)
   if (typeof timer.unref === 'function') timer.unref()
 
