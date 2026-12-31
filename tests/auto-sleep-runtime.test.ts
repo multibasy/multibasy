@@ -144,7 +144,6 @@ describe('runOnce: deciding whom to sleep', () => {
     capacity.readAutoSleepDays.mockResolvedValue(2)
     docker.readProxyStatusChecked.mockResolvedValue({ entries: {}, generatedAt: now })
     gateway.gatewayAdminRequest.mockResolvedValue('server.uptime: 999999\n') // no candidate clusters in it: every Supabase candidate's gateway reading is "missing"
-    pooler.readSupavisorTenantMetrics.mockResolvedValue('')
     db.project.update.mockResolvedValue({})
     db.project.findUnique.mockResolvedValue({ status: 'asleep' }) // the stranded-container re-check; none stranded in these tests
     action.putProjectToSleep.mockResolvedValue(true)
@@ -229,7 +228,9 @@ describe('runOnce: deciding whom to sleep', () => {
       .map((s) => `cluster.p2-slug-${s}.upstream_rq_total: 5\ncluster.p2-slug-${s}.upstream_rq_active: 0\ncluster.p2-slug-${s}.upstream_cx_active: 0\n`)
       .join('') + 'server.uptime: 999999\n'
     gateway.gatewayAdminRequest.mockResolvedValue(coreAndStorage)
-    pooler.readSupavisorTenantMetrics.mockResolvedValue('supavisor_client_queries_count{tenant="p2-slug"} 3\n')
+    pooler.readSupavisorGlobalMetrics.mockResolvedValueOnce(
+      '# TYPE supavisor_tenants_active gauge\nsupavisor_prom_ex_application_uptime_milliseconds_count{az="nil"} 999999000\nsupavisor_client_queries_count{tenant="p2-slug"} 3\n'
+    )
     await run([candidate({
       id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
       activityCounters: { gateway: { requestTotal: { auth: 5, rest: 5, storage: 5 } }, supavisor: { queries: 3, networkBytes: 0 } },
@@ -242,7 +243,7 @@ describe('runOnce: deciding whom to sleep', () => {
 
   it('neither the gateway nor Supavisor\'s own metrics can be read: unknown reason stored, lastActiveAt left alone', async () => {
     gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
-    pooler.readSupavisorTenantMetrics.mockRejectedValue(new Error('metrics unreachable'))
+    pooler.readSupavisorGlobalMetrics.mockRejectedValueOnce(new Error('metrics unreachable'))
     const staleSince = new Date(now.getTime() - 100 * DAY)
     await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: staleSince })])
     const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
@@ -254,7 +255,10 @@ describe('runOnce: deciding whom to sleep', () => {
 
   it('Supavisor alone seeing a live client is enough to count as used, even with the gateway unreadable - still never slept', async () => {
     gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
-    pooler.readSupavisorTenantMetrics.mockResolvedValue(
+    // Read from the one shared global dump, not a separate per-tenant call (that endpoint cannot
+    // be trusted to still show a connection by the time of the next poll - see auto-sleep-runtime.ts).
+    pooler.readSupavisorGlobalMetrics.mockResolvedValueOnce(
+      '# TYPE supavisor_tenants_active gauge\nsupavisor_prom_ex_application_uptime_milliseconds_count{az="nil"} 999999000\n' +
       'supavisor_connections_active{tenant="p2-slug"} 1\nsupavisor_client_queries_count{tenant="p2-slug"} 10\nsupavisor_client_network_recv{tenant="p2-slug"} 100\n'
     )
     await run([candidate({
@@ -267,14 +271,14 @@ describe('runOnce: deciding whom to sleep', () => {
     expect(action.putProjectToSleep).not.toHaveBeenCalled()
   })
 
-  it('the pooler is off for the whole installation: "not there", not unknown - never even calls its per-tenant endpoint', async () => {
+  it('the pooler is off for the whole installation: "not there", not unknown - never even reads its metrics', async () => {
     pooler.poolerEnabled.mockResolvedValueOnce(false)
     gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 5))
     await run([candidate({
       id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
       activityCounters: { gateway: { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } } },
     })])
-    expect(pooler.readSupavisorTenantMetrics).not.toHaveBeenCalled()
+    expect(pooler.readSupavisorGlobalMetrics).not.toHaveBeenCalled()
     const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
     expect(call[0].data.lastActivityUnknownReason).toBeNull() // gateway side alone settles it cleanly
   })
@@ -282,7 +286,6 @@ describe('runOnce: deciding whom to sleep', () => {
   it('the pooler answers but its own catalog is not recognized (renamed or replaced): unknown for every tenant this pass, not read as a quiet one', async () => {
     gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
     pooler.readSupavisorGlobalMetrics.mockResolvedValueOnce('# EOF\n') // no queries-count declaration at all
-    pooler.readSupavisorTenantMetrics.mockResolvedValueOnce('# EOF\n')
     await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
     const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
     expect(call[0].data.lastActivityUnknownReason).toMatch(/no longer look like/)
@@ -291,7 +294,6 @@ describe('runOnce: deciding whom to sleep', () => {
   it('the pooler\'s own uptime is shorter than the poll interval: unknown, "restarted" - a tenant that had real counters before stays unknown, not read as a confirmed drop to zero', async () => {
     gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
     pooler.readSupavisorGlobalMetrics.mockResolvedValueOnce('# TYPE supavisor_tenants_active gauge\nsupavisor_prom_ex_application_uptime_milliseconds_count{az="nil"} 1000\n') // 1s uptime, well under the poll interval
-    pooler.readSupavisorTenantMetrics.mockResolvedValueOnce('# EOF\n')
     await run([candidate({
       id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
       activityCounters: { supavisor: { queries: 10, networkBytes: 500 } },
@@ -302,7 +304,6 @@ describe('runOnce: deciding whom to sleep', () => {
 
   it('a tenant\'s own line is simply gone (ordinary quiet, not a restart - pooler uptime healthy): a confirmed zero via the pooler, never "restarted"', async () => {
     gateway.gatewayAdminRequest.mockResolvedValue(gatewayStatsText('p2-slug', 5)) // unchanged from the stored reading below - gateway side confirmed quiet too
-    pooler.readSupavisorTenantMetrics.mockResolvedValueOnce('# EOF\n') // this tenant had real counters stored before, now gone
     await run([candidate({
       id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY),
       activityCounters: {
@@ -316,7 +317,6 @@ describe('runOnce: deciding whom to sleep', () => {
 
   it('a foreign container attached straight to the project\'s database (past the gateway and the pooler) counts as used, by label not name, on every one of its networks', async () => {
     gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
-    pooler.readSupavisorTenantMetrics.mockRejectedValue(new Error('metrics unreachable'))
     shell.run.mockImplementation(async (_cmd: string, args: string[]) => {
       if (args[0] === 'network') return { code: 0, stdout: 'p2-slug_default\np2-slug_private\n', stderr: '' } // both networks, 0.5.0's new one included
       if (args[0] === 'ps') {
@@ -343,7 +343,6 @@ describe('runOnce: deciding whom to sleep', () => {
 
   it('an unreadable network or container list leaves the foreign-container signal unknown, not "none found"', async () => {
     gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
-    pooler.readSupavisorTenantMetrics.mockRejectedValue(new Error('metrics unreachable'))
     shell.run.mockResolvedValue({ code: 1, stdout: '', stderr: 'docker daemon unreachable' })
     await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
     const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
