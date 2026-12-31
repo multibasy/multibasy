@@ -20,14 +20,15 @@
  *        docker run --rm -i --network supabase-multitenant_master \
  *          -v /var/run/docker.sock:/var/run/docker.sock \
  *          -v "$PWD":/repo -w /repo \
- *          -e DATABASE_URL="$(. /data/install.env; echo "postgresql://${SERVICE_USER_POSTGRES:-supabase_multitenant}:${SERVICE_PASSWORD_POSTGRES}@master-db:5432/supabase_multitenant")" \
+ *          -e DATABASE_URL="$(. /data/install.env; echo "postgresql://supabase_multitenant:${POSTGRES_PASSWORD}@postgres:5432/supabase_multitenant")" \
  *          -e PANEL_BASE_URL=https://<the install's own domain> \
- *          node:20 sh -c "npm ci && npx tsx scripts/verify-wake-on-request.ts"
+ *          node:20 sh -c "apt-get update -qq && apt-get install -qq -y docker.io >/dev/null && npm ci && npx tsx scripts/verify-wake-on-request.ts"
  *
- *      (DATABASE_URL here must be whatever install.sh actually wrote for the panel's own
- *      connection — read it from /data/install.env on the VM; the line above is a best guess at
- *      its shape, written without a live install to check it against. Confirm and correct before
- *      trusting this script's setup step.)
+ *      (DATABASE_URL above is confirmed against a real install's /data/install.env: the master
+ *      database's own container is named "postgres", not "master-db" - inspect the real panel
+ *      container's DATABASE_URL env var on the VM if a future install ever changes this. The
+ *      runner needs the docker CLI itself, installed above, since node:20 does not ship it; the
+ *      daemon it talks to is the VM's own, via the mounted socket.)
  *   4. When it finishes (pass or fail), tear the whole VM down. Nothing here is meant to survive
  *      the run — every project, user and container this script makes, it deletes itself in a
  *      `finally`, but the VM itself is the real unit of cleanup.
@@ -132,7 +133,7 @@ async function main() {
 
     // ---------------------------------------------- 2: panel container stopped, RESTING vs ASLEEP
     console.log('\n=== 2: panel container stopped - RESTING still wakes, ASLEEP 503s ===')
-    const panelContainer = sh("docker ps --filter network=supabase-multitenant_default --format '{{.Names}}' | grep -E '^panel' | head -1").trim()
+    const panelContainer = sh("docker ps --filter name=supabase-multitenant-panel --format '{{.Names}}' | head -1").trim()
     if (!panelContainer) throw new Error('could not find the running panel container by name')
     await pbDocker.stopContainer(pb.project.slug) // RESTING: container down, row still active
     sh(`docker stop ${panelContainer}`)
@@ -180,7 +181,7 @@ async function main() {
     // A stand-in for "a redeploy": a second container from the SAME image, so instrumentation.ts
     // really runs and really calls ensureRouter -> joinPanelToFront on its own, same as a real one
     // would. Given no port and no real env, it will not serve traffic - only the join matters here.
-    sh(`docker run -d --name ${panelContainer}-redeploy-test --network supabase-multitenant_default ${panelImage} sh -c "sleep 300"`)
+    sh(`docker run -d --name ${panelContainer}-redeploy-test --network supabase-multitenant-network ${panelImage} sh -c "sleep 300"`)
     try {
       await pbDocker.ensureRouter(
         { prefix: 'multibasy-pb', bind: { address: process.env.POCKETBASE_PROXY_BIND_ADDRESS ?? '10.0.2.1', port: 11150 } },
@@ -220,7 +221,7 @@ async function main() {
 
     // --------------------------------------------- addendum: unreachable from a project's own container
     console.log('\n=== addendum: panel:3001 is not reachable from inside a project\'s own container ===')
-    const panelIp = panelInspect.NetworkSettings.Networks['supabase-multitenant_default']?.IPAddress
+    const panelIp = panelInspect.NetworkSettings.Networks['supabase-multitenant-network']?.IPAddress
     for (const [label, container] of [['PocketBase', `${pb.project.slug}-pb`], ['Supabase', `${sb.project.slug}-db`]] as const) {
       const byAlias = trySh(`docker exec ${container} sh -c "timeout 2 nc -z panel 3001" && echo reachable`)
       check(`${label} project's own container cannot reach panel:3001 by name`, byAlias?.trim() !== 'reachable', byAlias ?? '(no nc / connection refused, as expected)')
