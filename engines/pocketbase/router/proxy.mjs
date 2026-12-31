@@ -261,9 +261,13 @@ export function createProxy({
   let lastWriteAt = 0
   function report() {
     if (!statusFile) return
-    const projects = JSON.stringify(Object.fromEntries([...state].map(([name, s]) =>
-      [name, { running: s.up, lastActiveAt: new Date(s.last).toISOString() }])))
     const now = Date.now()
+    // An open connection (a Realtime subscription, a long poll) only ever touches s.last when it
+    // closes (the send() handler below) - reap() already treats inflight > 0 as active regardless
+    // of s.last's age, and this must agree, or a project with a live client connected the whole
+    // time would still report as idle since whenever that connection opened.
+    const projects = JSON.stringify(Object.fromEntries([...state].map(([name, s]) =>
+      [name, { running: s.up, lastActiveAt: new Date(s.inflight > 0 ? now : s.last).toISOString() }])))
     if (projects === writtenProjects && now - lastWriteAt < statusHeartbeatMs) return
     try {
       writeFileSync(`${statusFile}.tmp`, `{"generatedAt":${JSON.stringify(new Date(now).toISOString())},"projects":${projects}}`)

@@ -135,6 +135,19 @@ test('an open stream keeps it awake; closing it lets it sleep', async (t) => {
   await until(() => actions.includes('stopped'))
 })
 
+test('an open stream reports as current the whole time, not stuck at whenever it opened', async (t) => {
+  const { stream, statusFile } = await setup(t, { tickMs: 20 })
+  const open = await stream()
+  await sleep(100)
+  const whileOpen = JSON.parse(readFileSync(statusFile)).projects['p-pb'].lastActiveAt
+  assert.ok(Date.now() - Date.parse(whileOpen) < 100, 'should read as current while the stream is still open')
+  const beforeClose = Date.now()
+  open.destroy()
+  await sleep(100)
+  const afterClose = JSON.parse(readFileSync(statusFile)).projects['p-pb'].lastActiveAt
+  assert.ok(Date.parse(afterClose) <= beforeClose + 20, 'should stop advancing once the stream is closed')
+})
+
 test('idle 0 means never sleep, and it is brought up without a request', async (t) => {
   const { actions } = await setup(t, { route: { idleMinutes: 0 } })
   await until(() => actions.includes('start'))
