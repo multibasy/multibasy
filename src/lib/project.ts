@@ -1,4 +1,5 @@
 import { withProjectLock } from '@/lib/project-lock'
+import { guardExtensions } from './extension-guard'
 import { separateServices } from './private-network'
 import { separateComposeFile } from './private-network-apply'
 import { guardedStart } from '@/lib/start-guard'
@@ -716,6 +717,7 @@ async function deployProjectLocked(projectId: string) {
         timeout: 300000, // 5 minute timeout
         maxBuffer: 1024 * 1024 * 10 // 10MB buffer
       })
+      await guardExtensions(project.slug)
 
     } catch (composeError) {
       // If the main docker compose command fails, provide better error message
@@ -893,6 +895,7 @@ async function resumeProjectLocked(projectId: string) {
         maxBuffer: 1024 * 1024 * 5,
       })
     }
+    await guardExtensions(project.slug)
 
     await prisma.project.update({
       where: { id: projectId },

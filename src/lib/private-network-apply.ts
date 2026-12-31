@@ -9,6 +9,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 
 import { composeEnv } from './compose-env'
+import { ensureExtensionGuard } from './extension-guard'
 import { prisma } from './db'
 import { tenantContainerName } from './gateway'
 import { getProjectsBasePath } from './paths'
@@ -108,6 +109,13 @@ export async function separateAllProjects(): Promise<{ separated: string[]; fail
   const separated: string[] = []
   const failed: string[] = []
   for (const project of projects) {
+    // A stopped database gets it when it is next resumed.
+    if ((await stateOf(project.slug, 'db'))?.running) {
+      await ensureExtensionGuard(project.slug).catch((error) => {
+        failed.push(project.slug)
+        console.error(`[extensions] ${project.slug}: the guard was not written: ${error instanceof Error ? error.message : error}`)
+      })
+    }
     try {
       if ((await withProjectLock(project.id, () => separateProject(project.slug))) === 'separated') {
         separated.push(project.slug)
