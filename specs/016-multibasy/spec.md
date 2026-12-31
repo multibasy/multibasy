@@ -97,3 +97,35 @@ webboxes.ai will offer "one click, a database for this app" on top of this panel
   one click.
 - The address of a PocketBase project readable again by token. Today it is given once, in the answer
   to the create call.
+
+## Ticket: a direct database connection for an application on the same server (2026-12-31)
+
+An application's container reaches one project's Postgres through a small relay container that joins
+the application's network and the project's network. No published port, not the pooler. Its role owns
+one schema.
+
+1. **Backups hold own schemas and roles.** Built (`src/lib/own-schemas.ts`). First, because without it
+   such a schema is lost with a restore.
+2. **Keep awake.** To be built with automatic sleep. There is already a per-project "Sleep when idle"
+   setting; keep awake should be that setting switched off, not a second one. Traffic through a relay
+   passes no gateway, so idle detection cannot see it: a project with a direct connection must be kept
+   awake. A kept-awake project counts as active. When an account's active allowance is full, turning
+   it on for a sleeping project is refused with the usual sentence; nothing else is put to sleep for
+   it. The panel owner and invited accounts have no allowance, only the full-server guard.
+3. **Pause, redeploy and delete with a foreign container attached.** Detach it first, as is done today
+   for the pooler's, mail and log relays, and attach it again after a redeploy. The panel has to know
+   which container it is: record it on the project, never detach by guesswork. "Network protection"
+   names nothing in the panel today; to be defined before building.
+4. **Read-only descriptor** for a project admin: database container, network, port inside (5432).
+5. **Vault in an outside repository.** Exists: `BACKUP_VAULT_REPOSITORY` with `BACKUP_VAULT_KEY` and
+   `AWS_*` or `B2_*`, passed through by compose and the installer. Tried on 2026-12-28 against a
+   throwaway S3-compatible server only, never against AWS or Backblaze. A drill there and the place
+   itself are open.
+
+To decide before building 3 and 4:
+
+- The relay sits on the project's network, so it can reach every service there, some of which do not
+  authenticate. It must forward one port and do nothing else, and only the relay, never the
+  application's container, may join that network.
+- A custom role has what `PUBLIC` has: it can run functions in `public`, including
+  `security definer` ones, unless the project revokes that.
