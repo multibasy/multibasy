@@ -18,4 +18,6 @@ host=$(sed -n 's|^PANEL_URL=https://||p' /data/install.env)
 code=$(curl -sk -o /tmp/sign-in.html -w '%{http_code}' --resolve "$host:443:127.0.0.1" "https://$host/auth/login")
 echo "sign-in page: $code"
 [ "$code" = 200 ]
-grep -qi password /tmp/sign-in.html
+# The form itself is drawn in the browser: the page must be the panel's, and its sign-in must answer.
+grep -q '/_next/static/' /tmp/sign-in.html
+curl -sk --resolve "$host:443:127.0.0.1" "https://$host/api/auth/providers" | grep -q '"credentials"'
