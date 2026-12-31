@@ -34,6 +34,15 @@ export async function register(): Promise<void> {
     }
 
     try {
+      const { startOnce: startAutoSleep } = await import('./lib/auto-sleep-runtime')
+      startAutoSleep()
+    } catch (error) {
+      console.error(
+        `[instrumentation] auto-sleep did not start: ${error instanceof Error ? error.message : error}`
+      )
+    }
+
+    try {
       const { startBackupSchedulerOnce } = await import('./lib/backup-scheduler-runtime')
       startBackupSchedulerOnce()
     } catch (error) {

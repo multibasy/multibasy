@@ -125,6 +125,16 @@ export async function decideWake(slug: string): Promise<{ ok: boolean }> {
     await pocketbaseEngine.start(engineProject)
     return { ok: true }
   } catch {
+    // guardedStart (start-guard.ts) can still mark the asked-for project active despite the
+    // throw, if its containers actually came up and only a later step failed - the room made for
+    // it was not wasted after all, and giving the sibling's slot back too would be one too many.
+    // Only if it is genuinely not running: the sibling's own Resume, or another decideWake call,
+    // may also have moved it on in the meantime, so this checks `asleep` too, not just active.
+    const landed = await prisma.project.findUnique({ where: { id: project.id }, select: { status: true } })
+    if (landed?.status !== 'active') {
+      await prisma.project.updateMany({ where: { id: sibling.id, status: 'asleep' }, data: { status: 'active' } })
+      await syncRoutes()
+    }
     return { ok: false }
   }
 }

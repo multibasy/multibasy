@@ -32,7 +32,11 @@ export function ProjectSleep({ projectId, initial }: { projectId: string; initia
   return (
     <section className="mt-6 rounded-xl border border-border bg-card px-5 py-4">
       <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Sleep when idle</h2>
-      <p className="mb-3 text-xs text-muted-foreground">A sleeping project uses no memory. The next request wakes it.</p>
+      <p className="mb-3 text-xs text-muted-foreground">
+        A sleeping project uses no memory. The next request wakes it. Choosing &quot;never&quot; also keeps it out of
+        automatic sleep for being unused for days - useful for a PocketBase hook with its own cron this panel cannot
+        see, the same way a schedule in Studio does for the other engine.
+      </p>
       <select
         aria-label="Sleep when idle"
         value={minutes}

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 
 import { recordAudit, requirePanelOwner } from '@/lib/access'
 import { MAX_FLOOR_GB, freeDiskGb, freeMemoryGb, readCapacityFloors, writeCapacityFloors } from '@/lib/server-capacity'
+import { applyMemoryFloorNow } from '@/lib/engines/pocketbase'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,5 +24,10 @@ export async function PUT(request: NextRequest) {
   }
   await writeCapacityFloors(next)
   await recordAudit({ action: 'panel.capacity_set', actorId: auth.session.user.id, actorEmail: auth.session.user.email, targetType: 'panel', metadata: next })
+  // The PocketBase controller bakes the memory floor in at creation (specs/018's full-server
+  // guard, no database access of its own); recreate it now so the new value takes effect
+  // immediately, not on its next image update. Best-effort: the setting is already saved either
+  // way, and the next normal recreation would pick it up regardless.
+  await applyMemoryFloorNow().catch((error) => console.error('[capacity] controller not recreated for new memory floor:', error))
   return NextResponse.json({ ok: true })
 }

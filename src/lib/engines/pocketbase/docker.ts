@@ -10,7 +10,7 @@ import { dockerClientEnv } from '@/lib/compose-env'
 import { runWithStdin } from '@/lib/exec-stdin'
 import { getProjectsBasePath } from '@/lib/paths'
 import { withProjectLock } from '@/lib/project-lock'
-import { readCapacityFloors } from '@/lib/server-capacity'
+import { POCKETBASE_CONTAINER_MEMORY_MB, readCapacityFloors } from '@/lib/server-capacity'
 import { must, run } from '@/lib/shell'
 import { containerName, contentTag, ENGINE_LABEL, INTERNAL_WAKE_PORT, networkName, type Platform, volumeName } from './names'
 
@@ -18,7 +18,7 @@ export const DEFAULT_VERSION: string = catalogue.default
 const CATALOGUE: Record<string, { sha256: string }> = catalogue.versions
 
 const HARDENED = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp', '--pids-limit', '128']
-export const LIMITS = ['--memory', '256m', '--memory-swap', '256m', '--cpus', '0.5']
+export const LIMITS = ['--memory', `${POCKETBASE_CONTAINER_MEMORY_MB}m`, '--memory-swap', `${POCKETBASE_CONTAINER_MEMORY_MB}m`, '--cpus', '0.5']
 
 /** A docker command that must work; the failure says what was being done. */
 const cli = (args: string[]) => must(`docker ${args[0]} ${args[1] ?? ''}`.trim(), 'docker', args)
@@ -47,20 +47,43 @@ export async function prepareStateDirs(): Promise<{ routes: string; status: stri
 export interface ProxyStatusEntry { running: boolean; lastActiveAt: string }
 
 /**
- * The proxy's own idle tracking (`report()` in proxy.mjs), on a filesystem already shared with
- * the panel — no network call needed to read it. Used only to rank which RESTING sibling has gone
- * longest without a request, when freeing a slot for a third wake (specs/018). Missing or
- * unreadable is not an error here: the caller falls back to an arbitrary pick among the same
- * candidates rather than refuse the wake over a file it can live without.
+ * A fresh, fully-trusted reading never looks old enough that report() (proxy.mjs) could have
+ * stopped writing without us noticing - several multiples of its own heartbeat (2 minutes as
+ * shipped), well past ordinary tick jitter.
  */
-export async function readProxyStatus(): Promise<Record<string, ProxyStatusEntry>> {
+const PROXY_STATUS_STALE_MS = 10 * 60 * 1000
+
+/**
+ * Like readProxyStatus, but tells "nothing to report" apart from "this cannot be trusted at all"
+ * - a missing or unreadable file, broken JSON, or one old enough that the proxy may no longer be
+ * writing it (specs/018: an unreadable or stale reading must never be treated the same as an
+ * empty one, or auto-sleep could put a busy project to sleep believing it saw a quiet one). Only
+ * auto-sleep uses this; readProxyStatus's own callers can live without the distinction.
+ */
+export async function readProxyStatusChecked(): Promise<{ entries: Record<string, ProxyStatusEntry>; generatedAt: Date } | null> {
   try {
     const { status } = await prepareStateDirs()
     const raw = await readFile(path.join(status, 'status.json'), 'utf8')
-    return JSON.parse(raw) as Record<string, ProxyStatusEntry>
+    const parsed = JSON.parse(raw) as { generatedAt?: string; projects?: Record<string, ProxyStatusEntry> }
+    if (!parsed.generatedAt || !parsed.projects) return null
+    const generatedAt = new Date(parsed.generatedAt)
+    if (Number.isNaN(generatedAt.getTime()) || Date.now() - generatedAt.getTime() > PROXY_STATUS_STALE_MS) return null
+    return { entries: parsed.projects, generatedAt }
   } catch {
-    return {}
+    return null
   }
+}
+
+/**
+ * The proxy's own idle tracking (`report()` in proxy.mjs), on a filesystem already shared with
+ * the panel — no network call needed to read it. Used only to rank which RESTING sibling has gone
+ * longest without a request, when freeing a slot for a third wake (specs/018). Missing, unreadable
+ * or stale is not an error here: the caller falls back to an arbitrary pick among the same
+ * candidates rather than refuse the wake over a file it can live without.
+ */
+export async function readProxyStatus(): Promise<Record<string, ProxyStatusEntry>> {
+  const checked = await readProxyStatusChecked()
+  return checked?.entries ?? {}
 }
 
 const exists = async (kind: 'image' | 'network' | 'volume' | 'container', name: string) =>
@@ -121,7 +144,7 @@ const currentImage = async (container: string) =>
  * host address, no socket). Both restart with the host and need nothing from the panel. A new
  * version of their code replaces them.
  */
-export function ensureRouter(platform: Platform, projectSlugs: string[]): Promise<void> {
+export function ensureRouter(platform: Platform, projectSlugs: string[], options: { forceController?: boolean } = {}): Promise<void> {
   return withProjectLock(`${platform.prefix}-router`, async () => {
     const image = await routerImage()
     const { routes, status } = await prepareStateDirs()
@@ -131,12 +154,12 @@ export function ensureRouter(platform: Platform, projectSlugs: string[]): Promis
     if (!(await exists('network', internal))) await cli(['network', 'create', '--internal', internal])
     await joinPanelToFront(front)
 
-    if ((await currentImage(controller)) !== image) {
+    if (options.forceController || (await currentImage(controller)) !== image) {
       // The full-server guard (specs/018): the controller has no database access, so the memory
       // floor it applies to a RESTING wake it starts entirely on its own can only reach it this
-      // way. Read fresh at every (re)creation, not cached: a floor the owner changes later takes
-      // effect on the controller's next image update or manual recreation, same as other settings
-      // baked in at container creation here.
+      // way. Read fresh at every (re)creation, not cached - and the memory floor's own settings
+      // route forces a recreation right after writing a new value (forceController), so a change
+      // takes effect immediately rather than waiting for the controller's next image update.
       const { memoryFloorGb } = await readCapacityFloors()
       await run('docker', ['rm', '-f', controller])
       await cli(['run', '-d', '--name', controller, '--restart', 'unless-stopped', '--network', internal,

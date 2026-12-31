@@ -5,7 +5,7 @@ import { prisma } from '@/lib/db'
 import { panelMailConfigured } from '@/lib/panel-mail'
 import { REGISTRATION_MODES, readRegistration, writeRegistration } from '@/lib/registration'
 import { configuredOAuthProviders } from '@/lib/oauth'
-import { readAccountLimits, writeAccountLimits } from '@/lib/account-capacity'
+import { readAccountLimits, readAutoSleepDays, writeAccountLimits, writeAutoSleepDays } from '@/lib/account-capacity'
 import { MAX_SIGNUP_LIMIT, readSignupLimits, signupStats, writeSignupLimits } from '@/lib/signup-limits'
 
 export const dynamic = 'force-dynamic'
@@ -26,6 +26,7 @@ export async function GET(request: NextRequest) {
     waiting,
     limits: await readSignupLimits(),
     account: await readAccountLimits(),
+    autoSleepDays: await readAutoSleepDays(),
     lastDay: await signupStats(),
   })
 }
@@ -55,15 +56,22 @@ export async function PUT(request: NextRequest) {
   if (limits && Object.values(limits).some((n) => !Number.isInteger(n) || n < 0 || n > MAX_SIGNUP_LIMIT)) {
     return NextResponse.json({ error: `Choose sign-up limits from 0 to ${MAX_SIGNUP_LIMIT}.` }, { status: 400 })
   }
+  // Left out, the auto-sleep window stays as it is; 0 is not a choice (no window means "never", a
+  // different setting - "sleep when idle" off, per project - not a zero-day one here).
+  const autoSleepDays = body.autoSleepDays === undefined ? undefined : Number(body.autoSleepDays)
+  if (autoSleepDays !== undefined && (!Number.isInteger(autoSleepDays) || autoSleepDays < 1 || autoSleepDays > 365)) {
+    return NextResponse.json({ error: 'Choose a number of days from 1 to 365 before an unused database sleeps.' }, { status: 400 })
+  }
   await writeRegistration({ mode, projectLimit })
   if (limits) await writeSignupLimits(limits)
   if (account) await writeAccountLimits(account)
+  if (autoSleepDays !== undefined) await writeAutoSleepDays(autoSleepDays)
   await recordAudit({
     action: 'panel.registration_set',
     actorId: auth.session.user.id,
     actorEmail: auth.session.user.email,
     targetType: 'panel',
-    metadata: { mode, ...limits, ...account },
+    metadata: { mode, ...limits, ...account, ...(autoSleepDays !== undefined ? { autoSleepDays } : {}) },
   })
   return NextResponse.json({ ok: true })
 }

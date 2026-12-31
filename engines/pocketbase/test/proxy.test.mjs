@@ -135,6 +135,19 @@ test('an open stream keeps it awake; closing it lets it sleep', async (t) => {
   await until(() => actions.includes('stopped'))
 })
 
+test('an open stream reports as current the whole time, not stuck at whenever it opened', async (t) => {
+  const { stream, statusFile } = await setup(t, { tickMs: 20 })
+  const open = await stream()
+  await sleep(100)
+  const whileOpen = JSON.parse(readFileSync(statusFile)).projects['p-pb'].lastActiveAt
+  assert.ok(Date.now() - Date.parse(whileOpen) < 100, 'should read as current while the stream is still open')
+  const beforeClose = Date.now()
+  open.destroy()
+  await sleep(100)
+  const afterClose = JSON.parse(readFileSync(statusFile)).projects['p-pb'].lastActiveAt
+  assert.ok(Date.parse(afterClose) <= beforeClose + 20, 'should stop advancing once the stream is closed')
+})
+
 test('idle 0 means never sleep, and it is brought up without a request', async (t) => {
   const { actions } = await setup(t, { route: { idleMinutes: 0 } })
   await until(() => actions.includes('start'))
@@ -176,7 +189,16 @@ test('a broken routes file keeps the last good one, and status is written', asyn
   writeFileSync(routesFile, '{ half')
   await sleep(60)
   assert.equal((await request())[0], 200)
-  assert.equal(JSON.parse(readFileSync(statusFile))['p-pb'].running, true)
+  const written = JSON.parse(readFileSync(statusFile))
+  assert.equal(written.projects['p-pb'].running, true)
+  assert.ok(!Number.isNaN(Date.parse(written.generatedAt)))
+})
+
+test('status.json is re-stamped on a heartbeat even with nothing new to report', async (t) => {
+  const { statusFile } = await setup(t, { tickMs: 20, statusHeartbeatMs: 50 })
+  await until(() => { try { return Boolean(JSON.parse(readFileSync(statusFile)).generatedAt) } catch { return false } })
+  const first = JSON.parse(readFileSync(statusFile)).generatedAt
+  await until(() => JSON.parse(readFileSync(statusFile)).generatedAt !== first, 2000)
 })
 
 test('a pause holds from the moment it is written, without waiting for the next tick', async (t) => {

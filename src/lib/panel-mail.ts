@@ -163,6 +163,43 @@ export async function sendWaitingAccountsMail(input: {
   })
 }
 
+export async function sendAutoSleepMail(input: {
+  to: string
+  projectName: string
+  /** What "put to sleep" actually means for this engine - the two are not the same (specs/018). */
+  engine: 'pocketbase' | 'supabase'
+  idleDays: number
+  projectUrl: string
+  env?: Record<string, string | undefined>
+}): Promise<SentMail> {
+  const subject = `${input.projectName} went to sleep for being unused`
+  // PocketBase wakes itself the moment a request reaches it (wake-on-request); Supabase has no
+  // such path and stays down until a person opens it and resumes it by hand - promising the
+  // PocketBase wording to a Supabase owner would be a mail that is simply untrue for them.
+  const woken = input.engine === 'pocketbase'
+    ? "It has been put to sleep: its containers are stopped, its data is kept, and it wakes again the moment it's needed."
+    : 'It has been put to sleep: its containers are stopped, its data is kept. Unlike a PocketBase database, it will not wake on its own - open it and resume it when you need it again.'
+  const text = [
+    `Nobody has used ${input.projectName} for ${input.idleDays} days - no request to it, and nobody working on it in the panel or Studio.`,
+    '',
+    woken,
+    '',
+    `See it: ${input.projectUrl}`,
+  ].join('\n')
+  return sendPanelMail({
+    to: input.to,
+    subject,
+    text,
+    html: wrap(`
+      <p>Nobody has used <strong>${escapeHtml(input.projectName)}</strong> for ${input.idleDays} days - no request to
+      it, and nobody working on it in the panel or Studio.</p>
+      <p>${escapeHtml(woken)}</p>
+      <p><a href="${escapeHtml(input.projectUrl)}">See it</a></p>
+    `),
+    env: input.env,
+  })
+}
+
 export async function sendPasswordResetMail(input: {
   to: string
   resetUrl: string

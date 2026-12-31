@@ -57,6 +57,24 @@ export async function writeAccountLimits(next: AccountLimits): Promise<void> {
   }
 }
 
+export const DEFAULT_AUTO_SLEEP_DAYS = 2
+const AUTO_SLEEP_DAYS_KEY = 'accountAutoSleepDays'
+
+/** Owner setting (specs/018): days a self-registered account's database may go unused before auto-sleep.ts puts it down. */
+export async function readAutoSleepDays(): Promise<number> {
+  const row = await prisma.panelSettings.findUnique({ where: { key: AUTO_SLEEP_DAYS_KEY } })
+  const n = Number(row?.value)
+  return row?.value !== undefined && Number.isInteger(n) && n > 0 ? n : DEFAULT_AUTO_SLEEP_DAYS
+}
+
+export async function writeAutoSleepDays(days: number): Promise<void> {
+  await prisma.panelSettings.upsert({
+    where: { key: AUTO_SLEEP_DAYS_KEY },
+    create: { key: AUTO_SLEEP_DAYS_KEY, value: String(days) },
+    update: { value: String(days) },
+  })
+}
+
 export type SlotRefusal = { ok: false; error: string; status: 403 }
 export type SlotResult<T> = { ok: true; result: T } | SlotRefusal
 

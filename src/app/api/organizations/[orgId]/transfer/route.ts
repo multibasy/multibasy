@@ -93,17 +93,33 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     // no room to keep it active. PocketBase can be woken by request later, so it is put straight
     // to `asleep`; Supabase has no such path, so its own stop (below) is what decides its status,
     // landing it on the `paused` it would get from being paused by hand.
+    // Each project is handled on its own: one that fails to move must not stop the rest from
+    // moving too, or leave the caller guessing which ones did - the organization itself has
+    // already moved above regardless, so this loop finishing is never what the transfer's success
+    // turns on.
     const sleptProjects: typeof ownedProjects = []
+    const failedProjects: typeof ownedProjects = []
     for (const project of ownedProjects) {
-      const sleepable = can(project, 'sleep')
-      const { wentDormant } = await transferProjectOwner(project.id, target!.userId, sleepable ? 'asleep' : null)
-      if (!wentDormant) continue
-      sleptProjects.push(project)
       try {
-        if (sleepable) await pbDocker.stopContainer(project.slug)
-        else await engineOf(project).stop({ ...project, ownerId: target!.userId })
+        const sleepable = can(project, 'sleep')
+        const { wentDormant } = await transferProjectOwner(project.id, target!.userId, sleepable ? 'asleep' : null)
+        if (!wentDormant) continue
+        sleptProjects.push(project)
+        try {
+          // A container briefly unreachable must not be the reason the transfer itself fails - one
+          // attempt, best-effort, and move on either way. If this fails for PocketBase, the new
+          // owner has one active project too many (specs/018) until auto-sleep's own repair pass
+          // finds the row asleep with its container still genuinely running and puts it back to
+          // active - simply counted, nothing stopped a second time, no mail, no audit note of its
+          // own. Acceptable for a rare Docker error; never retried here.
+          if (sleepable) await pbDocker.stopContainer(project.slug)
+          else await engineOf(project).stop({ ...project, ownerId: target!.userId })
+        } catch (error) {
+          console.error('Failed to stop a transferred project that had to go dormant:', project.slug, error)
+        }
       } catch (error) {
-        console.error('Failed to stop a transferred project that had to go dormant:', project.slug, error)
+        console.error('Failed to move a project to its new owner during an ownership transfer:', project.slug, error)
+        failedProjects.push(project)
       }
     }
     if (ownedProjects.some((project) => project.engine === 'pocketbase')) await syncRoutes()
@@ -121,6 +137,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         to: target!.userId,
         formerOwnerRole: FORMER_OWNER_ROLE,
         ...(sleptProjects.length ? { sleptProjects: sleptProjects.map((project) => project.name) } : {}),
+        ...(failedProjects.length ? { failedProjects: failedProjects.map((project) => project.name) } : {}),
       },
     })
 
@@ -128,6 +145,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       success: true,
       ownerId: target!.userId,
       sleptProjects: sleptProjects.map((project) => project.name),
+      failedProjects: failedProjects.map((project) => project.name),
     })
   } catch (error) {
     console.error('Transfer ownership error:', error)

@@ -24,6 +24,7 @@ const LIMIT_FIELDS: Array<{ id: keyof Limits; label: string }> = [
 interface Data {
   mode: Mode
   account: { activeLimit: number; totalLimit: number }
+  autoSleepDays: number
   providers: string[]
   emailSignup: boolean
   limits: Limits
@@ -45,6 +46,7 @@ export function RegistrationSettings() {
   const [data, setData] = useState<Data | null>(null)
   const [mode, setMode] = useState<Mode>('invited')
   const [account, setAccount] = useState({ activeLimit: 0, totalLimit: 0 })
+  const [autoSleepDays, setAutoSleepDays] = useState(2)
   const [message, setMessage] = useState('')
   const [limits, setLimits] = useState<Limits>({ perAddress: 0, perNetwork: 0, perDay: 0 })
 
@@ -55,6 +57,7 @@ export function RegistrationSettings() {
     setData(next)
     setMode(next.mode)
     setAccount(next.account)
+    setAutoSleepDays(next.autoSleepDays)
     setLimits(next.limits)
   }, [])
 
@@ -103,6 +106,25 @@ export function RegistrationSettings() {
           ))}
         </div>
         <p className="mt-2 text-xs text-muted-foreground">Invited accounts and yours have no limit.</p>
+        <label className="mt-3 flex items-center justify-between gap-2 text-sm text-foreground sm:justify-start">
+          Asleep after unused for
+          <input
+            type="number"
+            min={1}
+            max={365}
+            value={autoSleepDays}
+            onChange={(e) => setAutoSleepDays(Number(e.target.value))}
+            className="w-24 rounded-md border border-input bg-background px-2 py-1"
+          />
+          days
+        </label>
+        <p className="mt-2 text-xs text-muted-foreground">
+          For now this only ever puts a PocketBase database to sleep - Supabase databases are not affected yet. A
+          database with no outside request and nobody working on it in the panel or Studio for this long gives its
+          slot back; the next request wakes it. A project with its own cron jobs or schedule is never put to sleep
+          this way. Turning off &quot;Sleep when idle&quot; on a project also keeps it out of this - including a
+          PocketBase hook with its own cron this panel cannot see.
+        </p>
       </fieldset>
       {mode !== 'invited' && (
         <fieldset className="mt-4">
@@ -134,7 +156,7 @@ export function RegistrationSettings() {
       )}
       <div className="mt-4 flex items-center gap-3">
         <button
-          onClick={() => void send('/api/admin/registration', 'PUT', { mode, account, limits }, 'Saved.')}
+          onClick={() => void send('/api/admin/registration', 'PUT', { mode, account, autoSleepDays, limits }, 'Saved.')}
           className="rounded-md bg-brand px-3 py-1.5 text-sm font-medium text-brand-foreground"
         >
           Save

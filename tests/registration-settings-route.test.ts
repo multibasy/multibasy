@@ -7,6 +7,8 @@ vi.mock('@/lib/db', () => ({
     panelSettings: {
       findMany: vi.fn(async ({ where }: { where: { key: string | { in: string[] } } }) =>
         [...store].filter(([key]) => (typeof where.key === 'string' ? key === where.key : where.key.in.includes(key))).map(([key, value]) => ({ key, value }))),
+      findUnique: vi.fn(async ({ where }: { where: { key: string } }) =>
+        store.has(where.key) ? { key: where.key, value: store.get(where.key) } : null),
       upsert: vi.fn(async ({ where, create }: { where: { key: string }; create: { value: string } }) => store.set(where.key, create.value)),
     },
     user: { findMany: vi.fn(async () => []) },
@@ -44,6 +46,29 @@ describe('the limits of a self-registered account in the settings', () => {
     ['not a number', { activeLimit: 'two', totalLimit: 4 }],
   ])('refuses %s and changes nothing', async (_name, account) => {
     expect((await PUT(request({ mode: 'open', account }))).status).toBe(400)
+    expect(store.size).toBe(0)
+  })
+})
+
+describe('the auto-sleep window in the settings (specs/018)', () => {
+  it('shows the default when nothing is stored', async () => {
+    expect((await (await GET(request())).json()).autoSleepDays).toBe(2)
+  })
+
+  it('changes it, and leaves it alone when left out', async () => {
+    expect((await PUT(request({ mode: 'open', autoSleepDays: 5 }))).status).toBe(200)
+    expect(store.get('accountAutoSleepDays')).toBe('5')
+    await PUT(request({ mode: 'invited' }))
+    expect(store.get('accountAutoSleepDays')).toBe('5')
+  })
+
+  it.each([
+    ['zero - "never" is a different setting, per project', 0],
+    ['a negative one', -1],
+    ['not a number', 'five'],
+    ['over a year', 400],
+  ])('refuses %s and changes nothing', async (_name, autoSleepDays) => {
+    expect((await PUT(request({ mode: 'open', autoSleepDays }))).status).toBe(400)
     expect(store.size).toBe(0)
   })
 })
