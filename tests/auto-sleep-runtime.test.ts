@@ -41,7 +41,7 @@ const pooler = vi.hoisted(() => ({
   // Default: the pooler is on, and its catalog is recognized, for every test that doesn't say
   // otherwise - matches how "poolerOn"/"poolerRecognized" below are computed once per pass.
   poolerEnabled: vi.fn(async () => true),
-  readSupavisorGlobalMetrics: vi.fn(async () => '# TYPE supavisor_client_queries_count counter\n'),
+  readSupavisorGlobalMetrics: vi.fn(async () => '# TYPE supavisor_tenants_active gauge\n'),
 }))
 vi.mock('@/lib/pooler', () => pooler)
 // Default: no networks found for any slug, so checkForeignContainers reads as "nothing to report"

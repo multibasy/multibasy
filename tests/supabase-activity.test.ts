@@ -246,13 +246,17 @@ describe('diffSupavisorActivity', () => {
 })
 
 describe('supavisorMetricsRecognized', () => {
-  it('true once the queries-count metric is declared, even with zero tenants so far - confirmed in the VM at pooler start', () => {
-    expect(supavisorMetricsRecognized('# HELP supavisor_client_queries_count The total number of queries received by clients.\n# TYPE supavisor_client_queries_count counter\n# EOF\n')).toBe(true)
+  it('true once supavisor_tenants_active is declared, even right after a restart with zero tenants ever connected - confirmed in the VM', () => {
+    expect(supavisorMetricsRecognized('# HELP supavisor_tenants_active The number of active tenants.\n# TYPE supavisor_tenants_active gauge\n# EOF\n')).toBe(true)
   })
 
   it('false when the pooler answers with something that does not declare it at all', () => {
     expect(supavisorMetricsRecognized('# EOF\n')).toBe(false)
     expect(supavisorMetricsRecognized('')).toBe(false)
+  })
+
+  it('a freshly restarted pooler\'s real cold dump - no per-tenant metrics declared yet, but still recognized', () => {
+    expect(supavisorMetricsRecognized('# TYPE supavisor_prom_ex_beam_stats_process_count gauge\n# TYPE supavisor_tenants_active gauge\nsupavisor_tenants_active 0\n# EOF\n')).toBe(true)
   })
 })
 

@@ -212,15 +212,16 @@ export function findTenantMetric(stats: Map<string, number>, metricName: string,
  * The per-tenant metrics endpoint gives no way to tell "this tenant has no data" apart from "the
  * pooler was replaced by something unrecognisable" - confirmed in the VM, it answers `# EOF` with
  * 200 for a made-up slug exactly as it does for a real, never-used one. The global `/metrics`
- * endpoint does carry a reliable signal: `# TYPE supavisor_client_queries_count` is present there
- * the moment the pooler starts, before any tenant anywhere has run a query (unlike
- * `supavisor_connections_active`'s own declaration, which the VM showed appears only once some
- * tenant has actually connected) - so its presence is what tells a renamed or replaced metrics
- * format apart from a quiet pooler, and its absence is reason enough on its own to call the whole
- * reading unknown.
+ * endpoint does carry a usable signal, but not the one this first assumed: `supavisor_client_
+ * queries_count` itself is declared lazily, missing from a cold dump until some tenant anywhere
+ * has run one query since the pooler's last restart (confirmed in the VM - a fresh restart gave a
+ * 408-line dump with none of the three per-tenant metrics this reads, yet nothing was actually
+ * wrong). `supavisor_tenants_active` is declared from the start, with zero tenants ever having
+ * connected - that is the one this checks for, the pooler's own enduring presence rather than any
+ * one metric this code happens to read.
  */
 export function supavisorMetricsRecognized(globalMetricsText: string): boolean {
-  return globalMetricsText.includes('# TYPE supavisor_client_queries_count')
+  return globalMetricsText.includes('# TYPE supavisor_tenants_active')
 }
 
 export interface SupavisorReading {
