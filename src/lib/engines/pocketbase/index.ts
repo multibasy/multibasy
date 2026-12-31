@@ -94,6 +94,12 @@ export async function reconcile(): Promise<void> {
   if (slugs.length) await docker.ensureRouter(platform(), slugs)
 }
 
+/** The memory floor the owner just saved: recreate the controller now, not on its next image update. */
+export async function applyMemoryFloorNow(): Promise<void> {
+  const slugs = (await rows()).map((row) => row.slug)
+  if (slugs.length) await docker.ensureRouter(platform(), slugs, { forceController: true })
+}
+
 /** Close the project, run the work on its still files, then put it back as it was. */
 async function whileClosed<T>(project: EngineProject, work: () => Promise<T>): Promise<T> {
   const wasRunning = Boolean((await docker.containerState(project.slug))?.running)

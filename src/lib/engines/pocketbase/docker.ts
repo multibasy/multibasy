@@ -121,7 +121,7 @@ const currentImage = async (container: string) =>
  * host address, no socket). Both restart with the host and need nothing from the panel. A new
  * version of their code replaces them.
  */
-export function ensureRouter(platform: Platform, projectSlugs: string[]): Promise<void> {
+export function ensureRouter(platform: Platform, projectSlugs: string[], options: { forceController?: boolean } = {}): Promise<void> {
   return withProjectLock(`${platform.prefix}-router`, async () => {
     const image = await routerImage()
     const { routes, status } = await prepareStateDirs()
@@ -131,12 +131,12 @@ export function ensureRouter(platform: Platform, projectSlugs: string[]): Promis
     if (!(await exists('network', internal))) await cli(['network', 'create', '--internal', internal])
     await joinPanelToFront(front)
 
-    if ((await currentImage(controller)) !== image) {
+    if (options.forceController || (await currentImage(controller)) !== image) {
       // The full-server guard (specs/018): the controller has no database access, so the memory
       // floor it applies to a RESTING wake it starts entirely on its own can only reach it this
-      // way. Read fresh at every (re)creation, not cached: a floor the owner changes later takes
-      // effect on the controller's next image update or manual recreation, same as other settings
-      // baked in at container creation here.
+      // way. Read fresh at every (re)creation, not cached - and the memory floor's own settings
+      // route forces a recreation right after writing a new value (forceController), so a change
+      // takes effect immediately rather than waiting for the controller's next image update.
       const { memoryFloorGb } = await readCapacityFloors()
       await run('docker', ['rm', '-f', controller])
       await cli(['run', '-d', '--name', controller, '--restart', 'unless-stopped', '--network', internal,
