@@ -44,9 +44,17 @@ const pooler = vi.hoisted(() => ({
   readSupavisorGlobalMetrics: vi.fn(async () => '# TYPE supavisor_tenants_active gauge\nsupavisor_prom_ex_application_uptime_milliseconds_count{az="nil"} 999999000\n'),
 }))
 vi.mock('@/lib/pooler', () => pooler)
-// Default: no networks found for any slug, so checkForeignContainers reads as "nothing to report"
-// (used: false, unknown: false) for every test that does not care about this signal.
-const shell = vi.hoisted(() => ({ run: vi.fn(async (_cmd: string, _args: string[]) => ({ code: 0, stdout: '', stderr: '' })) }))
+// Default: 'p2-slug' (every Supabase candidate below but the foreign-container tests, which set
+// their own) has one network and nothing on it, so checkForeignContainers reads as "nothing to
+// report" (used: false, unknown: false) for every test that does not care about this signal - a
+// slug absent from the map entirely is unknown instead (see checkForeignContainers's own doc).
+const shell = vi.hoisted(() => ({
+  run: vi.fn(async (_cmd: string, args: string[]) => {
+    if (args[0] === 'network') return { code: 0, stdout: 'p2-slug_default|com.docker.compose.project=p2-slug\n', stderr: '' }
+    if (args[0] === 'ps') return { code: 0, stdout: '', stderr: '' }
+    return { code: 0, stdout: '', stderr: '' }
+  }),
+}))
 vi.mock('@/lib/shell', () => shell)
 const fsp = vi.hoisted(() => ({ readFile: vi.fn() }))
 vi.mock('node:fs/promises', () => ({ default: fsp, ...fsp }))
@@ -363,6 +371,59 @@ describe('runOnce: deciding whom to sleep', () => {
     const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
     expect(call[0].data.lastActiveAt).toBeUndefined()
     expect(call[0].data.lastActivityUnknownReason).toMatch(/foreign container.*could not be checked/)
+  })
+
+  it('an active Supabase project missing from the network list entirely is unknown, not "nothing foreign" - a real project always has at least its own default network', async () => {
+    gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
+    shell.run.mockImplementation(async (_cmd: string, args: string[]) => {
+      // The network list succeeds, but has no entry at all for p2-slug - unlike a failed call
+      // (code !== 0, covered above), which is a different, already-unknown case.
+      if (args[0] === 'network') return { code: 0, stdout: 'some-other-slug_default|com.docker.compose.project=some-other-slug\n', stderr: '' }
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+    expect(call[0].data.lastActiveAt).toBeUndefined()
+    expect(call[0].data.lastActivityUnknownReason).toMatch(/foreign container.*could not be checked/)
+  })
+
+  it('a label whose own value contains a literal "|" (a Traefik rule such as Host(`a`) || Host(`b`)) is still parsed correctly, not corrupted by splitting on every pipe', async () => {
+    gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
+    shell.run.mockImplementation(async (_cmd: string, args: string[]) => {
+      if (args[0] === 'network') return { code: 0, stdout: 'p2-slug_default|com.docker.compose.project=p2-slug\n', stderr: '' }
+      if (args[0] === 'ps') return { code: 0, stdout: 'webboxes-relay|p2-slug_default\n', stderr: '' }
+      if (args[0] === 'inspect') {
+        // A genuinely foreign container (no compose/smbt label) whose OWN labels still carry a
+        // pipe-bearing value - the line as a whole has more than one "|" in it.
+        const labels = { 'traefik.http.routers.app.rule': 'Host(`a`) || Host(`b`)' }
+        return { code: 0, stdout: `/webboxes-relay|${JSON.stringify(labels)}`, stderr: '' }
+      }
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    await run([candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])
+    const call = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+    expect(call[0].data.lastActiveAt).toEqual(now) // correctly read as foreign, not corrupted into "not there" or a crash
+    expect(call[0].data.lastActivityUnknownReason).toBeNull()
+  })
+
+  it('a docker inspect line that fails to parse does not crash the pass - every candidate, PocketBase included, is still decided', async () => {
+    gateway.gatewayAdminRequest.mockRejectedValue(new Error('admin socket unreachable'))
+    docker.readProxyStatusChecked.mockResolvedValue({
+      entries: { 'p1-slug-pb': { running: false, lastActiveAt: new Date(now.getTime() - 3 * DAY).toISOString() } },
+      generatedAt: now,
+    })
+    shell.run.mockImplementation(async (_cmd: string, args: string[]) => {
+      if (args[0] === 'network') return { code: 0, stdout: 'p2-slug_default|com.docker.compose.project=p2-slug\n', stderr: '' }
+      if (args[0] === 'ps') return { code: 0, stdout: 'mystery|p2-slug_default\n', stderr: '' }
+      if (args[0] === 'inspect') return { code: 0, stdout: '/mystery|{not valid json at all', stderr: '' } // malformed on purpose
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    await expect(run([candidate(), candidate({ id: 'p2', slug: 'p2-slug', engine: 'supabase', lastActiveAt: new Date(now.getTime() - 100 * DAY) })])).resolves.toBeUndefined()
+    // The PocketBase candidate in the same pass was still decided - a Supabase-only parsing hazard
+    // never stops the rest of the pass, same tolerance as every other per-candidate failure here.
+    expect(action.putProjectToSleep).toHaveBeenCalledWith('p1', expect.any(Function))
+    const sbCall = db.project.update.mock.calls.find(([arg]) => arg.where.id === 'p2')!
+    expect(sbCall[0].data.lastActivityUnknownReason).toMatch(/foreign container.*could not be checked/)
   })
 
   it('one Supabase project\'s own sync failing does not break the pass for the rest, or auto-sleep itself', async () => {

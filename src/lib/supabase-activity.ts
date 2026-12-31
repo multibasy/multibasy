@@ -44,15 +44,15 @@ export function parseEnvoyStats(text: string): Map<string, number> {
 }
 
 /**
- * Anchored to the full stat name, not a bare slug fragment - a tenant whose slug is a substring of
- * a sibling's cluster name must never have its traffic attributed there (specs/018). Passed as
- * Envoy admin's own `filter` query parameter (a regex Envoy itself evaluates); `slug` is never
- * interpolated raw elsewhere, and project slugs are restricted to `[a-z0-9-]+` (no regex
- * metacharacters) by the same validation `addToPooler` already relies on.
+ * One fixed pattern for every project at once, not one project's slug baked in at a time - a
+ * filter built by joining a per-slug alternation for every candidate grows with the number of
+ * projects and would eventually be refused by the admin API (specs/018); matching the slug
+ * generically and picking a project's own entries out of the shared dump afterward
+ * (readGatewayReading) has no such limit. Anchored to the full stat name either way, not a bare
+ * slug fragment, so a tenant whose slug is a substring of a sibling's cluster name never has its
+ * traffic attributed there.
  */
-export function gatewayStatsFilter(slug: string): string {
-  return `^cluster\\.${slug}-(${GATEWAY_COUNTED_SERVICES.join('|')})\\.(upstream_rq_total|upstream_rq_active|upstream_cx_active)$`
-}
+export const GATEWAY_CLUSTERS_FILTER = `^cluster\\.[a-z0-9-]+-(${GATEWAY_COUNTED_SERVICES.join('|')})\\.(upstream_rq_total|upstream_rq_active|upstream_cx_active)$`
 
 export const SERVER_UPTIME_FILTER = '^server\\.uptime$'
 
@@ -70,7 +70,7 @@ export interface GatewayServiceReading {
 
 export type GatewayReading = Partial<Record<GatewayCountedService, GatewayServiceReading>>
 
-/** Pull one project's own numbers out of a stats dump already fetched with `gatewayStatsFilter`. */
+/** Pull one project's own numbers out of a stats dump already fetched with GATEWAY_CLUSTERS_FILTER. */
 export function readGatewayReading(stats: Map<string, number>, slug: string): GatewayReading {
   const reading: GatewayReading = {}
   for (const service of GATEWAY_COUNTED_SERVICES) {
@@ -90,6 +90,9 @@ export function readServerUptimeSeconds(stats: Map<string, number>): number | nu
 
 export interface StoredGatewayCounters {
   requestTotal: Partial<Record<GatewayCountedService, number>>
+  /** ISO timestamp of the last pass that got a trustworthy reading - the real clock the restart
+   * check below runs on, not the configured interval (see diffGatewayActivity's own doc). */
+  lastReadAt: string
 }
 
 /**
@@ -123,16 +126,25 @@ export interface ActivityVerdict<Counters> {
   nextCounters: Counters
 }
 
+/** A small buffer on the restart check below, for ordinary timing jitter between reading the
+ * gateway's own uptime and taking `now` - not a safety margin against anything real. */
+const GATEWAY_RESTART_MARGIN_SECONDS = 60
+
 /**
- * `pollIntervalSeconds` is this pass's own interval, not a fixed constant - whatever gap actually
- * elapsed since the last read, so a slow or delayed pass is judged against reality, not a guess.
+ * `pollIntervalSeconds` is only this pass's fallback for a project's very first reading, when
+ * there is no `previous.lastReadAt` yet to measure a real gap from - every later pass is judged
+ * against the real time since this project was last read, not the configured interval, so a slow,
+ * delayed or missed pass is judged against reality (a restart that happened sometime in a longer
+ * real gap must not read as "no restart" just because the gap happened to be longer than the
+ * setting).
  */
 export function diffGatewayActivity(
   previous: StoredGatewayCounters | null,
   reading: GatewayReading,
   enabledServices: ReadonlySet<GatewayCountedService>,
   uptimeSeconds: number | null,
-  pollIntervalSeconds: number
+  pollIntervalSeconds: number,
+  now: Date
 ): ActivityVerdict<StoredGatewayCounters> {
   const nextRequestTotal: Partial<Record<GatewayCountedService, number>> = {}
   let missing = false
@@ -158,11 +170,17 @@ export function diffGatewayActivity(
     if ((entry.requestsActive ?? 0) > 0) openNow = true
   }
 
-  const nextCounters: StoredGatewayCounters = { requestTotal: nextRequestTotal }
+  // Whatever this pass actually read is good data regardless of the verdict below - stored with a
+  // fresh lastReadAt either way, so a project is never stuck comparing against one old baseline
+  // forever just because one pass in between came back unknown.
+  const nextCounters: StoredGatewayCounters = { requestTotal: nextRequestTotal, lastReadAt: now.toISOString() }
 
   if (uptimeSeconds === null) return { used: false, unknown: true, reason: 'the gateway\'s admin API could not be read', nextCounters }
   if (missing) return { used: false, unknown: true, reason: 'a counter was missing from the gateway\'s own stats', nextCounters }
-  if (uptimeSeconds < pollIntervalSeconds) return { used: false, unknown: true, reason: 'the gateway restarted since the last pass', nextCounters }
+  const realElapsedSeconds = previous !== null ? (now.getTime() - new Date(previous.lastReadAt).getTime()) / 1000 : pollIntervalSeconds
+  if (uptimeSeconds + GATEWAY_RESTART_MARGIN_SECONDS < realElapsedSeconds) {
+    return { used: false, unknown: true, reason: 'the gateway restarted since the last pass', nextCounters }
+  }
   if (firstReading) return { used: false, unknown: true, reason: 'first reading: nothing yet to compare against', nextCounters }
   return { used: changed || openNow, unknown: false, reason: null, nextCounters }
 }
@@ -199,26 +217,29 @@ export function parsePrometheusMetrics(text: string): Map<string, number> {
  *   - `supavisor_pool_connections_idle` / `_checked_out`: the tenant's own server-side pool, not
  *     client connections - what an idle pool looks like is a VM question, not assumed here.
  * Tag matching is substring, not exact-parse of the label set, so label order or an extra tag
- * Supavisor adds does not break it.
+ * Supavisor adds does not break it. Summed over every matching line, not just the first one found:
+ * a real dump carries one line per label combination (mode, user, database), so one tenant with
+ * two users, or both transaction and session mode, already has more than one line for the same
+ * metric - reading only the first would silently miss the rest, and which line comes first is not
+ * something to rely on.
  */
 export function findTenantMetric(stats: Map<string, number>, metricName: string, externalId: string): number | null {
+  let found = false
+  let sum = 0
   for (const [key, value] of stats) {
-    if (key.startsWith(`${metricName}{`) && key.includes(`tenant="${externalId}"`)) return value
+    if (key.startsWith(`${metricName}{`) && key.includes(`tenant="${externalId}"`)) {
+      found = true
+      sum += value
+    }
   }
-  return null
+  return found ? sum : null
 }
 
 /**
- * The per-tenant metrics endpoint gives no way to tell "this tenant has no data" apart from "the
- * pooler was replaced by something unrecognisable" - confirmed in the VM, it answers `# EOF` with
- * 200 for a made-up slug exactly as it does for a real, never-used one. The global `/metrics`
- * endpoint does carry a usable signal, but not the one this first assumed: `supavisor_client_
- * queries_count` itself is declared lazily, missing from a cold dump until some tenant anywhere
- * has run one query since the pooler's last restart (confirmed in the VM - a fresh restart gave a
- * 408-line dump with none of the three per-tenant metrics this reads, yet nothing was actually
- * wrong). `supavisor_tenants_active` is declared from the start, with zero tenants ever having
- * connected - that is the one this checks for, the pooler's own enduring presence rather than any
- * one metric this code happens to read.
+ * The pooler's own enduring presence, not any one metric this code happens to read:
+ * `supavisor_tenants_active` is declared from the pooler's own start even with zero tenants ever
+ * connected, unlike the per-tenant counters this reads elsewhere (see the spec for how that was
+ * confirmed in the VM - a cold dump carries none of them yet nothing is wrong).
  */
 export function supavisorMetricsRecognized(globalMetricsText: string): boolean {
   return globalMetricsText.includes('# TYPE supavisor_tenants_active')
@@ -258,37 +279,19 @@ export interface StoredSupavisorCounters {
 }
 
 /**
- * Supavisor's own source (v2.9.12): `lib/supavisor/metrics_cleaner.ex` runs a mark-and-sweep every
- * `@interval :timer.minutes(30)`, sweeping on tick N what was marked on tick N-1. `mark/3` marks a
- * tenant the moment `tenant_down?/1` (a plain ETS/Registry lookup, no debounce of its own) is true -
- * so a tenant whose pool happens to terminate *just before* a mark tick is marked immediately and
- * swept one tick later: the real minimum time its line can survive in the Peep store (what the
- * *global* `/metrics` reads) is one full interval, about 30 minutes, not two as first assumed - 60
- * minutes is the *best* case (pool terminates just after a tick), not a safe number to plan around.
- * (The *per-tenant* `/metrics/<slug>` endpoint is a different, much shorter-lived path -
- * `lib/supavisor/tenants_metrics.ex` polls every 10 seconds and deletes a tenant's Cachex cache entry
- * as soon as its pool disappears - which is why this code does not read that endpoint at all; see
- * diffSupavisorActivity below.) Since the real minimum (30 min) equals this feature's old default
- * interval, a pass landing even a few seconds late could already miss a used-then-swept tenant purely
- * by the phase of the sweep - not a safe margin. 25 minutes is used below as the safe threshold: 5
- * minutes under the real minimum, so nothing that was genuinely swept could have gone undetected
- * within it (see the comment on SUPAVISOR_SAFE_ELAPSED_SECONDS's own test for why).
+ * Supavisor's own mark-and-sweep can drop a quiet tenant's line from the global dump in as little
+ * as ~30 minutes in the worst case (metrics_cleaner.ex, confirmed against the running source and
+ * the real timing in the VM - see the spec for the full derivation). 25 minutes below is 5 minutes
+ * under that real minimum, measured from `previous.lastReadAt` (the real clock), never the
+ * configured interval - a missed or slow pass makes the real gap longer than the setting says.
  */
 const SUPAVISOR_SAFE_ELAPSED_SECONDS = 25 * 60
 
 /**
- * `reachable`: the pooler's *global* `/metrics` call itself succeeded this pass (even a healthy
- * pooler answers with nothing for a quiet tenant - this is purely "did the request itself work").
- * `recognized`: supavisorMetricsRecognized() on that same global read - a renamed or replaced
- * metrics format must not be silently misread as "tenant quiet," so it is its own unknown reason,
- * checked before `reading.queries` is trusted. `uptimeSeconds`/`pollIntervalSeconds`:
- * readSupavisorUptimeSeconds() on that same global read, and the padded restart-detection window
- * (see runOnce's own windowMinutes) - the real restart signal (see that function's own doc for why
- * a tenant's line disappearing is not one). `now`: used only against `previous.lastReadAt`, never
- * against a configured interval - see SUPAVISOR_SAFE_ELAPSED_SECONDS's own doc for why the setting
- * is the wrong thing to check against (a missed pass, a panel that was down, or a slow pass all make
- * the *real* gap longer than the setting says, and that real gap is what can let a tenant's line be
- * swept without this code ever seeing it).
+ * `reachable`/`recognized`: whether the pooler's own global `/metrics` call worked this pass, and
+ * whether supavisorMetricsRecognized() still recognizes its shape - either failing is its own
+ * unknown reason, checked before `reading.queries` is trusted. `now` is compared only against
+ * `previous.lastReadAt`, never a configured interval (see SUPAVISOR_SAFE_ELAPSED_SECONDS).
  */
 export function diffSupavisorActivity(
   previous: StoredSupavisorCounters | null,
@@ -305,8 +308,26 @@ export function diffSupavisorActivity(
   if (!recognized) {
     return { used: false, unknown: true, reason: 'Supavisor\'s own metrics no longer look like what this reads', nextCounters: previous }
   }
-  if (uptimeSeconds !== null && uptimeSeconds < pollIntervalSeconds) {
-    return { used: false, unknown: true, reason: 'the pooler restarted since the last pass', nextCounters: previous }
+  if (uptimeSeconds === null) {
+    // Not "no restart" - a reading this pass cannot vouch for one way or the other must not be
+    // treated as if it had: the gateway's own equivalent check already treats a missing uptime as
+    // unknown, and so should this one.
+    return { used: false, unknown: true, reason: 'the pooler\'s own uptime could not be read', nextCounters: previous }
+  }
+
+  // Whatever this pass actually read is good data regardless of the verdict below (restart, or too
+  // stale to trust a comparison) - stored with a fresh lastReadAt either way, so a project is never
+  // stuck comparing against one old baseline forever just because one pass came back unknown: the
+  // next pass then has a real, recent baseline to judge against instead of repeating the same
+  // "too long ago" verdict every time it measures from that same old timestamp.
+  const nextCounters: StoredSupavisorCounters = {
+    queries: reading.queries ?? 0,
+    networkBytes: reading.queries === null ? 0 : (reading.networkBytes ?? 0),
+    lastReadAt: now.toISOString(),
+  }
+
+  if (uptimeSeconds < pollIntervalSeconds) {
+    return { used: false, unknown: true, reason: 'the pooler restarted since the last pass', nextCounters }
   }
   if (previous !== null) {
     const elapsedSeconds = (now.getTime() - new Date(previous.lastReadAt).getTime()) / 1000
@@ -315,21 +336,17 @@ export function diffSupavisorActivity(
       // could mean "never used since" just as easily as "used, then swept before we checked again" -
       // this stays unknown either way, never read as a confirmed zero on the strength of a gap this
       // stale, and never slept on it.
-      return { used: false, unknown: true, reason: 'too long since Supavisor was last read successfully to trust a quiet reading', nextCounters: previous }
+      return { used: false, unknown: true, reason: 'too long since Supavisor was last read successfully to trust a quiet reading', nextCounters }
     }
   }
   if (reading.queries === null) {
     // No restart detected above, the pooler's own catalog is healthy, and our own last reading of
     // it was recent enough to trust: a tenant with no line right now reads as a genuine, confirmed
     // zero - whether it has never been seen at all, or was seen earlier and has simply gone quiet
-    // since. The stored baseline becomes an explicit zero, not null: a later reconnection then
-    // compares against a real "0 queries" rather than against "nothing recorded yet", so a tenant
-    // whose line appears for the first time after a confirmed quiet pass reads as used, not as an
-    // unexplained first reading (previous === null is reserved for the one pass before this project
-    // has ever been checked at all).
-    return { used: false, unknown: false, reason: null, nextCounters: { queries: 0, networkBytes: 0, lastReadAt: now.toISOString() } }
+    // since. The stored baseline is an explicit zero, not null, for the same reason: a later
+    // reconnection then compares against a real "0 queries", not "nothing recorded yet".
+    return { used: false, unknown: false, reason: null, nextCounters }
   }
-  const nextCounters: StoredSupavisorCounters = { queries: reading.queries, networkBytes: reading.networkBytes ?? 0, lastReadAt: now.toISOString() }
   if (previous === null) {
     return { used: false, unknown: true, reason: 'first reading: nothing yet to compare against', nextCounters }
   }

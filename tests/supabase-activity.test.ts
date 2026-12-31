@@ -7,7 +7,7 @@ import {
   enabledGatewayServices,
   findTenantMetric,
   foreignContainers,
-  gatewayStatsFilter,
+  GATEWAY_CLUSTERS_FILTER,
   type InspectedContainer,
   isOwnContainer,
   parseEnvoyStats,
@@ -19,6 +19,10 @@ import {
 } from '@/lib/supabase-activity'
 
 const ALL_SERVICES = enabledGatewayServices(['core', 'storage', 'realtime', 'functions'])
+const now = new Date('2026-01-01T01:00:00Z')
+// Matches the old pollIntervalSeconds-only check exactly: a previous reading timestamped so that
+// the real gap to `now` equals the pollIntervalSeconds every test below already passes.
+const readPollIntervalAgo = (pollIntervalSeconds: number) => new Date(now.getTime() - pollIntervalSeconds * 1000).toISOString()
 
 describe('parseEnvoyStats', () => {
   it('reads key: value lines, ignores anything else', () => {
@@ -29,13 +33,12 @@ describe('parseEnvoyStats', () => {
   })
 })
 
-describe('gatewayStatsFilter', () => {
-  it('is anchored to the full stat name, not a bare slug fragment', () => {
-    const filter = gatewayStatsFilter('acme')
-    expect(new RegExp(filter).test('cluster.acme-auth.upstream_rq_total')).toBe(true)
-    // "acme2" must never match a filter built for "acme" - a substring slug is not this tenant.
-    expect(new RegExp(filter).test('cluster.acme2-auth.upstream_rq_total')).toBe(false)
-    expect(new RegExp(filter).test('cluster.acme-studio.upstream_rq_total')).toBe(false) // studio excluded
+describe('GATEWAY_CLUSTERS_FILTER', () => {
+  it('matches any project\'s own counted clusters, anchored to the full stat name', () => {
+    const re = new RegExp(GATEWAY_CLUSTERS_FILTER)
+    expect(re.test('cluster.acme-auth.upstream_rq_total')).toBe(true)
+    expect(re.test('cluster.other-realtime.upstream_cx_active')).toBe(true)
+    expect(re.test('cluster.acme-studio.upstream_rq_total')).toBe(false) // studio excluded
   })
 })
 
@@ -72,51 +75,69 @@ describe('diffGatewayActivity', () => {
   })
 
   it('first reading is unknown, never "unused" - nothing yet to compare against', () => {
-    const result = diffGatewayActivity(null, steadyReading(5), ALL_SERVICES, 3600, 180)
+    const result = diffGatewayActivity(null, steadyReading(5), ALL_SERVICES, 3600, 180, now)
     expect(result.unknown).toBe(true)
     expect(result.used).toBe(false)
     expect(result.nextCounters.requestTotal.auth).toBe(5)
   })
 
   it('an unchanged total across a whole pass is read as nothing happened', () => {
-    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } }
-    const result = diffGatewayActivity(previous, steadyReading(5), ALL_SERVICES, 3600, 180)
-    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: previous })
+    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 }, lastReadAt: readPollIntervalAgo(180) }
+    const result = diffGatewayActivity(previous, steadyReading(5), ALL_SERVICES, 3600, 180, now)
+    expect(result).toEqual({ used: false, unknown: false, reason: null, nextCounters: { ...previous, lastReadAt: now.toISOString() } })
   })
 
   it('any change, even a drop (a counter reset), is read as activity - the generous direction', () => {
-    const previous = { requestTotal: { auth: 50, rest: 5, storage: 5, realtime: 5, functions: 5 } }
-    const result = diffGatewayActivity(previous, steadyReading(5), ALL_SERVICES, 3600, 180) // auth: 50 -> 5
+    const previous = { requestTotal: { auth: 50, rest: 5, storage: 5, realtime: 5, functions: 5 }, lastReadAt: readPollIntervalAgo(180) }
+    const result = diffGatewayActivity(previous, steadyReading(5), ALL_SERVICES, 3600, 180, now) // auth: 50 -> 5
     expect(result.used).toBe(true)
     expect(result.unknown).toBe(false)
   })
 
   it('an in-flight request, or a held-open WebSocket, counts as used even with an unchanged total', () => {
-    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } }
+    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 }, lastReadAt: readPollIntervalAgo(180) }
     const reading = steadyReading(5)
     reading.realtime.requestsActive = 1
-    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180)
+    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180, now)
     expect(result.used).toBe(true)
   })
 
   it('an idle pooled connection (cx_active alone) does NOT count as used - confirmed in the VM: it outlives the one request that opened it', () => {
-    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } }
+    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 }, lastReadAt: readPollIntervalAgo(180) }
     const reading = steadyReading(5)
     reading.realtime.connectionsActive = 1 // requestsActive stays 0 - just idle keep-alive
-    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180)
+    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180, now)
     expect(result.used).toBe(false)
   })
 
-  it('a restart since the last pass (uptime shorter than the interval) is unknown regardless of the counters', () => {
-    const previous = { requestTotal: { auth: 50, rest: 50, storage: 50, realtime: 50, functions: 50 } }
-    const result = diffGatewayActivity(previous, steadyReading(0), ALL_SERVICES, 60, 180) // every counter dropped to 0
+  it('a restart since the last pass (uptime shorter than the real gap since the last read) is unknown regardless of the counters', () => {
+    const previous = { requestTotal: { auth: 50, rest: 50, storage: 50, realtime: 50, functions: 50 }, lastReadAt: readPollIntervalAgo(180) }
+    const result = diffGatewayActivity(previous, steadyReading(0), ALL_SERVICES, 60, 180, now) // every counter dropped to 0
     expect(result.unknown).toBe(true)
     expect(result.used).toBe(false)
     expect(result.reason).toMatch(/restarted/)
   })
 
+  it('a restart detected against the real gap, not the configured interval - a pass running late still catches it', () => {
+    // Last read 40 minutes ago (real gap), even though the configured interval is 15 minutes - the
+    // gateway restarted 20 minutes ago, which is shorter than the real gap, so a restart happened
+    // sometime in it even though 20 min > the 15-min setting would have said "no restart."
+    const previous = { requestTotal: { auth: 50, rest: 50, storage: 50, realtime: 50, functions: 50 }, lastReadAt: readPollIntervalAgo(40 * 60) }
+    const result = diffGatewayActivity(previous, steadyReading(0), ALL_SERVICES, 20 * 60, 15 * 60, now)
+    expect(result.unknown).toBe(true)
+    expect(result.reason).toMatch(/restarted/)
+  })
+
+  it('a pass delayed past the real restart-plus-quiet gap, with no restart, reads normally - the margin does not false-flag ordinary jitter', () => {
+    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 }, lastReadAt: readPollIntervalAgo(180) }
+    // Uptime is a few seconds short of the exact real gap - ordinary measurement jitter, not a restart.
+    const result = diffGatewayActivity(previous, steadyReading(5), ALL_SERVICES, 178, 180, now)
+    expect(result.unknown).toBe(false)
+    expect(result.reason).toBeNull()
+  })
+
   it('an unreadable admin API (uptime null) is unknown, and still stores whatever it saw', () => {
-    const result = diffGatewayActivity(null, steadyReading(5), ALL_SERVICES, null, 180)
+    const result = diffGatewayActivity(null, steadyReading(5), ALL_SERVICES, null, 180, now)
     expect(result.unknown).toBe(true)
     expect(result.nextCounters.requestTotal.auth).toBe(5)
   })
@@ -124,8 +145,8 @@ describe('diffGatewayActivity', () => {
   it('a missing counter for an enabled service is unknown for the whole pass, never partial', () => {
     const reading = steadyReading(5)
     delete (reading as Record<string, unknown>).rest
-    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 } }
-    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180)
+    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 }, lastReadAt: readPollIntervalAgo(180) }
+    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180, now)
     expect(result.unknown).toBe(true)
     expect(result.reason).toMatch(/missing/)
   })
@@ -135,8 +156,8 @@ describe('diffGatewayActivity', () => {
     delete (reading as Record<string, unknown>).realtime
     delete (reading as Record<string, unknown>).functions
     const coreAndStorage = enabledGatewayServices(['core', 'storage'])
-    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5 } }
-    const result = diffGatewayActivity(previous, reading, coreAndStorage, 3600, 180)
+    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5 }, lastReadAt: readPollIntervalAgo(180) }
+    const result = diffGatewayActivity(previous, reading, coreAndStorage, 3600, 180, now)
     expect(result.unknown).toBe(false)
     expect(result.used).toBe(false)
     expect(result.nextCounters.requestTotal.realtime).toBeUndefined()
@@ -145,11 +166,20 @@ describe('diffGatewayActivity', () => {
   it('a service switched on later starts with its own first reading = unknown once, even though the project already had other counters', () => {
     const reading = steadyReading(5)
     // realtime is new this pass: no prior entry for it, even though auth/rest/storage do have one.
-    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5 } }
-    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180)
+    const previous = { requestTotal: { auth: 5, rest: 5, storage: 5 }, lastReadAt: readPollIntervalAgo(180) }
+    const result = diffGatewayActivity(previous, reading, ALL_SERVICES, 3600, 180, now)
     expect(result.unknown).toBe(true)
     expect(result.reason).toMatch(/first reading/)
     expect(result.nextCounters.requestTotal.realtime).toBe(5)
+  })
+
+  it('a project once stuck unknown recovers on the very next pass, not forever - lastReadAt always refreshes', () => {
+    const stale = { requestTotal: { auth: 5, rest: 5, storage: 5, realtime: 5, functions: 5 }, lastReadAt: readPollIntervalAgo(40 * 60) }
+    const restarted = diffGatewayActivity(stale, steadyReading(0), ALL_SERVICES, 20 * 60, 15 * 60, now) // flagged restarted
+    expect(restarted.unknown).toBe(true)
+    const later = new Date(now.getTime() + 15 * 60 * 1000)
+    const next = diffGatewayActivity(restarted.nextCounters, steadyReading(0), ALL_SERVICES, 35 * 60, 15 * 60, later)
+    expect(next.unknown).toBe(false) // unchanged (0 -> 0) since the restart, correctly comparable now
   })
 })
 
@@ -186,6 +216,16 @@ describe('findTenantMetric', () => {
     expect(findTenantMetric(stats, 'supavisor_connections_active', 'other')).toBeNull()
     expect(findTenantMetric(stats, 'no_such_metric', 'acme')).toBeNull()
   })
+
+  it('sums every matching line, not just the first - a tenant with two users and both pool modes has more than one line for the same metric', () => {
+    const stats = parsePrometheusMetrics([
+      'supavisor_client_queries_count{tenant="acme",user="app_user",mode="transaction",db_name="postgres"} 7',
+      'supavisor_client_queries_count{tenant="acme",user="app_user",mode="session",db_name="postgres"} 2',
+      'supavisor_client_queries_count{tenant="acme",user="other_user",mode="transaction",db_name="postgres"} 3',
+      'supavisor_client_queries_count{tenant="other",user="app_user",mode="transaction",db_name="postgres"} 999',
+    ].join('\n'))
+    expect(findTenantMetric(stats, 'supavisor_client_queries_count', 'acme')).toBe(12)
+  })
 })
 
 describe('diffSupavisorActivity', () => {
@@ -215,6 +255,16 @@ describe('diffSupavisorActivity', () => {
     const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, 5, POLL, NOW)
     expect(result.unknown).toBe(true)
     expect(result.reason).toMatch(/restarted/)
+    // Not stuck on the old baseline forever: this pass's own reading is good data regardless of the
+    // restart verdict, stored with a fresh lastReadAt so the next pass has something real to compare.
+    expect(result.nextCounters).toEqual({ queries: 10, networkBytes: 500, lastReadAt: NOW.toISOString() })
+  })
+
+  it('the pooler\'s own uptime could not be read at all: unknown, not silently treated as "no restart"', () => {
+    const previous = withLastRead({ queries: 10, networkBytes: 500 }, 1)
+    const result = diffSupavisorActivity(previous, { connectedClients: 0, queries: 10, networkBytes: 500 }, true, true, null, POLL, NOW)
+    expect(result.unknown).toBe(true)
+    expect(result.reason).toMatch(/uptime could not be read/)
     expect(result.nextCounters).toBe(previous)
   })
 
@@ -229,7 +279,18 @@ describe('diffSupavisorActivity', () => {
     const result = diffSupavisorActivity(previous, { connectedClients: null, queries: null, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL, NOW)
     expect(result.unknown).toBe(true)
     expect(result.reason).toMatch(/too long since Supavisor was last read/)
-    expect(result.nextCounters).toBe(previous)
+    // Refreshed, not stuck comparing against the same 26-minutes-old baseline forever - the next
+    // pass gets a real, recent lastReadAt to measure the 25-minute guard from instead.
+    expect(result.nextCounters).toEqual({ queries: 0, networkBytes: 0, lastReadAt: NOW.toISOString() })
+  })
+
+  it('once flagged "too long to trust," the very next pass is judged fresh, not stuck unknown forever', () => {
+    const stale = withLastRead({ queries: 10, networkBytes: 500 }, 26)
+    const stuck = diffSupavisorActivity(stale, { connectedClients: null, queries: null, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL, NOW)
+    expect(stuck.unknown).toBe(true)
+    const later = new Date(NOW.getTime() + 60_000)
+    const next = diffSupavisorActivity(stuck.nextCounters, { connectedClients: null, queries: null, networkBytes: null }, true, true, HEALTHY_UPTIME, POLL, later)
+    expect(next.unknown).toBe(false) // only 1 minute since the refreshed lastReadAt - well inside the 25-minute guard
   })
 
   it('a tenant never seen before, with a healthy and recognized pooler: a genuine confirmed zero, not unknown', () => {

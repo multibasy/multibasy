@@ -60,7 +60,7 @@ import {
   enabledGatewayServices,
   findTenantMetric,
   foreignContainers,
-  gatewayStatsFilter,
+  GATEWAY_CLUSTERS_FILTER,
   type InspectedContainer,
   parseEnvoyStats,
   parsePrometheusMetrics,
@@ -224,12 +224,11 @@ interface StoredActivityCounters {
   supavisor?: StoredSupavisorCounters | null
 }
 
-/** One combined read, every Supabase candidate's own cluster stats plus the gateway's own uptime. */
-async function fetchGatewayStats(slugs: string[]): Promise<Map<string, number> | null> {
-  if (slugs.length === 0) return new Map()
+/** One combined read, every Supabase project's own cluster stats (one fixed pattern, not one per
+ * project - see GATEWAY_CLUSTERS_FILTER) plus the gateway's own uptime. */
+async function fetchGatewayStats(): Promise<Map<string, number> | null> {
   try {
-    const perSlug = slugs.map((slug) => `(${gatewayStatsFilter(slug)})`).join('|')
-    const body = await gatewayAdminRequest(`/stats?filter=${encodeURIComponent(`${perSlug}|(${SERVER_UPTIME_FILTER})`)}`)
+    const body = await gatewayAdminRequest(`/stats?filter=${encodeURIComponent(`(${GATEWAY_CLUSTERS_FILTER})|(${SERVER_UPTIME_FILTER})`)}`)
     return parseEnvoyStats(body)
   } catch {
     return null
@@ -242,13 +241,20 @@ async function fetchGatewayStats(slugs: string[]): Promise<Map<string, number> |
  * `docker network ls --format '{{.Name}}|{{.Labels}}'` lists every network with its labels already
  * attached, so there is nothing to filter on the Docker side at all.
  */
+/** Splits only on the first "|" - a label's own value can contain one too (a Traefik rule such as
+ * `Host(\`a\`) || Host(\`b\`)`), and `.split('|')` would cut it apart as if it were the delimiter. */
+function splitOnce(line: string): [string, string] {
+  const at = line.indexOf('|')
+  return at === -1 ? [line, ''] : [line.slice(0, at), line.slice(at + 1)]
+}
+
 async function listAllComposeNetworks(): Promise<Map<string, string[]> | null> {
   const result = await run('docker', ['network', 'ls', '--format', '{{.Name}}|{{.Labels}}'], { full: true })
   if (result.code !== 0) return null
   const bySlug = new Map<string, string[]>()
   for (const line of result.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
-    const [name, labelsRaw] = line.split('|')
-    const slug = (labelsRaw ?? '').split(',').find((kv) => kv.startsWith('com.docker.compose.project='))?.slice('com.docker.compose.project='.length)
+    const [name, labelsRaw] = splitOnce(line)
+    const slug = labelsRaw.split(',').find((kv) => kv.startsWith('com.docker.compose.project='))?.slice('com.docker.compose.project='.length)
     if (!slug) continue
     const list = bySlug.get(slug) ?? []
     list.push(name)
@@ -271,8 +277,8 @@ async function listAllContainersByNetwork(relevantNetworks: Set<string>): Promis
   if (psResult.code !== 0) return null
   const networksByContainer = new Map<string, string[]>()
   for (const line of psResult.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
-    const [name, networksRaw] = line.split('|')
-    const networks = (networksRaw ?? '').split(',').filter((n) => relevantNetworks.has(n))
+    const [name, networksRaw] = splitOnce(line)
+    const networks = networksRaw.split(',').filter((n) => relevantNetworks.has(n))
     if (networks.length > 0) networksByContainer.set(name, networks)
   }
   const byNetwork = new Map<string, InspectedContainer[]>()
@@ -281,9 +287,20 @@ async function listAllContainersByNetwork(relevantNetworks: Set<string>): Promis
   const inspected = await run('docker', ['inspect', ...names, '--format', '{{.Name}}|{{json .Config.Labels}}'], { full: true })
   if (inspected.code !== 0) return null
   for (const line of inspected.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
-    const [rawName, json] = line.split('|')
+    const [rawName, json] = splitOnce(line)
     const name = rawName.replace(/^\//, '')
-    const container: InspectedContainer = { name, labels: (JSON.parse(json || '{}') ?? {}) as Record<string, string> }
+    let labels: Record<string, string>
+    try {
+      labels = (JSON.parse(json || '{}') ?? {}) as Record<string, string>
+    } catch (error) {
+      // One line this unreadable means the whole batch cannot be trusted - never half-applied, and
+      // never let this throw past here: a caller elsewhere in the same pass (PocketBase candidates
+      // included) must keep running regardless. checkForeignContainers already reads `null` as
+      // unknown for every candidate, the same as a failed docker call.
+      console.warn('[auto-sleep] could not parse a docker inspect line\'s labels:', error)
+      return null
+    }
+    const container: InspectedContainer = { name, labels }
     for (const network of networksByContainer.get(name) ?? []) {
       const list = byNetwork.get(network) ?? []
       list.push(container)
@@ -308,8 +325,14 @@ function checkForeignContainers(
   containersByNetwork: Map<string, InspectedContainer[]> | null
 ): { used: boolean; unknown: boolean } {
   if (networksBySlug === null || containersByNetwork === null) return { used: false, unknown: true }
+  const networks = networksBySlug.get(slug)
+  // An active Supabase project with no network entry at all is not "nothing foreign to find" - a
+  // real project always has at least its own default network, so a slug missing from this map
+  // entirely means the network list itself did not actually cover this project, not that it has
+  // nothing attached.
+  if (networks === undefined) return { used: false, unknown: true }
   const containers: InspectedContainer[] = []
-  for (const network of networksBySlug.get(slug) ?? []) containers.push(...(containersByNetwork.get(network) ?? []))
+  for (const network of networks) containers.push(...(containersByNetwork.get(network) ?? []))
   return { used: foreignContainers(containers, slug).length > 0, unknown: false }
 }
 
@@ -328,7 +351,7 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
   const sbCandidates = candidates.filter((c) => c.engine === 'supabase')
   if (sbCandidates.length === 0) return
   const pollIntervalSeconds = windowMinutes * 60
-  const gatewayStats = await fetchGatewayStats(sbCandidates.map((c) => c.slug))
+  const gatewayStats = await fetchGatewayStats()
   const uptimeSeconds = gatewayStats ? readServerUptimeSeconds(gatewayStats) : null
 
   // Off for the whole installation is "not there", the same as a service a single project lacks -
@@ -368,7 +391,7 @@ async function syncSupabaseActivity(candidates: Candidate[], now: Date, windowMi
       const enabledRow = await prisma.projectEnvVar.findFirst({ where: { key: ENABLED_SERVICES_KEY, project: { slug: candidate.slug } } })
       const enabledServices = enabledGatewayServices(parseEnabledGroups(enabledRow?.value))
       const gatewayReading = gatewayStats ? readGatewayReading(gatewayStats, candidate.slug) : {}
-      const gatewayVerdict = diffGatewayActivity(stored.gateway ?? null, gatewayReading, enabledServices, uptimeSeconds, pollIntervalSeconds)
+      const gatewayVerdict = diffGatewayActivity(stored.gateway ?? null, gatewayReading, enabledServices, uptimeSeconds, pollIntervalSeconds, now)
 
       const supavisorVerdict: ReturnType<typeof diffSupavisorActivity> = !poolerOn
         ? { used: false, unknown: false, reason: null, nextCounters: stored.supavisor ?? null }
