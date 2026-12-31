@@ -66,7 +66,7 @@ cd multibasy && git pull && sudo ./install.sh
 If you installed a release (`git clone --branch v0.1.0 ...`), `git pull` does not work, because a release is not a branch. Go to the newer release instead:
 
 ```bash
-cd multibasy && git fetch --tags && git checkout v0.1.2 && sudo ./install.sh
+cd multibasy && git fetch --tags && git checkout "$(git tag --sort=-v:refname | head -1)" && sudo ./install.sh
 ```
 
 We tried this once, from the first version of the installer to the current one, with data in a project of each kind. The data survived and both answered. Take a backup first all the same.
