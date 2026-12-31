@@ -108,8 +108,10 @@ def up():
 
 slug = up()
 # The database runs the owner's code; Edge Functions do too.
-must('functions are switched on', panel(f"/api/projects/{made['project']['id']}/services", {'groups': ['storage', 'functions']}))
-NEEDED.append('functions')
+services = f"/api/projects/{made['project']['id']}/services"
+enabled = must('what is switched on', panel(services))['enabled']
+must('functions are switched on', panel(services, {'groups': sorted(set(enabled) | {'storage', 'functions'})}))
+NEEDED.append('edge-functions')
 slug = up()
 
 
@@ -144,7 +146,7 @@ def reachable(service, targets):
 PORTS = {'meta': (8080, 8081), 'studio': (3000,), 'imgproxy': (5001,)}
 targets = [[host, port] for service, ports in PORTS.items() for port in ports
            for host in [service, name(service), *addresses(service)]] + [['meta-private', 8080]]
-for service in ('db', 'functions'):
+for service in ('db', 'edge-functions'):
     open_to = reachable(service, targets)
     check(f'{service}: meta, studio and imgproxy do not answer', not open_to, ' '.join(open_to))
 check('studio reaches meta', bool(reachable('studio', [['meta-private', 8080]])))
