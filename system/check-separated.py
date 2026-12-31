@@ -86,7 +86,25 @@ org = panel('/api/organizations')['body']
 org = (org.get('organizations', org) if isinstance(org, dict) else org)[0]['id']
 must('the core files', panel('/api/projects/initialize', {}))
 must('a project', panel('/api/projects', {'name': 'separated', 'organizationId': org, 'engine': 'supabase', 'deploy': True}))
-slug = next(n[:-3] for n in out('docker', 'ps', '--format', '{{.Names}}').split() if n.startswith('separated') and n.endswith('-db'))
+NEEDED = ('db', 'meta', 'studio', 'storage', 'imgproxy', 'functions')
+
+
+def project():
+    """The new project's slug once its services are up; the deploy runs after the request returns."""
+    up = dict(line.split('|', 1) for line in out('docker', 'ps', '--format', '{{.Names}}|{{.Status}}').split('\n') if '|' in line)
+    slug = next((n[:-3] for n in up if n.startswith('separated') and n.endswith('-db')), None)
+    ready = slug and all(f'{slug}-{s}' in up and 'starting' not in up[f'{slug}-{s}'] and 'unhealthy' not in up[f'{slug}-{s}'] for s in NEEDED)
+    return slug if ready else None
+
+
+slug = None
+for _ in range(240):
+    slug = project()
+    if slug:
+        break
+    time.sleep(5)
+if not slug:
+    sys.exit('SEPARATION FAILED: the project did not come up\n' + out('docker', 'ps', '-a', '--format', '{{.Names}} {{.Status}}'))
 
 
 def name(service):
@@ -97,9 +115,9 @@ def addresses(service):
     return out('docker', 'inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}', name(service)).split()
 
 
-for _ in range(120):
-    states = out('docker', 'ps', '-a', '--filter', f'name={slug}', '--format', '{{.Status}}').split('\n')
-    if all(s.startswith('Up') and 'starting' not in s and 'unhealthy' not in s for s in states):
+# The last thing a deploy does to the database.
+for _ in range(60):
+    if run('docker', 'exec', name('db'), 'grep', '-q', 'extension guard: begin', '/etc/postgresql-custom/extension-custom-scripts/before-create.sql').returncode == 0:
         break
     time.sleep(5)
 
