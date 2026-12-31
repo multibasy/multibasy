@@ -162,12 +162,16 @@ check('storage reaches imgproxy', bool(reachable('storage', [['imgproxy', 5001]]
 PASSWORD = secrets.token_hex(16)
 
 
+DATABASE = out('docker', 'exec', name('db'), 'printenv', 'POSTGRES_DB')
+
+
 def sql(query, role='postgres', password=None):
     login = ['-e', f'PGPASSWORD={password}'] if password else []
     host = ['-h', '127.0.0.1'] if password else []
-    return run('docker', 'exec', '-i', *login, name('db'), 'psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', *host, '-U', role, '-d', 'postgres', stdin=query)
+    return run('docker', 'exec', '-i', *login, name('db'), 'psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', *host, '-U', role, '-d', DATABASE, stdin=query)
 
 
+sql('drop role if exists plain_probe')
 made = sql(f"create role plain_probe login password '{PASSWORD}' nosuperuser nocreatedb nocreaterole")
 check('a plain role for the check', made.returncode == 0, made.stderr[-200:])
 for extension in EXTENSIONS:
@@ -191,7 +195,7 @@ const base = 'http://localhost:5000', key = process.env.SERVICE_KEY
 const auth = { authorization: 'Bearer ' + key, apikey: key }
 ;(async () => {
   await fetch(base + '/bucket', { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ id: 'probe', name: 'probe' }) })
-  const put = await fetch(base + '/object/probe/pixel.png', { method: 'POST', headers: { ...auth, 'content-type': 'image/png' }, body: Buffer.from(process.argv[1], 'base64') })
+  const put = await fetch(base + '/object/probe/pixel.png', { method: 'POST', headers: { ...auth, 'content-type': 'image/png', 'x-upsert': 'true' }, body: Buffer.from(process.argv[1], 'base64') })
   const got = await fetch(base + '/render/image/authenticated/probe/pixel.png?width=1&height=1', { headers: auth })
   console.log(put.status, got.status, got.headers.get('content-type'))
 })()
