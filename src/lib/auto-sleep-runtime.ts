@@ -33,11 +33,34 @@ import { recordAudit } from '@/lib/access'
 import { sendAutoSleepMail } from '@/lib/panel-mail'
 import { hasCronDatabase } from '@/lib/cron-database'
 import { getProjectsBasePath } from '@/lib/paths'
-import { readProxyStatus } from '@/lib/engines/pocketbase/docker'
+import { containerState, readProxyStatus, stopContainer } from '@/lib/engines/pocketbase/docker'
 import { containerName } from '@/lib/engines/pocketbase/names'
 import { readProjectRequestActivity } from '@/lib/project-requests'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+
+/**
+ * A project can land `asleep` with its container still running: the ownership-transfer route
+ * tries its own stop once, best-effort, and moves on if it fails (a container briefly unreachable
+ * must not be the reason the transfer itself fails). Caught here on every pass, not only the one
+ * the transfer happened on, so it is corrected as soon as the container is reachable again - any
+ * owner, not only a self-registered one, since "asleep means stopped" has to hold regardless of
+ * how a project got there.
+ */
+async function stopStrandedAsleepContainers(): Promise<void> {
+  const stranded = await prisma.project.findMany({
+    where: { status: 'asleep', engine: 'pocketbase' },
+    select: { slug: true },
+  })
+  for (const project of stranded) {
+    try {
+      const state = await containerState(project.slug)
+      if (state?.running) await stopContainer(project.slug)
+    } catch (error) {
+      console.warn(`[auto-sleep] could not reconcile asleep-but-running ${project.slug}:`, error)
+    }
+  }
+}
 
 // A project with its own schedule has no per-project equivalent on PocketBase yet (no scheduled-
 // jobs feature wired into this panel for it), so only Supabase's compose file is ever checked.
@@ -113,6 +136,8 @@ export async function runOnce(options: { now?: Date; windowMinutes?: number; bas
   const now = options.now ?? new Date()
   const windowMinutes = options.windowMinutes ?? 180
   const idleDays = await readAutoSleepDays()
+
+  await stopStrandedAsleepContainers()
 
   const candidates = await listCandidates()
   if (candidates.length === 0) return
