@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 
-import { isComposeName } from './env-owned'
+import { badShape, isComposeName } from './env-owned'
 import { writeSecretFile } from './secret-file'
 
 /** A value that is one quoted word and nothing after it. */
@@ -23,6 +23,8 @@ function assertWritable(name: string, value: string): void {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`"${name.slice(0, 80)}" is not a setting name`)
   if (isComposeName(name)) throw new Error(`${name} is read by Docker Compose itself and cannot be set on a project`)
   if (/[\r\n\0]/.test(value)) throw new Error(`The value of ${name} must be a single line`)
+  const shape = badShape(name, value)
+  if (shape) throw new Error(shape)
 }
 
 /** A whole new `.env`. */

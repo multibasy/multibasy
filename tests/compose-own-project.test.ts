@@ -58,6 +58,16 @@ describe('names compose or the docker client read', () => {
   })
 })
 
+describe('a value the template puts into a command', () => {
+  it('is a plain key', async () => {
+    // The realtime service's health check is a shell command holding ${ANON_KEY}.
+    expect(refusedSetting('ANON_KEY', 'a"; id; "', undefined)).toContain('ANON_KEY')
+    expect(refusedSetting('ANON_KEY', '$(id)', undefined)).toContain('ANON_KEY')
+    expect(refusedSetting('ANON_KEY', 'eyJh.eyJy.c2ln-_', undefined)).toBeNull()
+    await expect(mergeEnvFile(file, { ANON_KEY: '`id`' })).rejects.toThrow('ANON_KEY')
+  })
+})
+
 describe('writing a project .env', () => {
   it('refuses such a name and a value with a second line, and writes nothing', async () => {
     await fs.writeFile(file, 'A=1\n')

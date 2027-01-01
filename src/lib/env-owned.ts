@@ -31,11 +31,15 @@ export const isPlatformSet = (key: string) =>
 /** Compose and the docker client read these about themselves: never a project's setting. */
 export const isComposeName = (key: string) => /^(COMPOSE|DOCKER|BUILDKIT|BUILDX)_/.test(key) && key !== 'DOCKER_SOCKET_LOCATION'
 
+/** The template puts this one into a shell command (a health check), so it holds nothing a shell reads. */
+export const badShape = (key: string, value: string): string | null =>
+  key === 'ANON_KEY' && !/^[A-Za-z0-9._-]*$/.test(value) ? `${key} may contain only letters, digits and . _ -` : null
+
 /** Why a save of this setting is refused, or null. `stored` is the value the project has now. */
 export function refusedSetting(key: string, value: string, stored: string | undefined): string | null {
   if (isComposeName(key)) return `${key} is read by Docker Compose itself and cannot be set on a project`
   if (isPlatformSet(key) && value !== stored) return `${key} is set by the platform and cannot be changed here`
-  return null
+  return badShape(key, value)
 }
 
 /** Once a project has signing keys, these three change only by rotating, which keeps the sets in step. */
