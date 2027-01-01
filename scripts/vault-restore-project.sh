@@ -64,6 +64,8 @@ fi
 [ -z "${NO_START:-}" ] || exit 0
 
 cd "$compose"
+# Compose reads settings about itself from the project's .env: the file and the name are given here.
+export COMPOSE_FILE="$PWD/docker-compose.yml" COMPOSE_PROJECT_NAME="$name" COMPOSE_PROFILES= COMPOSE_PATH_SEPARATOR=:
 # Not every project has every service.
 docker compose -p "$name" up -d $(docker compose -p "$name" config --services | grep -xE 'db|auth|rest|storage|imgproxy')
 echo "Now redeploy $name from the panel (or restart the panel) before anyone uses it: a copy made by an older release has the older service layout."
