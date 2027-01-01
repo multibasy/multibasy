@@ -40,7 +40,7 @@ export async function mountFunctionsReadOnly(slug: string): Promise<'recreated' 
   if (!mount?.writable) return after === before ? 'unchanged' : 'written'
   // A stopped container keeps its old mounts when started again, so it is replaced too.
   const how = mount.running ? ['-d'] : ['--no-start']
-  await run('docker', ['compose', 'up', ...how, '--no-deps', 'functions'], { cwd: dir, env: await composeEnv(), timeout: 180_000 })
+  await run('docker', ['compose', 'up', ...how, '--no-deps', 'functions'], { cwd: dir, env: await composeEnv(dir), timeout: 180_000 })
   if ((await mountOf(tenantContainerName(slug, 'functions')))?.writable) throw new Error('the functions folder is still writable')
   return 'recreated'
 }

@@ -30,7 +30,7 @@ describe('every start of compose', () => {
         const text = call(code, match.index + match[0].length)
         if (!/docker[ -]compose\b|['"]compose['"]/.test(text)) continue
         seen++
-        if (!/env:\s*(await composeEnv\(\)|dockerClientEnv\()/.test(text)) bare.push(`${file}: ${text.slice(0, 60)}`)
+        if (!/env:\s*(await composeEnv\([^)]|dockerClientEnv\()/.test(text)) bare.push(`${file}: ${text.slice(0, 60)}`)
       }
     }
     expect(seen).toBeGreaterThan(5)

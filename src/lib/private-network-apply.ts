@@ -84,7 +84,7 @@ async function stateOf(slug: string, service: string): Promise<State | null> {
 }
 
 async function compose(slug: string, args: string[]): Promise<void> {
-  await run('docker', ['compose', ...args], { cwd: path.dirname(composeFile(slug)), env: await composeEnv(), timeout: 300_000, maxBuffer: 10 * 1024 * 1024 })
+  await run('docker', ['compose', ...args], { cwd: path.dirname(composeFile(slug)), env: await composeEnv(path.dirname(composeFile(slug))), timeout: 300_000, maxBuffer: 10 * 1024 * 1024 })
 }
 
 /** Running ones are replaced and waited for; stopped ones are replaced and left stopped. */

@@ -85,7 +85,7 @@ export async function GET(request: NextRequest) {
     }
     
     try {
-      await execAsync('docker compose version', { env: await composeEnv() })
+      await execAsync('docker compose version', { env: await composeEnv(null) })
       checks.dockerCompose = true
     } catch {
       // Docker Compose not available

@@ -20,7 +20,9 @@ import { PLATFORM_MAIL_KEY, holdsPlatformAccount, mustDropPlatformPassword, plat
 import { leaveMailRelay, syncMailRelay } from './mail-relay'
 import { platformMailAddresses, reconcilePlatformMail } from './platform-mail'
 import { wireAuthSettings } from './auth-settings-fields'
-import { mergeEnvFile } from './env-file'
+import { envFileContent, mergeEnvFile } from './env-file'
+import { isComposeName } from './env-owned'
+import { removeContainers } from './compose-teardown'
 import { removeProjectTraefikConfig } from './traefik'
 import { getCoreBasePath, getProjectsBasePath } from './paths'
 import { composeEnv } from './compose-env'
@@ -98,7 +100,7 @@ async function checkDockerPrerequisites() {
   }
 
   try {
-    await execAsync('docker compose version', { env: await composeEnv() })
+    await execAsync('docker compose version', { env: await composeEnv(null) })
     checks.dockerCompose = true
   } catch {
     // Docker Compose not available
@@ -478,9 +480,7 @@ export async function createProject(
 
     // Write initial .env file with unique defaults
     const envFilePath = path.join(projectDir, 'docker', '.env')
-    const envContent = Object.entries(defaultEnvVars)
-      .map(([key, value]) => `${key}=${value}`)
-      .join('\n')
+    const envContent = envFileContent(defaultEnvVars)
 
     await writeSecretFile(envFilePath, envContent)
 
@@ -542,6 +542,9 @@ async function updateProjectEnvVarsLocked(
     const before = options.removeMissing
       ? await prisma.projectEnvVar.findMany({ where: { projectId }, select: { key: true } })
       : []
+    // Before the record is written; `mergeEnvFile` refuses them again.
+    const reserved = Object.keys(envVars).find(isComposeName)
+    if (reserved) throw new Error(`${reserved} is read by Docker Compose itself and cannot be set on a project`)
     const mail = await prisma.projectEnvVar.findMany({ where: { projectId, key: { startsWith: 'SMTP_' } } })
     const after = { ...Object.fromEntries(mail.map((row) => [row.key, row.value])), ...envVars }
     if (mustDropPlatformPassword(after, platformSmtpEnv())) envVars = { ...envVars, SMTP_PASS: '' }
@@ -701,7 +704,7 @@ async function deployProjectLocked(projectId: string) {
         try {
           await execAsync('docker compose pull', {
             cwd: projectDir,
-            env: await composeEnv(),
+            env: await composeEnv(projectDir),
             timeout: 300000, // 5 minute timeout
             maxBuffer: 1024 * 1024 * 10 // 10MB buffer
           })
@@ -720,7 +723,7 @@ async function deployProjectLocked(projectId: string) {
       console.log('Starting Supabase services...')
       await execAsync('docker compose up -d --remove-orphans', {
         cwd: projectDir,
-        env: await composeEnv(),
+        env: await composeEnv(projectDir),
         timeout: 300000, // 5 minute timeout
         maxBuffer: 1024 * 1024 * 10 // 10MB buffer
       })
@@ -749,7 +752,7 @@ async function deployProjectLocked(projectId: string) {
     try {
       const { stdout } = await execAsync('docker compose ps --format json', {
         cwd: projectDir,
-        env: await composeEnv(),
+        env: await composeEnv(projectDir),
         maxBuffer: 1024 * 1024 * 2 // 2MB buffer for container status
       })
       const containers = JSON.parse(`[${stdout.trim().split('\n').join(',')}]`)
@@ -860,7 +863,7 @@ async function pauseProjectLocked(projectId: string) {
     const projectDir = path.join(getProjectsBasePath(), project.slug, 'docker')
 
     // Stop Docker containers
-    await execAsync('docker compose stop', { cwd: projectDir, env: await composeEnv() })
+    await execAsync('docker compose stop', { cwd: projectDir, env: await composeEnv(projectDir) })
 
     // Update project status
     await prisma.project.update({
@@ -893,12 +896,12 @@ async function resumeProjectLocked(projectId: string) {
     // removed while paused, fall back to `up -d`.
     await separateAtResume(project.slug)
     try {
-      await execAsync('docker compose start', { cwd: projectDir, env: await composeEnv() })
+      await execAsync('docker compose start', { cwd: projectDir, env: await composeEnv(projectDir) })
     } catch (startError) {
       console.warn('compose start failed, falling back to up -d:', startError)
       await execAsync('docker compose up -d --remove-orphans', {
         cwd: projectDir,
-        env: await composeEnv(),
+        env: await composeEnv(projectDir),
         timeout: 300000,
         maxBuffer: 1024 * 1024 * 5,
       })
@@ -957,13 +960,24 @@ async function deleteProjectLocked(projectId: string) {
       console.log(`Stopping Docker containers for project ${project.slug}...`)
       await execAsync('docker compose down --volumes --remove-orphans', {
         cwd: dockerDir,
-        env: await composeEnv(),
+        env: await composeEnv(dockerDir),
         timeout: 120000, // 2 minutes timeout
         maxBuffer: 1024 * 1024 * 5 // 5MB buffer
       })
     } catch (dockerError) {
-      console.warn('Failed to stop Docker containers (they may not be running):', dockerError)
-      // Continue with deletion even if Docker cleanup fails
+      console.warn(`docker compose down failed for ${project.slug}:`, dockerError)
+    }
+
+    // The folder and the record stay while containers do: removed, they would run without an owner.
+    const left = await removeContainers(project.slug, dockerDir, async (args) =>
+      (await execAsync(`docker ${args.map((arg) => `'${arg}'`).join(' ')}`, { timeout: 120000 })).stdout
+    ).catch((error) => {
+      console.error(`Could not check the containers of ${project.slug}:`, error)
+      return null
+    })
+    if (left === null) throw new Error('Docker did not answer, so the project was not deleted. Try again.')
+    if (left.length > 0) {
+      throw new Error(`The project was not deleted: ${left.length} of its containers could not be removed. Try again, or ask the administrator.`)
     }
 
     // Step 1.5: Remove Traefik configuration — both the shared-plane router file and

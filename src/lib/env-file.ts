@@ -1,15 +1,38 @@
 import fs from 'node:fs/promises'
 
+import { isComposeName } from './env-owned'
 import { writeSecretFile } from './secret-file'
 
+/** A value that is one quoted word and nothing after it. */
+const QUOTED = /^("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')$/
+
 /**
- * Compose reads `$name` in this file as a variable and ` #` as a comment, so a value holding either
- * would reach the container altered. Single quotes make it literal. Others are written as they are,
- * and so is a value the caller already quoted.
+ * Compose reads `$name` in this file as a variable and ` #` as a comment, and after a closing
+ * quote it reads the rest of the line as further settings. Such a value is quoted as a whole, so it
+ * reaches the container as typed. Others are written as they are, and so is one quoted word.
  */
 export function envValue(value: string): string {
-  if (!/\$|\s#/.test(value) || /^(".*"|'.*')$/.test(value)) return value
-  return `'${value.replace(/'/g, "\\'")}'`
+  if (QUOTED.test(value) || !/\$|\s#|^\s*["']/.test(value)) return value
+  // Single quotes make it literal, except for a backslash before a quote or at the end.
+  if (!/\\('|$)/.test(value)) return `'${value.replace(/'/g, "\\'")}'`
+  return `"${value.replace(/[\\"$]/g, '\\$&')}"`
+}
+
+/** One line of a project's `.env`, or an error that says why there is none. */
+function assertWritable(name: string, value: string): void {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`"${name.slice(0, 80)}" is not a setting name`)
+  if (isComposeName(name)) throw new Error(`${name} is read by Docker Compose itself and cannot be set on a project`)
+  if (/[\r\n\0]/.test(value)) throw new Error(`The value of ${name} must be a single line`)
+}
+
+/** A whole new `.env`. */
+export function envFileContent(entries: Record<string, string>): string {
+  return Object.entries(entries)
+    .map(([name, value]) => {
+      assertWritable(name, value)
+      return `${name}=${envValue(value)}\n`
+    })
+    .join('')
 }
 
 /**
@@ -25,6 +48,9 @@ export async function mergeEnvFile(
   envFilePath: string,
   entries: Record<string, string | null>
 ): Promise<void> {
+  // All of them before anything is written.
+  for (const [name, value] of Object.entries(entries)) if (value !== null) assertWritable(name, value)
+
   let existing = ''
   try {
     existing = await fs.readFile(envFilePath, 'utf8')
@@ -36,6 +62,9 @@ export async function mergeEnvFile(
   const lines: string[] = []
 
   for (const line of existing.split('\n')) {
+    // Compose takes `export X=`, `X = ` and `X: ` too. Such a line from before is dropped.
+    const named = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[=:]/.exec(line)
+    if (named && isComposeName(named[1])) continue
     const match = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(line)
     if (!match || !(match[1] in entries)) {
       lines.push(line)

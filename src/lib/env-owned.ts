@@ -22,9 +22,21 @@ export function readableEnv(rows: Array<{ key: string; value: string }>): Record
 
 /**
  * Set by the platform and shown, never written from the editor: the project's hostnames and gateway
- * slot. Routing is built from them, so a changed one could claim an address that is not the project's.
+ * slot, from which routing is built, and what the compose file takes a published port or a mounted
+ * socket from.
  */
-export const isPlatformSet = (key: string) => /^(GATEWAY_|GW_|PLATFORM_MAIL$)/.test(key)
+export const isPlatformSet = (key: string) =>
+  /^(GATEWAY_|GW_|PLATFORM_MAIL$|DOCKER_SOCKET_LOCATION$|(API_GW|KONG)_HTTPS?_PORT$|(POSTGRES|STUDIO|ANALYTICS)_PORT$|POOLER_PROXY_PORT_TRANSACTION$)/.test(key)
+
+/** Compose and the docker client read these about themselves: never a project's setting. */
+export const isComposeName = (key: string) => /^(COMPOSE|DOCKER|BUILDKIT|BUILDX)_/.test(key) && key !== 'DOCKER_SOCKET_LOCATION'
+
+/** Why a save of this setting is refused, or null. `stored` is the value the project has now. */
+export function refusedSetting(key: string, value: string, stored: string | undefined): string | null {
+  if (isComposeName(key)) return `${key} is read by Docker Compose itself and cannot be set on a project`
+  if (isPlatformSet(key) && value !== stored) return `${key} is set by the platform and cannot be changed here`
+  return null
+}
 
 /** Once a project has signing keys, these three change only by rotating, which keeps the sets in step. */
 export const ROTATE_ONLY = ['JWT_SECRET', 'ANON_KEY', 'SERVICE_ROLE_KEY']

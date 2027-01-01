@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { signingKeys } from '@/lib/api-keys'
 import { hasDatabase } from '@/lib/fresh-secrets'
-import { isPlatformSet, ROTATE_ONLY, isOwnedElsewhere, readableEnv } from '@/lib/env-owned'
+import { isPlatformSet, ROTATE_ONLY, isOwnedElsewhere, readableEnv, refusedSetting } from '@/lib/env-owned'
 import { updateProjectEnvVars } from '@/lib/project'
 import { prisma } from '@/lib/db'
 import { recordAudit, requireProjectPermission } from '@/lib/access'
@@ -60,6 +60,15 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     )
     if (broken) {
       return NextResponse.json({ error: 'Names are letters, digits and _, and values are a single line' }, { status: 400 })
+    }
+
+    const platformKeys = Object.keys(envVars).filter(isPlatformSet)
+    const current = new Map(
+      (await prisma.projectEnvVar.findMany({ where: { projectId: id, key: { in: platformKeys } } })).map((row) => [row.key, row.value])
+    )
+    for (const [key, value] of Object.entries(envVars as Record<string, unknown>)) {
+      const refused = typeof value === 'string' ? refusedSetting(key, value, current.get(key)) : null
+      if (refused) return NextResponse.json({ error: refused }, { status: 400 })
     }
 
     // A merge: the editor sends what was changed on it, and has no way to delete a setting.
