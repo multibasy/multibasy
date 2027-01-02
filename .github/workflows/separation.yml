@@ -38,7 +38,10 @@ jobs:
       - name: Start the stack
         run: docker compose up -d --build --quiet-pull
       - name: A project, and what its containers can reach
-        run: sudo -E python3 system/check-separated.py
+        # By name: the runner's sudo no longer takes -E.
+        run: >-
+          sudo --preserve-env=SERVICE_PASSWORD_POSTGRES,SERVICE_PASSWORD_NEXTAUTHSECRET,SHARED_GATEWAY_BASIC_AUTH,SMBT_PROJECT_DOMAIN
+          python3 system/check-separated.py
       - name: Logs, if something failed
         if: failure()
         run: docker compose logs --no-color --tail 60 panel
